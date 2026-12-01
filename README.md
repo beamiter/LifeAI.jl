@@ -691,7 +691,9 @@ julia --project=. scripts/run_inkling2_mini.jl "$MODEL_DIR" \
 
 CUDA 优化后，默认 `packed` 在三组短请求上达到 20.87–26.73 tok/s。512-token 预填充从 2.510 秒降至 0.425 秒，同卡 Transformers BF16 为 0.232 秒。一次预填充加 32 次缓存解码的总前向耗时比 Transformers 缩短 44%–56%。常驻 `bf16` 在 32、128 token 的预填充分别耗时 0.082、0.123 秒，512 token 为 0.374 秒。两种优化后端均复现了文本与图像烟测的完整贪心 token 序列。[逐次测量与对照](benchmark_results/inkling2_mini/optimization.json)
 
-当前实现面向单请求推理，支持分块 prefill。全局注意力保留完整 KV 历史，长上下文显存占用随序列增长。性能验证范围为短请求，官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
+全局 KV 缓存按需扩容，CUDA 注意力直接按步幅读取有效前缀。同一张卡以 512 token 分块预填充 8,192 token 后，16 次缓存解码吞吐从 12.82 到 17.39 tok/s，累计 CUDA 分配从 20.22 到 12.15 GB。512、4,096 和 8,192-token 输入的预填充与解码端点 logits 全部一致。[逐次测量](benchmark_results/inkling2_mini/long_kv_cache.json) [复现脚本](scripts/benchmark_inkling2_long_cache.jl)
+
+官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 
 ## Flint：原生推理与权重量化
 

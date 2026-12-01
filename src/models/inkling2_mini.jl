@@ -1,4 +1,8 @@
-"""Request-local state. Each visit to a shared decoder layer has its own K/V and convolution history."""
+"""
+Request-local state. Each visit to a shared decoder layer has its own K/V and
+convolution history. Global K/V storage grows on demand within `capacity`.
+Only the prefix through `position` is committed.
+"""
 mutable struct Inkling2MiniCache{M}
     model::M
     capacity::Int
@@ -93,7 +97,36 @@ end
 _inkling2_projection_rows(projected, rows) = size(projected, 2) == 1 ?
     reshape(view(vec(projected), rows), :, 1) : projected[rows,:]
 
-function _inkling2_text_attention(model, attn, sliding, inputs, visit, past)
+_inkling2_key_scores(keys, queries) = batched_mul(NNlib.batched_transpose(keys), queries)
+_inkling2_value_context(values, probabilities) = batched_mul(values, probabilities)
+
+function _inkling2_append_global_kv(k, v, visit, past, limit)
+    visit === nothing && return k, v, (keys=k, values=v)
+
+    storage = visit.kv_storage
+    allocated = size(storage.keys, 2)
+    active = past + size(k, 2)
+    if active > allocated
+        # Grow geometrically up to the request limit to amortize prefix
+        # copies without reserving the full context on the first forward.
+        capacity = max(active, allocated + min(allocated, limit - allocated))
+        dims = (size(k, 1), capacity, size(k, 3))
+        storage = (keys=similar(k, dims), values=similar(v, dims))
+        storage.keys[:, 1:past, :] .= visit.keys
+        storage.values[:, 1:past, :] .= visit.values
+        allocated = capacity
+    end
+
+    # Only the uncommitted tail is writable. If a later visit or the output
+    # projection fails, the old logical views and position still describe
+    # the same prefix, and retry overwrites the tail.
+    storage.keys[:, past+1:active, :] .= k
+    storage.values[:, past+1:active, :] .= v
+    active == allocated && return storage.keys, storage.values, storage
+    return view(storage.keys, :, 1:active, :), view(storage.values, :, 1:active, :), storage
+end
+
+function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, limit)
     c = model.config.text
     q_input, k_input, v_input = inputs
     d, heads, kv_heads = _inkling2_heads(c, sliding)
@@ -129,7 +162,10 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past)
         visit === nothing ? nothing : visit.v_tail, d, kv_heads)
     k = _inkling2_head_major(_inkling2_clip(k, c.qk_clip), d, kv_heads, tokens)
     v = _inkling2_head_major(_inkling2_rms(v, c.eps), d, kv_heads, tokens)
-    if visit !== nothing
+    kv_storage = nothing
+    if !sliding
+        k, v, kv_storage = _inkling2_append_global_kv(k, v, visit, past, limit)
+    elseif visit !== nothing
         k = cat(visit.keys, k; dims=2)
         v = cat(visit.values, v; dims=2)
     end
@@ -138,7 +174,7 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past)
     # Fold the query heads sharing a KV head into the GEMM's token axis.
     # The KV cache stays grouped throughout attention.
     q_grouped = reshape(_inkling2_head_major(q, d, heads, tokens), d, tokens*group, kv_heads)
-    dots = reshape(batched_mul(NNlib.batched_transpose(k), q_grouped), keys, tokens, heads)
+    dots = reshape(_inkling2_key_scores(k, q_grouped), keys, tokens, heads)
     rel = _inkling2_head_major(rel, c.relative_dim, heads, tokens)
     bias = attn.rel_proj * reshape(rel, c.relative_dim, :)
     sink = view(projected, sink_rows, :)
@@ -146,7 +182,7 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past)
     probability = _inkling2_attention_probabilities!(
         dots, bias, sink, sliding ? c.window : 0, model.device, inv(sqrt(Float32(d))))
     grouped_prob = reshape(probability, keys, tokens*group, kv_heads)
-    out = reshape(batched_mul(v, grouped_prob), d, tokens, heads)
+    out = reshape(_inkling2_value_context(v, grouped_prob), d, tokens, heads)
     out = tokens == 1 ? out : permutedims(out, (1,3,2))
     gate = _inkling2_sigmoid.(view(projected, gate_rows, :))
     if sliding && keys >= c.window
@@ -154,7 +190,7 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past)
         k, v = k[:,range,:], v[:,range,:]
     end
     return attn.o * (reshape(out, d*heads, tokens) .* gate),
-        (keys=k, values=v, k_tail=k_tail, v_tail=v_tail)
+        (keys=k, values=v, kv_storage=kv_storage, k_tail=k_tail, v_tail=v_tail)
 end
 
 function _inkling2_dequantize(experts::_Inkling2NVFP4Experts, expert::Int, shifts)
@@ -240,7 +276,7 @@ function _inkling2_gate(controller, hidden, message, eps)
         tanh.(controller.gain * gate_hidden) .* message
 end
 
-function _inkling2_layer(model, i, x, blocks, messages, visit, past, shifts)
+function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shifts)
     c = model.config.text
     layer = model.text.layers[i+1]
     sliding = c.sliding[i+1]
@@ -257,7 +293,7 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, shifts)
     else
         ntuple(j -> _inkling2_rms(inputs[j], c.eps, layer.norm[sliding ? 1 : j]), 3)
     end
-    attn, updated = _inkling2_text_attention(model, layer.attn, sliding, inputs, visit, past)
+    attn, updated = _inkling2_text_attention(model, layer.attn, sliding, inputs, visit, past, limit)
     attn, attn_tail = _inkling2_convolve(attn, visit === nothing ? nothing : visit.attn_tail, layer.attn_conv)
     if i % c.block == 0
         blocks = [blocks; [partial]]
@@ -281,7 +317,7 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, shifts)
     return residual .+ hidden, blocks, merge(updated, (; attn_tail, mlp_tail))
 end
 
-function _inkling2_decoder(model, visits, past, x)
+function _inkling2_decoder(model, visits, past, limit, x)
     c = model.config.text
     recent = similar(visits)
     blocks = typeof(x)[]
@@ -289,7 +325,7 @@ function _inkling2_decoder(model, visits, past, x)
     slot = 0
     for i in 0:c.core_start-1
         slot += 1
-        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, shifts)
+        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts)
     end
     pre_loop, pre_blocks = x, blocks
     for pass in 1:c.passes
@@ -299,12 +335,12 @@ function _inkling2_decoder(model, visits, past, x)
             slot += 1
             message = pass == 1 ? nothing :
                 _inkling2_mix(previous_blocks, previous, model.text.messages[i-c.core_start+1])
-            x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, message, visits[slot], past, shifts)
+            x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, message, visits[slot], past, limit, shifts)
         end
     end
     for i in c.core_end:c.layers-1
         slot += 1
-        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, shifts)
+        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts)
     end
     return _inkling2_rms(only(_inkling2_mix(blocks, x, model.text.output_query)), c.eps, model.text.norm), recent
 end
@@ -332,7 +368,7 @@ function inkling2_forward!(cache::Inkling2MiniCache, ids::AbstractVector;
     end
     x = _inkling2_rms(model.text.embedding[:,model.device(ids)], model.config.text.eps, model.text.embed_norm)
     image_features === nothing || (x[:,model.device(positions)] = image_features)
-    hidden, visits = _inkling2_decoder(model, cache.visits, cache.position, x)
+    hidden, visits = _inkling2_decoder(model, cache.visits, cache.position, cache.capacity, x)
     last_only && (hidden = hidden[:,end:end])
     logits = _inkling2_softcap.(model.text.output * hidden, model.config.text.logit_cap)
     cache.visits = visits

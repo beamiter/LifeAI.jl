@@ -121,6 +121,86 @@ function inkling2_test_weights(path)
     end
 end
 
+function inkling2_test_global_kv(model)
+    @testset "Lazy global KV growth and rollback" begin
+        ids = [3, 9, 1, 7, 8, 3, 6, 4, 11, 10, 9, 5, 2, 7]
+        limit = length(ids)
+        cache = Inkling2MiniCache(model; capacity=limit)
+        global_slots = [2, 4, 5, 7, 8, 10]
+        sliding_slots = [1, 3, 6, 9, 11]
+
+        function check_layout(position, backing_capacity)
+            @test cache.position == position
+            for slot in global_slots
+                visit = cache.visits[slot]
+                @test size(visit.keys, 2) == size(visit.values, 2) == position
+                @test size(visit.kv_storage.keys, 2) ==
+                    size(visit.kv_storage.values, 2) == backing_capacity
+            end
+            for slot in sliding_slots
+                visit = cache.visits[slot]
+                @test visit.kv_storage === nothing
+                @test size(visit.keys, 2) == size(visit.values, 2) == 1
+            end
+            return [cache.visits[slot].kv_storage for slot in global_slots]
+        end
+
+        first = inkling2_forward!(cache, ids[1:3])
+        exact = check_layout(3, 3)
+        @test all(cache.visits[slot].keys === storage.keys &&
+            cache.visits[slot].values === storage.values for (slot, storage) in zip(global_slots, exact))
+        # Slots 2 and 5 revisit the same physical layer and need distinct storage.
+        @test exact[1].keys !== exact[3].keys
+        @test exact[1].values !== exact[3].values
+
+        second = inkling2_forward!(cache, ids[4:5])
+        grown = check_layout(5, 6)
+        @test all(a.keys !== b.keys && a.values !== b.values for (a, b) in zip(exact, grown))
+
+        # Fail at the vocabulary projection, after every decoder visit can write
+        # position 6 into spare backing storage. The live prefix must stay valid.
+        previous_visits = cache.visits
+        saved = [(Array(cache.visits[slot].keys), Array(cache.visits[slot].values))
+            for slot in global_slots]
+        bad_output = similar(model.text.output, size(model.text.output, 1), size(model.text.output, 2) + 1)
+        cache.model = LifeAI.Inkling2MiniModel(model.config, merge(model.text, (; output=bad_output)),
+            model.vision, model.device)
+        try
+            @test_throws DimensionMismatch inkling2_forward!(cache, ids[7:7])
+        finally
+            cache.model = model
+        end
+        @test cache.position == 5
+        @test cache.visits === previous_visits
+        for (slot, (keys, values)) in zip(global_slots, saved)
+            @test Array(cache.visits[slot].keys) == keys
+            @test Array(cache.visits[slot].values) == values
+        end
+
+        third = inkling2_forward!(cache, ids[6:6])
+        reused = check_layout(6, 6)
+        @test all(a.keys === b.keys && a.values === b.values for (a, b) in zip(grown, reused))
+
+        fourth = inkling2_forward!(cache, ids[7:9])
+        check_layout(9, 12)
+        fifth = inkling2_forward!(cache, ids[10:12])
+        check_layout(12, 12)
+        sixth = inkling2_forward!(cache, ids[13:14])
+        check_layout(limit, limit)
+        @test_throws ArgumentError inkling2_forward!(cache, [2])
+
+        expected = inkling2_forward!(Inkling2MiniCache(model; capacity=limit), ids)
+        @test Array(hcat(first, second, third, fourth, fifth, sixth)) ≈ Array(expected) atol=5f-5 rtol=5f-5
+
+        @test reset_inkling2_cache!(cache) === cache
+        @test cache.position == 0
+        @test all(isnothing, cache.visits)
+        @test Array(inkling2_forward!(cache, ids[1:3])) ≈ Array(first) atol=5f-5 rtol=5f-5
+        reset = check_layout(3, 3)
+        @test all(a.keys !== b.keys && a.values !== b.values for (a, b) in zip(exact, reset))
+    end
+end
+
 @testset "Inkling 2 Mini packed checkpoint and looped cache" begin
     mktempdir() do path
         inkling2_test_weights(path)
@@ -167,6 +247,7 @@ end
         @test chunked.position == 0
         @test all(isnothing, chunked.visits)
         @test inkling2_forward!(chunked, ids; image_features=features, last_only=true) ≈ logits[:,end:end]
+        inkling2_test_global_kv(model)
     end
 end
 
@@ -239,6 +320,7 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
             @test Array(inkling2_forward!(cache, ids[6:6])) ≈
                 Array(inkling2_forward!(ref_cache, ids[6:6])) atol=5f-5 rtol=5f-5
             @test cache.position == length(ids)
+            inkling2_test_global_kv(reference)
 
             extension = Base.get_extension(LifeAI, :LifeAICUDAExt)
             if extension._inkling2_grouped_supported()

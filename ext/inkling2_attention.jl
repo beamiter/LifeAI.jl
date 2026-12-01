@@ -1,3 +1,14 @@
+# KV views retain the backing buffer's stride between heads. Pass that stride
+# to cuBLAS so attention can use the active tokens without packing the cache.
+const _Inkling2CuKVView = SubArray{Float32,3,<:CUDA.CuArray{Float32,3},
+    <:Tuple{Base.Slice,UnitRange{Int},Base.Slice}}
+
+LifeAI._inkling2_key_scores(k::_Inkling2CuKVView, q::CUDA.CuArray{Float32,3}) =
+    CUDA.CUBLAS.gemm_strided_batched('T', 'N', k, q)
+
+LifeAI._inkling2_value_context(v::_Inkling2CuKVView, p::CUDA.CuArray{Float32,3}) =
+    CUDA.CUBLAS.gemm_strided_batched('N', 'N', v, p)
+
 # Inkling's grouped scores already contain the QK dot products. Apply the
 # relative-position bias, causal mask and learned sink in one softmax pass.
 @inline function _inkling2_reduce_block(value, warp_reduce, identity)

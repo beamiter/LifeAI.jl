@@ -11,6 +11,7 @@ benchmark_results/*
 benchmark_results/inkling2_mini/*
 !benchmark_results/inkling2_mini/summary.json
 !benchmark_results/inkling2_mini/optimization.json
+!benchmark_results/inkling2_mini/long_kv_cache.json
 !benchmark_results/flint_decode_optimized/
 benchmark_results/flint_decode_optimized/*
 !benchmark_results/flint_decode_optimized/summary.json
