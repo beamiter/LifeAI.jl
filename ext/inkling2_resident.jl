@@ -24,8 +24,9 @@ end
 _inkling2_grouped_supported() = CUDA.capability(CUDA.device()) >= v"8.0" &&
     CUDA.CUBLAS.version() >= v"12.5"
 
-function _inkling2_grouped_bf16(weight, x, experts, counts)
-    input, output, _ = size(weight)
+function _inkling2_grouped_bf16(weight, x, experts, counts,
+        input=size(weight, 1), output=size(weight, 2),
+    )
     y = similar(x, BFloat16, output, size(x, 2))
     offsets = cumsum([0; counts[1:end-1]])
     weight_base, input_base, output_base = UInt(pointer(weight)), UInt(pointer(x)), UInt(pointer(y))
@@ -61,7 +62,7 @@ function _inkling2_grouped_bf16(weight, x, experts, counts)
     return y
 end
 
-_inkling2_grouped_projection(experts::LifeAI._Inkling2ResidentExperts, x, active, counts) =
+_inkling2_grouped_projection(experts::LifeAI._Inkling2ResidentExperts, x, active, counts, workspace=nothing) =
     _inkling2_grouped_bf16(experts.weight, x, active, counts)
 
 function _inkling2_resident_pack!(packed, x, token_ids)
@@ -88,7 +89,7 @@ function _inkling2_resident_combine!(out, projected, slots, factors)
     return nothing
 end
 
-function LifeAI._inkling2_resident_moe(model, layer, x::CUDA.CuMatrix{Float32})
+function LifeAI._inkling2_resident_moe(model, layer, x::CUDA.CuMatrix{Float32}, workspace=nothing)
     c = model.config.text
     tokens = size(x, 2)
     logits = layer.router * x
@@ -119,12 +120,12 @@ function LifeAI._inkling2_resident_moe(model, layer, x::CUDA.CuMatrix{Float32})
     indices = CUDA.CuArray(token_ids)
     threads = 256
     CUDA.@cuda threads=threads blocks=cld(length(packed), threads) _inkling2_resident_pack!(packed, x, indices)
-    activation = _inkling2_grouped_projection(layer.gate_up, packed, active, counts)
+    activation = _inkling2_grouped_projection(layer.gate_up, packed, active, counts, workspace)
     gate = view(activation, 1:2:size(activation,1), :)
     up = view(activation, 2:2:size(activation,1), :)
     hidden = BFloat16.(LifeAI._inkling2_softcap.(Float32.(gate), c.gate_cap) .*
         LifeAI._inkling2_sigmoid.(Float32.(gate)) .* LifeAI._inkling2_softcap.(Float32.(up), c.up_cap))
-    projected = _inkling2_grouped_projection(layer.down, hidden, active, counts)
+    projected = _inkling2_grouped_projection(layer.down, hidden, active, counts, workspace)
     out = similar(x)
     gpu_slots = CUDA.CuArray(slots)
     CUDA.@cuda threads=threads blocks=cld(length(out), threads) _inkling2_resident_combine!(

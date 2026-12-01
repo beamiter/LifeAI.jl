@@ -210,65 +210,171 @@ _inkling2_cuda_packed(experts::LifeAI._Inkling2NVFP4Experts) =
 _inkling2_cuda_packed(experts::LifeAI._Inkling2MXFP8Experts) = experts.packed isa CUDA.CuArray
 _inkling2_cuda_packed(::Any) = false
 
-function LifeAI._inkling2_moe(model, layer, x::CUDA.CuArray{Float32,2}, shifts)
+mutable struct _Inkling2PrefillWorkspace{A<:CUDA.CuVector{BFloat16}}
+    buffer::A
+end
+
+function LifeAI._inkling2_prefill_workspace(model, x::CUDA.CuMatrix{Float32})
+    model.text.expert_backend === :packed && size(x, 2) >= 16 &&
+        model.config.text.experts <= 1024 && _inkling2_grouped_supported() || return nothing
+    return _Inkling2PrefillWorkspace(similar(x, BFloat16, 0))
+end
+
+LifeAI._inkling2_release_prefill_workspace!(workspace::_Inkling2PrefillWorkspace) =
+    CUDA.unsafe_free!(workspace.buffer)
+
+function LifeAI._inkling2_moe(model, layer, x::CUDA.CuArray{Float32,2}, shifts, workspace=nothing)
     if model.config.text.experts <= 1024 && layer.router_bias isa CUDA.CuArray &&
             _inkling2_cuda_packed(layer.gate_up) && _inkling2_cuda_packed(layer.down)
         tokens = size(x, 2)
         tokens == 1 && return _inkling2_packed_decode_moe(model, layer, x)
         if tokens >= 16 && _inkling2_grouped_supported()
-            return LifeAI._inkling2_resident_moe(model, layer, x)
+            return LifeAI._inkling2_resident_moe(model, layer, x, workspace)
         end
     end
     return invoke(LifeAI._inkling2_moe, Tuple{Any,Any,Any,Any}, model, layer, x, shifts)
 end
 
-# Stage only the experts that receive tokens in this projection. Preserve the
-# serialized input-major layout expected by the grouped transpose GEMM.
+# E2M1 and the serialized unsigned E4M3 magnitude are exact binary
+# fractions. Construct Float32 bits directly before doing the same scale
+# multiplications and BF16 rounding as the reference.
+@inline function _inkling2_stage_e2m1(code)
+    bits = UInt32(code)
+    exponent = (bits >> 1) & UInt32(3)
+    fraction = bits & UInt32(1)
+    magnitude = iszero(exponent) ? fraction * UInt32(0x3f000000) :
+        ((exponent + UInt32(126)) << 23) | (fraction << 22)
+    return reinterpret(Float32, magnitude | ((bits & UInt32(8)) << 28))
+end
+
+@inline function _inkling2_stage_e4m3(code)
+    bits = UInt32(code)
+    exponent = bits >> 3
+    fraction = bits & UInt32(7)
+    return iszero(exponent) ? Float32(fraction) * 0.001953125f0 :
+        reinterpret(Float32, ((exponent + UInt32(120)) << 23) | (fraction << 20))
+end
+
+@inline function _inkling2_stage_mxfp8(code, scale)
+    magnitude = code & 0x7f
+    magnitude == 0x7f && return NaN32
+    value = _inkling2_stage_e4m3(magnitude) * scale
+    return iszero(code & 0x80) ? value : -value
+end
+
+@inline function _inkling2_stage_pair(low, high)
+    a = UInt32(reinterpret(UInt16, BFloat16(low)))
+    b = UInt32(reinterpret(UInt16, BFloat16(high)))
+    return a | (b << 16)
+end
+
 function _inkling2_stage_active_kernel!(staged, packed, scales, factors, active)
-    i = (CUDA.blockIdx().x - Int32(1)) * CUDA.blockDim().x + CUDA.threadIdx().x
+    group = CUDA.blockIdx().y
+    @inbounds expert = active[group]
+    output_pairs = reinterpret(UInt32, staged)
+    input_pairs = factors === nothing ? reinterpret(UInt16, packed) : packed
+    items = size(input_pairs, 1) * size(input_pairs, 2)
+    scale_count = size(scales, 1) * size(scales, 2)
+    source = items * (expert - 1)
+    destination = items * (group - 1)
+    scale_base = scale_count * (expert - 1)
+    @inbounds factor = factors === nothing ? 1f0 : factors[expert]
+    offset = (CUDA.blockIdx().x - Int32(1)) * CUDA.blockDim().x + CUDA.threadIdx().x
     stride = CUDA.blockDim().x * CUDA.gridDim().x
-    width = Int32(size(packed, 1))
-    rows = Int32(size(packed, 2))
-    elements = width * rows * Int32(length(active))
-    @inbounds while i <= elements
-        input = (i - Int32(1)) % width + Int32(1)
-        column = (i - Int32(1)) ÷ width
-        row = column % rows + Int32(1)
-        expert = active[column ÷ rows + Int32(1)]
-        code = packed[input, row, expert]
+    # Every row is aligned to the format's scale block. The flat scale index
+    # therefore needs no division by the projection width or output size.
+    @inbounds while offset <= items
+        code = input_pairs[source + offset]
         if factors === nothing
-            block = (input - Int32(1)) ÷ Int32(32) + Int32(1)
-            staged[i] = BFloat16(LifeAI._inkling2_mxfp8_value(code, scales[block, row, expert]))
+            scale_code = scales[scale_base + ((offset - 1) >> 4) + 1]
+            exponent = UInt32(scale_code)
+            scale = reinterpret(Float32, iszero(exponent) ? UInt32(0x00400000) : exponent << 23)
+            low = _inkling2_stage_mxfp8(UInt8(code & 0xff), scale)
+            high = _inkling2_stage_mxfp8(UInt8(code >> 8), scale)
         else
-            block = (input - Int32(1)) ÷ Int32(8) + Int32(1)
-            scale = LifeAI._nvfp4_decode_e4m3(scales[block, row, expert])
-            factor = factors[expert]
-            staged[2i-1] = BFloat16((LifeAI._nvfp4_decode_e2m1(code & 0x0f) * scale) * factor)
-            staged[2i] = BFloat16((LifeAI._nvfp4_decode_e2m1(code >> 4) * scale) * factor)
+            scale = _inkling2_stage_e4m3(scales[scale_base + ((offset - 1) >> 3) + 1])
+            low = (_inkling2_stage_e2m1(code & 0x0f) * scale) * factor
+            high = (_inkling2_stage_e2m1(code >> 4) * scale) * factor
         end
-        i += stride
+        output_pairs[destination + offset] = _inkling2_stage_pair(low, high)
+        offset += stride
     end
-    return
+    return nothing
+end
+
+_inkling2_staging_buffer(x, dims, ::Nothing, limit) = similar(x, BFloat16, dims)
+
+function _inkling2_staging_buffer(x, dims, workspace::_Inkling2PrefillWorkspace, limit)
+    required = prod(dims)
+    allocated = length(workspace.buffer)
+    if allocated < required
+        # Grow toward the full projection size without reserving it for a
+        # sparse first set of routes.
+        capacity = max(required, min(limit, allocated + allocated ÷ 2))
+        # Packed BF16 writes reinterpret the flat owner in 32-bit pairs.
+        expanded = similar(x, BFloat16, capacity + isodd(capacity))
+        CUDA.unsafe_free!(workspace.buffer)
+        workspace.buffer = expanded
+    end
+    return workspace.buffer
+end
+
+function _inkling2_stage_storage(experts, x, active, workspace)
+    _inkling2_cuda_packed(experts) || throw(ArgumentError("packed staging requires CUDA expert storage"))
+    width, rows, count = size(experts.packed)
+    factors = _inkling2_packed_factors(experts)
+    block_width = factors === nothing ? 32 : 8
+    expanded_width = factors === nothing ? width : 2width
+    size(x, 1) == expanded_width || throw(DimensionMismatch("Inkling 2 expert input width mismatch"))
+    width % block_width == 0 && size(experts.scales) == (width ÷ block_width, rows, count) ||
+        throw(DimensionMismatch("Inkling 2 expert scale blocks do not match the input width"))
+    all(expert -> 1 <= expert <= count, active) || throw(ArgumentError("Inkling 2 expert ID out of range"))
+    groups = length(active)
+    dims = (expanded_width, rows, groups)
+    staged = _inkling2_staging_buffer(x, dims, workspace, expanded_width * rows * count)
+    groups == 0 && return staged, dims
+    ids = nothing
+    try
+        ids = CUDA.CuArray(collect(Int32, active))
+        threads = 256
+        # Enough blocks to cover the GPU even when few experts receive tokens.
+        items = (expanded_width ÷ 2) * rows
+        blocks = (min(cld(items, threads), cld(8192, groups)), groups)
+        CUDA.@cuda threads=threads blocks=blocks _inkling2_stage_active_kernel!(
+            staged, experts.packed, experts.scales, factors, ids,
+        )
+        return staged, dims
+    catch
+        workspace === nothing && CUDA.unsafe_free!(staged)
+        rethrow()
+    finally
+        ids === nothing || CUDA.unsafe_free!(ids)
+    end
+end
+
+function _inkling2_stage_active(experts, x, active, workspace=nothing)
+    staged, dims = _inkling2_stage_storage(experts, x, active, workspace)
+    workspace === nothing && return staged
+    required = prod(dims)
+    length(staged) == required && return reshape(staged, dims)
+    prefix = view(staged, 1:required)
+    try
+        return reshape(prefix, dims)
+    finally
+        CUDA.unsafe_free!(prefix)
+    end
 end
 
 function _inkling2_grouped_projection(
         experts::Union{LifeAI._Inkling2NVFP4Experts{<:CUDA.CuArray},
-            LifeAI._Inkling2MXFP8Experts{<:CUDA.CuArray}}, x, active, counts,
+            LifeAI._Inkling2MXFP8Experts{<:CUDA.CuArray}}, x, active, counts, workspace=nothing,
     )
-    _inkling2_cuda_packed(experts) || throw(ArgumentError("packed staging requires CUDA expert storage"))
-    width, rows, _ = size(experts.packed)
-    expanded_width = size(x, 1)
-    ids = CUDA.CuArray(Int32.(active))
-    staged = similar(x, BFloat16, expanded_width, rows, length(active))
-    threads = 256
-    blocks = min(cld(width * rows * length(active), threads), 65535)
+    staged, dims = _inkling2_stage_storage(experts, x, active, workspace)
     try
-        CUDA.@cuda threads=threads blocks=blocks _inkling2_stage_active_kernel!(
-            staged, experts.packed, experts.scales, _inkling2_packed_factors(experts), ids,
-        )
-        return _inkling2_grouped_bf16(staged, x, eachindex(active), counts)
+        # Both the expansion and GEMM use the submitting stream. The GEMM
+        # only needs the staging address and matrix dimensions.
+        return _inkling2_grouped_bf16(staged, x, eachindex(active), counts, dims[1], dims[2])
     finally
-        # Grouped GEMM and this release are ordered on the submitting stream.
-        CUDA.unsafe_free!(staged)
+        workspace === nothing && CUDA.unsafe_free!(staged)
     end
 end

@@ -1,0 +1,331 @@
+{
+  "run_date": "2026-12-01",
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "hardware": {
+    "gpu": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "driver": "580.126.09",
+    "total_vram_mib": 73415
+  },
+  "backend": {
+    "expert_backend": "packed",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "julia_threads": 4,
+    "blas_threads": 2
+  },
+  "protocol": {
+    "batch": 1,
+    "cache_capacity": "Prompt length plus 16 decode positions, including during warmup.",
+    "chunk_size": 512,
+    "decode_steps": 16,
+    "warmup_decode_steps": 4,
+    "repeats": 2,
+    "fixture": {
+      "ids": "Zero-based p(i) = 100 + ((7919*i + 19) % 128011). Prompt starts at i=0 and fixed continuation starts at i=50000.",
+      "sha256": "84b1b7d83363fc3a4e9edb8725a7ae2a1aec2820737b10b81b23ed95c29aeee5"
+    },
+    "timing": "CUDA-synchronized wall time per phase, median of two trials after one warmup at each prompt length.",
+    "cuda_allocated_bytes": "Cumulative CUDA.jl allocator bytes per phase including temporaries. The samples also include process VRAM from nvidia-smi.",
+    "logits": "Full vocabulary at the end of prefill and the end of forced decode, first measured trial. Argmax IDs checked in both trials."
+  },
+  "benchmark_script": "scripts/benchmark_inkling2_long_cache.jl",
+  "baseline_commit": "6565ba290569a68d746e0359f29754fa34abd455",
+  "candidate_source_blobs": {
+    "src/models/inkling2_mini.jl": "313f287141114345adc91ad43f07aba29922ac5c",
+    "ext/inkling2_attention.jl": "3767d1e4eb38f6f4f815f061f0d2db290500fdb9"
+  },
+  "sliding_cache": {
+    "window_tokens": 1024,
+    "retained_history_tokens": 1023,
+    "max_backing_slots_when_request_allows": 1280,
+    "max_extra_retained_bytes_vs_saturated_baseline": 84213760,
+    "notes": "Oversized prefill uses temporary working storage for attention. A new backing and the old one can coexist during compaction."
+  },
+  "baseline_loaded_vram_mib": 22710,
+  "candidate_loaded_vram_mib": 22678,
+  "contexts": [
+    {
+      "prompt_tokens": 512,
+      "prefill": {
+        "before_s": 0.504957823,
+        "after_s": 0.46486405499999994,
+        "before_tokens_s": 1013.9460697096675,
+        "after_tokens_s": 1101.39726763774,
+        "speedup": 1.086248372118167,
+        "before_gpu_allocated_bytes": 76815540043.0,
+        "after_gpu_allocated_bytes": 76815540043.0,
+        "gpu_allocation_reduction_fraction": 0.0,
+        "parity": {
+          "vocabulary_size": 200058,
+          "max_abs_logit_error": 0.0,
+          "mean_abs_logit_error": 0.0,
+          "different_logits": 0,
+          "before_argmax_id": 5424,
+          "after_argmax_id": 5424,
+          "all_measured_argmax_ids_agree": true
+        }
+      },
+      "decode": {
+        "before_s": 0.6800645225,
+        "after_s": 0.584268961,
+        "before_tokens_s": 23.527179364072765,
+        "after_tokens_s": 27.3846482835839,
+        "speedup": 1.1639579849253707,
+        "before_gpu_allocated_bytes": 3521178048.0,
+        "after_gpu_allocated_bytes": 965274048.0,
+        "gpu_allocation_reduction_fraction": 0.7258661633005841,
+        "parity": {
+          "vocabulary_size": 200058,
+          "max_abs_logit_error": 0.0,
+          "mean_abs_logit_error": 0.0,
+          "different_logits": 0,
+          "before_argmax_id": 302,
+          "after_argmax_id": 302,
+          "all_measured_argmax_ids_agree": true
+        }
+      },
+      "baseline_samples": [
+        {
+          "cache_setup_s": 3.75e-06,
+          "prefill_s": 0.428425379,
+          "decode_s": 0.685852682,
+          "prefill_vram_mib": 38466,
+          "decode_vram_mib": 38466,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 76815540043,
+          "decode_gpu_allocated_bytes": 3521178048,
+          "prefill_id": 5424,
+          "decode_id": 302
+        },
+        {
+          "cache_setup_s": 4.49e-06,
+          "prefill_s": 0.581490267,
+          "decode_s": 0.674276363,
+          "prefill_vram_mib": 40066,
+          "decode_vram_mib": 40066,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 76815540043,
+          "decode_gpu_allocated_bytes": 3521178048,
+          "prefill_id": 5424,
+          "decode_id": 302
+        }
+      ],
+      "candidate_samples": [
+        {
+          "cache_setup_s": 4.18e-06,
+          "prefill_s": 0.397338319,
+          "decode_s": 0.57622195,
+          "prefill_vram_mib": 38562,
+          "decode_vram_mib": 38562,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 76815540043,
+          "decode_gpu_allocated_bytes": 965274048,
+          "prefill_id": 5424,
+          "decode_id": 302
+        },
+        {
+          "cache_setup_s": 3.68e-06,
+          "prefill_s": 0.532389791,
+          "decode_s": 0.592315972,
+          "prefill_vram_mib": 40258,
+          "decode_vram_mib": 40258,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 76815540043,
+          "decode_gpu_allocated_bytes": 965274048,
+          "prefill_id": 5424,
+          "decode_id": 302
+        }
+      ]
+    },
+    {
+      "prompt_tokens": 4096,
+      "prefill": {
+        "before_s": 3.9877889205,
+        "after_s": 3.9389334905,
+        "before_tokens_s": 1027.135608643607,
+        "after_tokens_s": 1039.8753900970444,
+        "speedup": 1.012403212726955,
+        "before_gpu_allocated_bytes": 612730768368.0,
+        "after_gpu_allocated_bytes": 612395551728.0,
+        "gpu_allocation_reduction_fraction": 0.0005470863506542113,
+        "parity": {
+          "vocabulary_size": 200058,
+          "max_abs_logit_error": 0.0,
+          "mean_abs_logit_error": 0.0,
+          "different_logits": 0,
+          "before_argmax_id": 626,
+          "after_argmax_id": 626,
+          "all_measured_argmax_ids_agree": true
+        }
+      },
+      "decode": {
+        "before_s": 0.8860877545000001,
+        "after_s": 0.618715761,
+        "before_tokens_s": 18.056902286194497,
+        "after_tokens_s": 25.860016842208744,
+        "speedup": 1.432140265940308,
+        "before_gpu_allocated_bytes": 11834290624.0,
+        "after_gpu_allocated_bytes": 1521545664.0,
+        "gpu_allocation_reduction_fraction": 0.8714290773868357,
+        "parity": {
+          "vocabulary_size": 200058,
+          "max_abs_logit_error": 0.0,
+          "mean_abs_logit_error": 0.0,
+          "different_logits": 0,
+          "before_argmax_id": 302,
+          "after_argmax_id": 302,
+          "all_measured_argmax_ids_agree": true
+        }
+      },
+      "baseline_samples": [
+        {
+          "cache_setup_s": 3.02e-06,
+          "prefill_s": 3.943124913,
+          "decode_s": 0.886555151,
+          "prefill_vram_mib": 42498,
+          "decode_vram_mib": 42498,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 612730768368,
+          "decode_gpu_allocated_bytes": 11834290624,
+          "prefill_id": 626,
+          "decode_id": 302
+        },
+        {
+          "cache_setup_s": 3.8e-06,
+          "prefill_s": 4.032452928,
+          "decode_s": 0.885620358,
+          "prefill_vram_mib": 43682,
+          "decode_vram_mib": 44034,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 612730768368,
+          "decode_gpu_allocated_bytes": 11834290624,
+          "prefill_id": 626,
+          "decode_id": 302
+        }
+      ],
+      "candidate_samples": [
+        {
+          "cache_setup_s": 3.2e-06,
+          "prefill_s": 3.931349156,
+          "decode_s": 0.647103066,
+          "prefill_vram_mib": 41506,
+          "decode_vram_mib": 41506,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 612395551728,
+          "decode_gpu_allocated_bytes": 1521545664,
+          "prefill_id": 626,
+          "decode_id": 302
+        },
+        {
+          "cache_setup_s": 4.17e-06,
+          "prefill_s": 3.946517825,
+          "decode_s": 0.590328456,
+          "prefill_vram_mib": 43810,
+          "decode_vram_mib": 43810,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 612395551728,
+          "decode_gpu_allocated_bytes": 1521545664,
+          "prefill_id": 626,
+          "decode_id": 302
+        }
+      ]
+    },
+    {
+      "prompt_tokens": 8192,
+      "prefill": {
+        "before_s": 8.117752197000002,
+        "after_s": 7.9604286135,
+        "before_tokens_s": 1009.1463500237711,
+        "after_tokens_s": 1029.0903163313694,
+        "speedup": 1.0197632051160157,
+        "before_gpu_allocated_bytes": 1241272616936.0,
+        "after_gpu_allocated_bytes": 1240937400296.0,
+        "gpu_allocation_reduction_fraction": 0.00027005883754002425,
+        "parity": {
+          "vocabulary_size": 200058,
+          "max_abs_logit_error": 0.0,
+          "mean_abs_logit_error": 0.0,
+          "different_logits": 0,
+          "before_argmax_id": 157,
+          "after_argmax_id": 157,
+          "all_measured_argmax_ids_agree": true
+        }
+      },
+      "decode": {
+        "before_s": 0.9056690425,
+        "after_s": 0.6100967285000001,
+        "before_tokens_s": 17.666497637849865,
+        "after_tokens_s": 26.225349608639966,
+        "speedup": 1.4844679543302943,
+        "before_gpu_allocated_bytes": 12154827712.0,
+        "after_gpu_allocated_bytes": 1842082752.0,
+        "gpu_allocation_reduction_fraction": 0.8484484687363045,
+        "parity": {
+          "vocabulary_size": 200058,
+          "max_abs_logit_error": 0.0,
+          "mean_abs_logit_error": 0.0,
+          "different_logits": 0,
+          "before_argmax_id": 302,
+          "after_argmax_id": 302,
+          "all_measured_argmax_ids_agree": true
+        }
+      },
+      "baseline_samples": [
+        {
+          "cache_setup_s": 3.51e-06,
+          "prefill_s": 8.135244842,
+          "decode_s": 0.915989596,
+          "prefill_vram_mib": 44514,
+          "decode_vram_mib": 44514,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 1241272616936,
+          "decode_gpu_allocated_bytes": 12154827712,
+          "prefill_id": 157,
+          "decode_id": 302
+        },
+        {
+          "cache_setup_s": 4.13e-06,
+          "prefill_s": 8.100259552,
+          "decode_s": 0.895348489,
+          "prefill_vram_mib": 39330,
+          "decode_vram_mib": 41346,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 1241272616936,
+          "decode_gpu_allocated_bytes": 12154827712,
+          "prefill_id": 157,
+          "decode_id": 302
+        }
+      ],
+      "candidate_samples": [
+        {
+          "cache_setup_s": 2.94e-06,
+          "prefill_s": 8.01247026,
+          "decode_s": 0.609115206,
+          "prefill_vram_mib": 46562,
+          "decode_vram_mib": 46562,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 1240937400296,
+          "decode_gpu_allocated_bytes": 1842082752,
+          "prefill_id": 157,
+          "decode_id": 302
+        },
+        {
+          "cache_setup_s": 3.55e-06,
+          "prefill_s": 7.908386967,
+          "decode_s": 0.611078251,
+          "prefill_vram_mib": 51394,
+          "decode_vram_mib": 51394,
+          "cache_setup_gpu_allocated_bytes": 0,
+          "prefill_gpu_allocated_bytes": 1240937400296,
+          "decode_gpu_allocated_bytes": 1842082752,
+          "prefill_id": 157,
+          "decode_id": 302
+        }
+      ]
+    }
+  ]
+}

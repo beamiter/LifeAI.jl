@@ -693,6 +693,14 @@ CUDA 优化后，默认 `packed` 在三组短请求上达到 20.87–26.73 tok/s
 
 全局 KV 缓存按需扩容，CUDA 注意力直接按步幅读取有效前缀。同一张卡以 512 token 分块预填充 8,192 token 后，16 次缓存解码吞吐从 12.82 到 17.39 tok/s，累计 CUDA 分配从 20.22 到 12.15 GB。512、4,096 和 8,192-token 输入的预填充与解码端点 logits 全部一致。[逐次测量](benchmark_results/inkling2_mini/long_kv_cache.json) [复现脚本](scripts/benchmark_inkling2_long_cache.jl)
 
+滑窗 KV 缓冲区现在复用已分配的空间，缓冲区用满时才迁移保留的历史。对 8,192-token 输入，16 次缓存解码吞吐从 17.67 到 26.23 tok/s，累计 CUDA 分配从 12.15 到 1.84 GB。三种输入长度的预填充和解码端点 logits 逐值一致。[滑窗缓存基准](benchmark_results/inkling2_mini/sliding_kv_cache.json)
+
+预填充的专家权重展开按活跃专家分组。相邻权重在保留原缩放和舍入顺序后合并写入 BF16 缓冲区。同进程交错测量的 512-token 预填充中位数由 0.496 秒降到 0.442 秒。32、128、512-token 的末位置 logits 逐位一致。[预填充剖析与基准](benchmark_results/inkling2_mini/prefill_expert_staging.json)
+
+Packed 预填充在每次前向中复用一块按需扩展的 BF16 权重展开区。同进程 512-token 基准中，累计 CUDA 分配从 101.39 GB 降至 25.42 GB，前向耗时中位数由 0.424 到 0.396 秒。三种输入长度的末位置 logits 逐位一致。[预填充工作区基准](benchmark_results/inkling2_mini/prefill_workspace.json)
+
+循环层共用上一轮归一化后的残差栈，单例维度直接重塑。滑窗控制器复用输入的无权重归一化结果。512-token 输入的预填充中位数由 0.490 变为 0.478 秒，后续 16 步解码吞吐由 27.08 变为 26.99 tok/s。预填充及解码端点的 logits 逐位一致，并对 32-token 输入核验了全部位置。[残差混合基准](benchmark_results/inkling2_mini/residual_mixing.json)
+
 官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 
 ## Flint：原生推理与权重量化

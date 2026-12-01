@@ -12,6 +12,10 @@ benchmark_results/inkling2_mini/*
 !benchmark_results/inkling2_mini/summary.json
 !benchmark_results/inkling2_mini/optimization.json
 !benchmark_results/inkling2_mini/long_kv_cache.json
+!benchmark_results/inkling2_mini/sliding_kv_cache.json
+!benchmark_results/inkling2_mini/prefill_expert_staging.json
+!benchmark_results/inkling2_mini/prefill_workspace.json
+!benchmark_results/inkling2_mini/residual_mixing.json
 !benchmark_results/flint_decode_optimized/
 benchmark_results/flint_decode_optimized/*
 !benchmark_results/flint_decode_optimized/summary.json

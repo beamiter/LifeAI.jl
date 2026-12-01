@@ -1,0 +1,365 @@
+{
+  "run_date": "2026-12-01",
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "environment": {
+    "gpu": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "julia_threads": 4,
+    "blas_threads": 2
+  },
+  "source_blobs": {
+    "src/models/inkling2_mini.jl": "721314fca82cb92ea2ea39c3d9cb7db4ce938f87",
+    "ext/inkling2_experts.jl": "bfebe169a6b430ae6591a8e54ed2a972216790b6",
+    "ext/inkling2_resident.jl": "d5b32d2bd8982d635fb19512dfa83b5b89f55f89"
+  },
+  "ab_protocol": {
+    "mode": "packed",
+    "batch": 1,
+    "order": [
+      "allocate_per_projection",
+      "reuse",
+      "reuse",
+      "allocate_per_projection",
+      "reuse",
+      "allocate_per_projection",
+      "allocate_per_projection",
+      "reuse",
+      "allocate_per_projection",
+      "reuse",
+      "reuse",
+      "allocate_per_projection",
+      "reuse",
+      "allocate_per_projection",
+      "allocate_per_projection",
+      "reuse",
+      "allocate_per_projection",
+      "reuse",
+      "reuse",
+      "allocate_per_projection"
+    ],
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "script_sha256": "8c45e976f916b878ef3b959f1a4b74a99a5ad6bbfd46e2299da7989b7eb4d51b",
+    "baseline": "Disable only the forward-local workspace factory. The same staging kernel then uses a fresh allocation for each projection.",
+    "candidate": "Enable one BF16 workspace per forward. The flat buffer is rounded to BF16 pairs and grows geometrically up to full projection size. Grouped GEMM consumes it using the active matrix dimensions.",
+    "timing": "CUDA-synchronized one-shot prefill wall time for each of ten interleaved samples per mode.",
+    "cuda_allocated_bytes": "Cumulative CUDA.jl allocator bytes requested during the measured forward, including staging growth and temporaries.",
+    "parity": "Bitwise compare of the final-position vocabulary logits from every warmup and timed sample."
+  },
+  "full_gate_up_workspace_limit_bytes": 1358954496,
+  "validation": {
+    "targeted_cpu_checks": 940,
+    "targeted_cuda_checks": 1069,
+    "passed": true
+  },
+  "historical_transformers": {
+    "backend": "Transformers BF16 eager",
+    "version": "5.24.1",
+    "timing": "Historical same-GPU benchmark on the same prompt token IDs. See summary.json.",
+    "cases": [
+      {
+        "prompt_tokens": 32,
+        "median_prefill_s": 0.14549407099548262
+      },
+      {
+        "prompt_tokens": 128,
+        "median_prefill_s": 0.18052686500595883
+      },
+      {
+        "prompt_tokens": 512,
+        "median_prefill_s": 0.2320688159961719
+      }
+    ]
+  },
+  "prefill": [
+    {
+      "prompt_tokens": 32,
+      "baseline_samples": [
+        {
+          "elapsed": 0.152464248,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.154655805,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.151995976,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.247154245,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.151647425,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.151162954,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.151602835,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.152215497,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.254439417,
+          "cuda_allocated_bytes": 43854816411
+        },
+        {
+          "elapsed": 0.149033078,
+          "cuda_allocated_bytes": 43854816411
+        }
+      ],
+      "candidate_samples": [
+        {
+          "elapsed": 0.139102066,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.141261973,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.14044379,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.138402113,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.141259713,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.137641102,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.138278883,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.138902395,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.138210873,
+          "cuda_allocated_bytes": 2974704795
+        },
+        {
+          "elapsed": 0.13726775,
+          "cuda_allocated_bytes": 2974704795
+        }
+      ],
+      "baseline_median_s": 0.1521057365,
+      "candidate_median_s": 0.138652254,
+      "baseline_median_cuda_allocated_bytes": 43854816411.0,
+      "candidate_median_cuda_allocated_bytes": 2974704795.0,
+      "vocabulary": 200058,
+      "bitwise_equal": true,
+      "cuda_allocated_bytes_reduction_fraction": 0.9321692566873029,
+      "latency_reduction_fraction": 0.08844822561968269
+    },
+    {
+      "prompt_tokens": 128,
+      "baseline_samples": [
+        {
+          "elapsed": 0.227501883,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.225204196,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.221350854,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.263498006,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.224741055,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.250470375,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.223132389,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.252487391,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.224923485,
+          "cuda_allocated_bytes": 70495857771
+        },
+        {
+          "elapsed": 0.257920099,
+          "cuda_allocated_bytes": 70495857771
+        }
+      ],
+      "candidate_samples": [
+        {
+          "elapsed": 0.269629765,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.209511436,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.389639362,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.209869798,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.244392336,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.21051845,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.208437963,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.209204356,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.236458661,
+          "cuda_allocated_bytes": 7771614315
+        },
+        {
+          "elapsed": 0.208581714,
+          "cuda_allocated_bytes": 7771614315
+        }
+      ],
+      "baseline_median_s": 0.2263530395,
+      "candidate_median_s": 0.21019412399999998,
+      "baseline_median_cuda_allocated_bytes": 70495857771.0,
+      "candidate_median_cuda_allocated_bytes": 7771614315.0,
+      "vocabulary": 200058,
+      "bitwise_equal": true,
+      "cuda_allocated_bytes_reduction_fraction": 0.8897578586780879,
+      "latency_reduction_fraction": 0.07138810919302907
+    },
+    {
+      "prompt_tokens": 512,
+      "baseline_samples": [
+        {
+          "elapsed": 0.421815702,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.4435598,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.41788508,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.446058728,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.709407923,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.426046455,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.41790325,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.638623321,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.40529274,
+          "cuda_allocated_bytes": 101388284115
+        },
+        {
+          "elapsed": 0.420349818,
+          "cuda_allocated_bytes": 101388284115
+        }
+      ],
+      "candidate_samples": [
+        {
+          "elapsed": 0.382513579,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.403062893,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.415094881,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.416224664,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.400729186,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.379738961,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.395249859,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.396597873,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.394061076,
+          "cuda_allocated_bytes": 25419542739
+        },
+        {
+          "elapsed": 0.39229729,
+          "cuda_allocated_bytes": 25419542739
+        }
+      ],
+      "baseline_median_s": 0.4239310785,
+      "candidate_median_s": 0.39592386599999996,
+      "baseline_median_cuda_allocated_bytes": 101388284115.0,
+      "candidate_median_cuda_allocated_bytes": 25419542739.0,
+      "vocabulary": 200058,
+      "bitwise_equal": true,
+      "cuda_allocated_bytes_reduction_fraction": 0.7492852062653729,
+      "latency_reduction_fraction": 0.06606548545366919
+    }
+  ]
+}

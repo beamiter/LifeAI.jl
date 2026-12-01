@@ -1,7 +1,8 @@
 """
 Request-local state. Each visit to a shared decoder layer has its own K/V and
-convolution history. Global K/V storage grows on demand within `capacity`.
-Only the prefix through `position` is committed.
+convolution history. Global K/V storage grows on demand within `capacity`;
+sliding visits reuse bounded storage for their retained suffix. Only the state
+through `position` is committed.
 """
 mutable struct Inkling2MiniCache{M}
     model::M
@@ -126,6 +127,42 @@ function _inkling2_append_global_kv(k, v, visit, past, limit)
     return view(storage.keys, :, 1:active, :), view(storage.values, :, 1:active, :), storage
 end
 
+function _inkling2_kv_views(storage, range)
+    if first(range) == 1 && length(range) == size(storage.keys, 2)
+        return storage.keys, storage.values
+    end
+    return view(storage.keys, :, range, :), view(storage.values, :, range, :)
+end
+
+function _inkling2_sliding_capacity(window, limit)
+    span = min(window, limit)
+    return span + min(max(1, span ÷ 4), limit - span)
+end
+
+function _inkling2_append_sliding_kv(k, v, visit, capacity)
+    tokens = size(k, 2)
+    history = visit === nothing ? 0 : length(visit.kv_range)
+    history == 0 && return (keys=k, values=v), 1:tokens
+
+    storage = visit.kv_storage
+    allocated = size(storage.keys, 2)
+    start, tail = first(visit.kv_range), last(visit.kv_range)
+    if tokens > allocated - tail
+        # Pack the live suffix into fresh storage when the old bank fills.
+        # Keeping the old bank intact lets a failed forward be retried.
+        length_needed = history + tokens
+        grown = allocated + min(allocated, capacity - allocated)
+        dims = (size(k, 1), max(length_needed, grown), size(k, 3))
+        storage = (keys=similar(k, dims), values=similar(v, dims))
+        storage.keys[:, 1:history, :] .= visit.keys
+        storage.values[:, 1:history, :] .= visit.values
+        start, tail = 1, history
+    end
+    storage.keys[:, tail+1:tail+tokens, :] .= k
+    storage.values[:, tail+1:tail+tokens, :] .= v
+    return storage, start:tail+tokens
+end
+
 function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, limit)
     c = model.config.text
     q_input, k_input, v_input = inputs
@@ -162,12 +199,13 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, lim
         visit === nothing ? nothing : visit.v_tail, d, kv_heads)
     k = _inkling2_head_major(_inkling2_clip(k, c.qk_clip), d, kv_heads, tokens)
     v = _inkling2_head_major(_inkling2_rms(v, c.eps), d, kv_heads, tokens)
-    kv_storage = nothing
-    if !sliding
+    if sliding
+        sliding_capacity = _inkling2_sliding_capacity(c.window, limit)
+        kv_storage, kv_range = _inkling2_append_sliding_kv(k, v, visit, sliding_capacity)
+        k, v = _inkling2_kv_views(kv_storage, kv_range)
+    else
         k, v, kv_storage = _inkling2_append_global_kv(k, v, visit, past, limit)
-    elseif visit !== nothing
-        k = cat(visit.keys, k; dims=2)
-        v = cat(visit.values, v; dims=2)
+        kv_range = 1:size(k, 2)
     end
     keys = size(k, 2)
     group = heads ÷ kv_heads
@@ -186,11 +224,20 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, lim
     out = tokens == 1 ? out : permutedims(out, (1,3,2))
     gate = _inkling2_sigmoid.(view(projected, gate_rows, :))
     if sliding && keys >= c.window
-        range = (keys-c.window+2):keys
-        k, v = k[:,range,:], v[:,range,:]
+        tail = last(kv_range)
+        kv_range = (tail - c.window + 2):tail
+        if size(kv_storage.keys, 2) > sliding_capacity
+            # An oversized prefill needs the full working range for attention.
+            # Retain only the window suffix once attention has consumed it.
+            k, v = kv_storage.keys[:,kv_range,:], kv_storage.values[:,kv_range,:]
+            kv_storage = (keys=k, values=v)
+            kv_range = 1:length(kv_range)
+        else
+            k, v = _inkling2_kv_views(kv_storage, kv_range)
+        end
     end
     return attn.o * (reshape(out, d*heads, tokens) .* gate),
-        (keys=k, values=v, kv_storage=kv_storage, k_tail=k_tail, v_tail=v_tail)
+        (keys=k, values=v, kv_storage=kv_storage, kv_range=kv_range, k_tail=k_tail, v_tail=v_tail)
 end
 
 function _inkling2_dequantize(experts::_Inkling2NVFP4Experts, expert::Int, shifts)
@@ -239,6 +286,11 @@ function _inkling2_routes(model, layer, x)
     return columns, factors
 end
 
+_inkling2_prefill_workspace(model, x) = nothing
+_inkling2_release_prefill_workspace!(::Nothing) = nothing
+
+_inkling2_moe(model, layer, x, shifts, workspace) = _inkling2_moe(model, layer, x, shifts)
+
 function _inkling2_moe(model, layer, x, shifts)
     c = model.config.text
     columns, factors = _inkling2_routes(model, layer, x)
@@ -258,25 +310,41 @@ function _inkling2_moe(model, layer, x, shifts)
     return out
 end
 
-function _inkling2_mix(blocks, partial, queries)
+function _inkling2_prepare_mix(blocks, partial)
     h, tokens = size(partial)
     stacked = _inkling2_rms(reshape(hcat(blocks..., partial), h, tokens, :), 1f-6)
-    stacked = permutedims(stacked, (1,3,2))
-    count = size(stacked, 2)
-    scores = transpose(queries) * reshape(stacked, h, :)
-    weights = softmax(permutedims(reshape(scores, size(queries,2), count, tokens), (2,1,3)) .*
-        inv(sqrt(Float32(h))); dims=1)
-    result = batched_mul(stacked, weights)
-    return ntuple(i -> result[:,i,:], size(queries,2))
+    count = size(stacked, 3)
+    if tokens == 1 || count == 1
+        return reshape(stacked, h, count, tokens)
+    end
+    return permutedims(stacked, (1,3,2))
 end
 
-function _inkling2_gate(controller, hidden, message, eps)
-    gate_hidden = controller.down * vcat(_inkling2_rms(hidden, eps), _inkling2_rms(message, eps))
+function _inkling2_mix_prepared(stacked, queries)
+    h, count, tokens = size(stacked)
+    query_count = size(queries, 2)
+    scores = transpose(queries) * reshape(stacked, h, :)
+    scores = if query_count == 1 || count == 1
+        reshape(scores, count, query_count, tokens)
+    else
+        permutedims(reshape(scores, query_count, count, tokens), (2,1,3))
+    end
+    weights = softmax(scores .* inv(sqrt(Float32(h))); dims=1)
+    result = batched_mul(stacked, weights)
+    query_count == 1 && return (reshape(result, h, tokens),)
+    return ntuple(i -> result[:,i,:], query_count)
+end
+
+_inkling2_mix(blocks, partial, queries) =
+    _inkling2_mix_prepared(_inkling2_prepare_mix(blocks, partial), queries)
+
+function _inkling2_gate(controller, hidden, message, eps, normalized_hidden=_inkling2_rms(hidden, eps))
+    gate_hidden = controller.down * vcat(normalized_hidden, _inkling2_rms(message, eps))
     return (1f0 .- tanh.(controller.forget * gate_hidden)) .* hidden .+
         tanh.(controller.gain * gate_hidden) .* message
 end
 
-function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shifts)
+function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shifts, workspace)
     c = model.config.text
     layer = model.text.layers[i+1]
     sliding = c.sliding[i+1]
@@ -285,7 +353,14 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shif
     inputs = sliding ? (inputs[1], inputs[1], inputs[1]) :
         layer.queries === nothing ? (x, x, x) : inputs
     if messages !== nothing
-        inputs = ntuple(j -> _inkling2_gate(layer.controllers[j], inputs[j], messages[j], c.eps), 3)
+        if sliding
+            normalized_input = _inkling2_rms(inputs[1], c.eps)
+            inputs = ntuple(j -> _inkling2_gate(
+                layer.controllers[j], inputs[j], messages[j], c.eps, normalized_input,
+            ), 3)
+        else
+            inputs = ntuple(j -> _inkling2_gate(layer.controllers[j], inputs[j], messages[j], c.eps), 3)
+        end
     end
     inputs = if sliding && messages === nothing
         normalized = _inkling2_rms(inputs[1], c.eps, layer.norm[1])
@@ -311,13 +386,13 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shif
     elseif model.text.expert_backend === :reference
         invoke(_inkling2_moe, Tuple{Any,Any,Any,Any}, model, layer, hidden, shifts)
     else
-        _inkling2_moe(model, layer, hidden, shifts)
+        _inkling2_moe(model, layer, hidden, shifts, workspace)
     end
     hidden, mlp_tail = _inkling2_convolve(hidden, visit === nothing ? nothing : visit.mlp_tail, layer.mlp_conv)
     return residual .+ hidden, blocks, merge(updated, (; attn_tail, mlp_tail))
 end
 
-function _inkling2_decoder(model, visits, past, limit, x)
+function _inkling2_decoder(model, visits, past, limit, x, workspace)
     c = model.config.text
     recent = similar(visits)
     blocks = typeof(x)[]
@@ -325,22 +400,25 @@ function _inkling2_decoder(model, visits, past, limit, x)
     slot = 0
     for i in 0:c.core_start-1
         slot += 1
-        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts)
+        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts, workspace)
     end
     pre_loop, pre_blocks = x, blocks
     for pass in 1:c.passes
-        previous, previous_blocks = x, pass == 1 ? blocks : blocks[length(pre_blocks)+2:end]
+        # A pass reads the same previous-pass states for every layer. Only
+        # the query weights vary between its loop messages.
+        previous_mix = pass == 1 ? nothing :
+            _inkling2_prepare_mix(blocks[length(pre_blocks)+2:end], x)
         x, blocks = pre_loop, pre_blocks
         for i in c.core_start:c.core_end-1
             slot += 1
-            message = pass == 1 ? nothing :
-                _inkling2_mix(previous_blocks, previous, model.text.messages[i-c.core_start+1])
-            x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, message, visits[slot], past, limit, shifts)
+            message = previous_mix === nothing ? nothing :
+                _inkling2_mix_prepared(previous_mix, model.text.messages[i-c.core_start+1])
+            x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, message, visits[slot], past, limit, shifts, workspace)
         end
     end
     for i in c.core_end:c.layers-1
         slot += 1
-        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts)
+        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts, workspace)
     end
     return _inkling2_rms(only(_inkling2_mix(blocks, x, model.text.output_query)), c.eps, model.text.norm), recent
 end
@@ -368,7 +446,12 @@ function inkling2_forward!(cache::Inkling2MiniCache, ids::AbstractVector;
     end
     x = _inkling2_rms(model.text.embedding[:,model.device(ids)], model.config.text.eps, model.text.embed_norm)
     image_features === nothing || (x[:,model.device(positions)] = image_features)
-    hidden, visits = _inkling2_decoder(model, cache.visits, cache.position, cache.capacity, x)
+    workspace = _inkling2_prefill_workspace(model, x)
+    hidden, visits = try
+        _inkling2_decoder(model, cache.visits, cache.position, cache.capacity, x, workspace)
+    finally
+        _inkling2_release_prefill_workspace!(workspace)
+    end
     last_only && (hidden = hidden[:,end:end])
     logits = _inkling2_softcap.(model.text.output * hidden, model.config.text.logit_cap)
     cache.visits = visits

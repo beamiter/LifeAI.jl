@@ -1,14 +1,15 @@
 using Test, Random, JSON3, LifeAI
+import NNlib
 
-function inkling2_test_weights(path)
+function inkling2_test_weights(path; window=2, local_heads=2, local_kv_heads=1, max_context=16)
     cfg = (
         model_type="inkling2_loop", eos_token_id=31, image_token_id=30,
         quantization_config=(quant_method="modelopt", quant_algo="NVFP4"),
         text_config=(
             hidden_size=16, num_hidden_layers=5, vocab_size=32, unpadded_vocab_size=32,
-            model_max_length=16, num_attention_heads=4, num_key_value_heads=2, head_dim=4,
-            swa_num_attention_heads=2, swa_num_key_value_heads=1, swa_head_dim=4,
-            local_layer_ids=[0,2,4], sliding_window_size=2, d_rel=3, rel_extent=3,
+            model_max_length=max_context, num_attention_heads=4, num_key_value_heads=2, head_dim=4,
+            swa_num_attention_heads=local_heads, swa_num_key_value_heads=local_kv_heads, swa_head_dim=4,
+            local_layer_ids=[0,2,4], sliding_window_size=window, d_rel=3, rel_extent=3,
             sconv_kernel_size=3, n_layers_per_attn_res_block=1,
             loop_config=(core_start=1, core_end=4, num_passes=3, gate_rank=4),
             n_routed_experts=3, num_experts_per_tok=2, intermediate_size=16,
@@ -46,13 +47,13 @@ function inkling2_test_weights(path)
     for i in 0:4
         l = "$p.layers.$i"
         local_layer = iseven(i)
-        heads, kv = local_layer ? (2,1) : (4,2)
+        heads, kv = local_layer ? (local_heads, local_kv_heads) : (4,2)
         for (name, shape) in (
                 ("wq_du.weight", (4heads,16)), ("wk_dv.weight", (4kv,16)), ("wv_dv.weight", (4kv,16)),
                 ("wo_ud.weight", (16,4heads)), ("gate_attn.weight", (4heads,16)),
                 ("attn_sink_proj.weight", (heads,16)), ("q_l2_clip.scale", (heads,4)),
                 ("wr_du.weight", (3heads,16)), ("rel_l2_clip.scale", (heads,3)),
-                ("rel_logits_proj.proj", (3,local_layer ? 2 : 3)))
+                ("rel_logits_proj.proj", (3,local_layer ? window : 3)))
             tensor("$l.attn.$name", shape)
         end
         for kind in ("k", "v")
@@ -121,6 +122,27 @@ function inkling2_test_weights(path)
     end
 end
 
+function inkling2_test_failed_append(cache, tokens, slots)
+    model = cache.model
+    position = cache.position
+    previous_visits = cache.visits
+    saved = [(Array(cache.visits[slot].keys), Array(cache.visits[slot].values)) for slot in slots]
+    bad_output = similar(model.text.output, size(model.text.output, 1), size(model.text.output, 2) + 1)
+    cache.model = LifeAI.Inkling2MiniModel(model.config, merge(model.text, (; output=bad_output)),
+        model.vision, model.device)
+    try
+        @test_throws DimensionMismatch inkling2_forward!(cache, tokens)
+    finally
+        cache.model = model
+    end
+    @test cache.position == position
+    @test cache.visits === previous_visits
+    for (slot, (keys, values)) in zip(slots, saved)
+        @test Array(cache.visits[slot].keys) == keys
+        @test Array(cache.visits[slot].values) == values
+    end
+end
+
 function inkling2_test_global_kv(model)
     @testset "Lazy global KV growth and rollback" begin
         ids = [3, 9, 1, 7, 8, 3, 6, 4, 11, 10, 9, 5, 2, 7]
@@ -134,12 +156,14 @@ function inkling2_test_global_kv(model)
             for slot in global_slots
                 visit = cache.visits[slot]
                 @test size(visit.keys, 2) == size(visit.values, 2) == position
+                @test visit.kv_range == 1:position
                 @test size(visit.kv_storage.keys, 2) ==
                     size(visit.kv_storage.values, 2) == backing_capacity
             end
             for slot in sliding_slots
                 visit = cache.visits[slot]
-                @test visit.kv_storage === nothing
+                @test length(visit.kv_range) == 1
+                @test size(visit.kv_storage.keys, 2) <= 3
                 @test size(visit.keys, 2) == size(visit.values, 2) == 1
             end
             return [cache.visits[slot].kv_storage for slot in global_slots]
@@ -159,23 +183,7 @@ function inkling2_test_global_kv(model)
 
         # Fail at the vocabulary projection, after every decoder visit can write
         # position 6 into spare backing storage. The live prefix must stay valid.
-        previous_visits = cache.visits
-        saved = [(Array(cache.visits[slot].keys), Array(cache.visits[slot].values))
-            for slot in global_slots]
-        bad_output = similar(model.text.output, size(model.text.output, 1), size(model.text.output, 2) + 1)
-        cache.model = LifeAI.Inkling2MiniModel(model.config, merge(model.text, (; output=bad_output)),
-            model.vision, model.device)
-        try
-            @test_throws DimensionMismatch inkling2_forward!(cache, ids[7:7])
-        finally
-            cache.model = model
-        end
-        @test cache.position == 5
-        @test cache.visits === previous_visits
-        for (slot, (keys, values)) in zip(global_slots, saved)
-            @test Array(cache.visits[slot].keys) == keys
-            @test Array(cache.visits[slot].values) == values
-        end
+        inkling2_test_failed_append(cache, ids[7:7], global_slots)
 
         third = inkling2_forward!(cache, ids[6:6])
         reused = check_layout(6, 6)
@@ -200,6 +208,179 @@ function inkling2_test_global_kv(model)
         @test all(a.keys !== b.keys && a.values !== b.values for (a, b) in zip(exact, reset))
     end
 end
+
+function inkling2_test_strided_kv(model, visit)
+    k, v = Array(visit.keys), Array(visit.values)
+    d, n, heads = size(k)
+    @test heads == 2
+    queries = reshape(Float32.(1:(4d*heads)) ./ 37f0, d, 4, heads)
+    weights = reshape(Float32.(1:(4n*heads)) ./ 19f0, n, 4, heads)
+    scores = Array(LifeAI._inkling2_key_scores(visit.keys, model.device(queries)))
+    context = Array(LifeAI._inkling2_value_context(visit.values, model.device(weights)))
+    for head in 1:heads
+        @test scores[:, :, head] ≈ transpose(k[:, :, head]) * queries[:, :, head] atol=1f-6 rtol=1f-5
+        @test context[:, :, head] ≈ v[:, :, head] * weights[:, :, head] atol=1f-6 rtol=1f-5
+    end
+end
+
+function inkling2_test_sliding_kv(model)
+    @testset "Sliding KV reuse, compaction and rollback" begin
+        ids = [3, 9, 1, 7, 8, 3, 6, 4, 11, 10, 9, 5, 2, 7, 12, 13, 14, 6]
+        chunks = (1:2, 3:3, 4:4, 5:5, 6:6, 7:7, 8:8, 9:9, 10:15, 16:16, 17:17, 18:18)
+        cache = Inkling2MiniCache(model; capacity=length(ids))
+        sliding_slots = (1, 3, 6, 9, 11)
+        c = model.config.text
+        budget = min(cache.capacity, c.window + max(1, c.window ÷ 4))
+        failed_reuse = false
+        failed_compaction = false
+        checked_stride = false
+        logits = Matrix{Float32}[]
+
+        for chunk in chunks
+            before = [cache.visits[slot] for slot in sliding_slots]
+            previous = first(before)
+            if previous !== nothing && length(chunk) == 1
+                allocated = size(previous.kv_storage.keys, 2)
+                has_room = last(previous.kv_range) < allocated
+                if has_room && !failed_reuse
+                    # The decoder will write a spare slot in the live backing
+                    # before the vocabulary projection fails. Retry with a different token.
+                    inkling2_test_failed_append(cache, [30], sliding_slots)
+                    failed_reuse = true
+                elseif !has_room && allocated == budget && !failed_compaction
+                    # A full backing forces a fresh buffer and a suffix copy.
+                    inkling2_test_failed_append(cache, [30], sliding_slots)
+                    failed_compaction = true
+                end
+            end
+
+            push!(logits, Array(inkling2_forward!(cache, ids[chunk])))
+            @test cache.position == last(chunk)
+            retained = min(cache.position, c.window - 1)
+            for (slot, old) in zip(sliding_slots, before)
+                visit = cache.visits[slot]
+                storage = visit.kv_storage
+                @test size(visit.keys) == size(visit.values) == (c.local_dim, retained, 2)
+                @test retained <= size(storage.keys, 2) == size(storage.values, 2) <= budget
+                @test length(visit.kv_range) == retained
+                for (active, backing) in ((visit.keys, storage.keys), (visit.values, storage.values))
+                    if active === backing
+                        @test visit.kv_range == axes(backing, 2)
+                    else
+                        @test parent(active) === backing
+                        @test parentindices(active)[2] == visit.kv_range
+                    end
+                end
+
+                if old === nothing
+                    @test size(storage.keys, 2) == length(chunk)
+                elseif length(chunk) == 1
+                    allocated = size(old.kv_storage.keys, 2)
+                    if last(old.kv_range) < allocated
+                        @test storage.keys === old.kv_storage.keys
+                        @test storage.values === old.kv_storage.values
+                        @test last(visit.kv_range) == last(old.kv_range) + 1
+                    else
+                        @test storage.keys !== old.kv_storage.keys
+                        @test storage.values !== old.kv_storage.values
+                        @test last(visit.kv_range) == length(old.kv_range) + 1
+                        if allocated == budget
+                            @test last(visit.kv_range) < last(old.kv_range)
+                            @test size(storage.keys, 2) == budget
+                        end
+                    end
+                elseif length(chunk) > budget
+                    @test storage.keys !== old.kv_storage.keys
+                    @test storage.values !== old.kv_storage.values
+                end
+            end
+
+            visit = cache.visits[first(sliding_slots)]
+            if !checked_stride && first(visit.kv_range) > 1
+                inkling2_test_strided_kv(model, visit)
+                checked_stride = true
+            end
+        end
+        @test failed_reuse && failed_compaction && checked_stride
+
+        complete = Inkling2MiniCache(model; capacity=length(ids))
+        expected = Array(inkling2_forward!(complete, ids))
+        @test hcat(logits...) ≈ expected atol=5f-5 rtol=5f-5
+        for slot in sliding_slots
+            @test Array(cache.visits[slot].keys) ≈ Array(complete.visits[slot].keys) atol=5f-5 rtol=5f-5
+            @test Array(cache.visits[slot].values) ≈ Array(complete.visits[slot].values) atol=5f-5 rtol=5f-5
+        end
+    end
+end
+
+function inkling2_test_residual_mix(device)
+    rng = Xoshiro(218)
+    hidden = 16
+    bits(x) = reinterpret(UInt32, Array(x))
+
+    @testset "Prepared residual mixing" begin
+        for tokens in (1, 7), history in (0, 1, 3)
+            partial_host = randn(rng, Float32, hidden, tokens)
+            partial_host[1:2, 1] = Float32[0, -0.0]
+            partial = device(partial_host)
+            blocks = typeof(partial)[device(randn(rng, Float32, hidden, tokens)) for _ in 1:history]
+
+            # Use the unchanged RMS primitive. Keep the old permutations
+            # and output slices as the reference for the new reshape paths.
+            count = history + 1
+            source = reshape(hcat(blocks..., partial), hidden, tokens, count)
+            reference = permutedims(LifeAI._inkling2_rms(source, 1f-6), (1, 3, 2))
+            prepared = LifeAI._inkling2_prepare_mix(blocks, partial)
+            snapshot = copy(bits(prepared))
+            @test size(prepared) == (hidden, count, tokens)
+            @test snapshot == bits(reference)
+
+            for queries in (1, 3, 1)
+                q = device(randn(rng, Float32, hidden, queries))
+                scores = transpose(q) * reshape(reference, hidden, :)
+                weights = NNlib.softmax(
+                    permutedims(reshape(scores, queries, count, tokens), (2, 1, 3)) .*
+                    inv(sqrt(Float32(hidden))); dims=1,
+                )
+                mixed = NNlib.batched_mul(reference, weights)
+                expected = ntuple(i -> mixed[:, i, :], queries)
+                reused = LifeAI._inkling2_mix_prepared(prepared, q)
+                normal = LifeAI._inkling2_mix(blocks, partial, q)
+                @test map(size, reused) == ntuple(_ -> (hidden, tokens), queries)
+                @test map(bits, reused) == map(bits, expected)
+                @test map(bits, normal) == map(bits, expected)
+                @test bits(prepared) == snapshot
+            end
+        end
+    end
+
+    @testset "Residual gate normalization reuse" begin
+        rank, eps = 4, 1f-6
+        for tokens in (1, 7)
+            input = device(randn(rng, Float32, hidden, tokens))
+            normalized = LifeAI._inkling2_rms(input, eps)
+            snapshot = copy(bits(normalized))
+            for _ in 1:3
+                controller = (
+                    down=device(randn(rng, Float32, rank, 2hidden)),
+                    forget=device(randn(rng, Float32, hidden, rank)),
+                    gain=device(randn(rng, Float32, hidden, rank)),
+                )
+                message = device(randn(rng, Float32, hidden, tokens))
+                gate_hidden = controller.down * vcat(
+                    LifeAI._inkling2_rms(input, eps), LifeAI._inkling2_rms(message, eps),
+                )
+                expected = (1f0 .- tanh.(controller.forget * gate_hidden)) .* input .+
+                    tanh.(controller.gain * gate_hidden) .* message
+                @test bits(LifeAI._inkling2_gate(controller, input, message, eps)) == bits(expected)
+                @test bits(LifeAI._inkling2_gate(controller, input, message, eps, normalized)) == bits(expected)
+            end
+            @test bits(normalized) == snapshot
+        end
+    end
+end
+
+inkling2_test_residual_mix(identity)
 
 @testset "Inkling 2 Mini packed checkpoint and looped cache" begin
     mktempdir() do path
@@ -251,6 +432,11 @@ end
     end
 end
 
+mktempdir() do path
+    inkling2_test_weights(path; window=4, local_heads=4, local_kv_heads=2, max_context=20)
+    inkling2_test_sliding_kv(load_hf_inkling2_mini(path))
+end
+
 @testset "Inkling 2 Mini MXFP8 expert import" begin
     mktempdir() do path
         shape = (2,2,64)
@@ -283,6 +469,163 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
     using CUDA
     using BFloat16s: BFloat16
 
+    function inkling2_test_stage_active(extension)
+        width, rows, count = 96, 9, 5
+        active = (5, 2, 4)
+        workspace = CUDA.zeros(Float32, width, 2)
+        rng = Xoshiro(149)
+        e4m3_magnitude(code) = let exponent = Int(code >> 3), mantissa = Int(code & 0x07)
+            exponent == 0 ? ldexp(Float32(mantissa), -9) :
+                ldexp(Float32(8 + mantissa), exponent - 10)
+        end
+        function check_staged(experts, expected)
+            staged = extension._inkling2_stage_active(experts, workspace, active)
+            @test eltype(staged) === BFloat16
+            @test size(staged) == (width, rows, length(active))
+            # Round on the device. Some CPUs flush Float32 subnormals during
+            # native BF16 conversion even though they are representable in BF16.
+            reference = Array(BFloat16.(CUDA.cu(expected)))
+            @test reinterpret(UInt16, Array(staged)) == reinterpret(UInt16, reference)
+        end
+
+        @testset "NVFP4 active expert staging" begin
+            packed = rand(rng, UInt8, width ÷ 2, rows, count)
+            scales = rand(rng, UInt8[0x01, 0x04, 0x08, 0x31, 0x38, 0x53, 0x7e],
+                width ÷ 16, rows, count)
+            factors = Float32[0.125, 0.225, 0.5, 1.3125, 0.33333334]
+            packed[1, 1, first(active)] = 0x80
+            levels = Float32[0, 0.5, 1, 1.5, 2, 3, 4, 6]
+            expected = Array{Float32}(undef, width, rows, length(active))
+            for (slot, expert) in pairs(active), row in 1:rows, input in 1:width
+                byte = packed[cld(input, 2), row, expert]
+                nibble = isodd(input) ? byte & 0x0f : byte >> 4
+                magnitude = levels[Int(nibble & 0x07) + 1]
+                value = iszero(nibble & 0x08) ? magnitude : -magnitude
+                scale = e4m3_magnitude(scales[cld(input, 16), row, expert])
+                expected[input, row, slot] = (value * scale) * factors[expert]
+            end
+            @test reinterpret(UInt32, expected[1:2, 1, 1]) == UInt32[0x00000000, 0x80000000]
+            experts = LifeAI._Inkling2NVFP4Experts(CUDA.cu(packed), CUDA.cu(scales),
+                factors, CUDA.cu(factors))
+            check_staged(experts, expected)
+        end
+
+        @testset "MXFP8 active expert staging" begin
+            packed = rand(rng, UInt8[0x00, 0x80, 0x01, 0x81, 0x08, 0x88, 0x2e, 0x38,
+                0xb8, 0x55, 0xd5, 0x7e, 0xfe], width, rows, count)
+            scales = rand(rng, UInt8[0x00, 0x01, 0x7c, 0x7f, 0x82, 0xfe],
+                width ÷ 32, rows, count)
+            expert = first(active)
+            scales[1:2, 1, expert] = UInt8[0x00, 0xfe]
+            packed[1:5, 1, expert] = UInt8[0x38, 0xb8, 0x00, 0x80, 0x48]
+            packed[33:34, 1, expert] = UInt8[0x38, 0xb8]
+            expected = Array{Float32}(undef, width, rows, length(active))
+            for (slot, expert) in pairs(active), row in 1:rows, input in 1:width
+                code = packed[input, row, expert]
+                scale = Int(scales[cld(input, 32), row, expert]) - 127
+                magnitude = ldexp(e4m3_magnitude(code & 0x7f), scale)
+                expected[input, row, slot] = iszero(code & 0x80) ? magnitude : -magnitude
+            end
+            @test reinterpret(UInt32, expected[1:5, 1, 1]) ==
+                UInt32[0x00400000, 0x80400000, 0x00000000, 0x80000000, 0x01000000]
+            @test reinterpret(UInt32, expected[33:34, 1, 1]) == UInt32[0x7f000000, 0xff000000]
+            check_staged(LifeAI._Inkling2MXFP8Experts(CUDA.cu(packed), CUDA.cu(scales)), expected)
+        end
+    end
+
+    function inkling2_test_staging_workspace(extension)
+        @testset "Forward-local BF16 staging buffer" begin
+            hidden, intermediate, count = 64, 96, 5
+            rng = Xoshiro(317)
+            gate_input = CUDA.zeros(Float32, hidden, 2)
+            down_input = CUDA.zeros(Float32, intermediate, 2)
+            factors = Float32[0.125, 0.225, 0.5, 1.3125, 0.33333334]
+            gate = LifeAI._Inkling2NVFP4Experts(
+                CUDA.cu(rand(rng, UInt8, hidden ÷ 2, 2intermediate, count)),
+                CUDA.cu(rand(rng, 0x21:0x40, hidden ÷ 16, 2intermediate, count)),
+                factors, CUDA.cu(factors),
+            )
+            down = LifeAI._Inkling2MXFP8Experts(
+                CUDA.cu(rand(rng, UInt8[0x01, 0x48, 0xb8, 0x80, 0x37, 0xfe], intermediate, hidden, count)),
+                CUDA.cu(rand(rng, 0x7a:0x81, intermediate ÷ 32, hidden, count)),
+            )
+
+            function check_buffered(experts, x, active, workspace)
+                staged = extension._inkling2_stage_active(experts, x, active, workspace)
+                reference = nothing
+                try
+                    reference = extension._inkling2_stage_active(experts, x, active)
+                    input, output = size(x, 1), size(experts.packed, 2)
+                    address = UInt(pointer(staged))
+                    @test eltype(staged) === BFloat16
+                    @test size(staged) == (input, output, length(active))
+                    @test strides(staged) == (1, input, input * output)
+                    @test iszero(address % sizeof(UInt32))
+                    @test address == UInt(pointer(workspace.buffer))
+                    @test address != UInt(pointer(reference))
+                    @test reinterpret(UInt16, Array(staged)) == reinterpret(UInt16, Array(reference))
+                    return address
+                finally
+                    CUDA.unsafe_free!(staged)
+                    reference === nothing || CUDA.unsafe_free!(reference)
+                end
+            end
+
+            workspace = extension._Inkling2PrefillWorkspace(similar(gate_input, BFloat16, 0))
+            independent = extension._Inkling2PrefillWorkspace(similar(gate_input, BFloat16, 0))
+            try
+                check_buffered(down, down_input, (5,), workspace)
+                @test length(workspace.buffer) == intermediate * hidden
+
+                grown = check_buffered(gate, gate_input, (2, 5, 4), workspace)
+                capacity = length(workspace.buffer)
+                @test capacity == hidden * (2intermediate) * 3
+
+                @test check_buffered(down, down_input, (3, 1, 5), workspace) == grown
+                @test check_buffered(gate, gate_input, (4, 2), workspace) == grown
+                @test length(workspace.buffer) == capacity
+
+                # Grow from three to four active groups. The geometric reserve
+                # adds half a group, but the returned alias still has four.
+                group_elements = hidden * (2intermediate)
+                grown = check_buffered(gate, gate_input, (1, 5, 2, 4), workspace)
+                reserve = 9group_elements ÷ 2
+                @test length(workspace.buffer) == reserve
+                @test check_buffered(gate, gate_input, (4, 2, 5), workspace) == grown
+                @test length(workspace.buffer) == reserve
+
+                full = check_buffered(gate, gate_input, (5, 3, 4, 1, 2), workspace)
+                @test length(workspace.buffer) == count * group_elements
+                @test check_buffered(down, down_input, (3, 4), workspace) == full
+                @test length(workspace.buffer) == count * group_elements
+
+                @test check_buffered(down, down_input, (5,), independent) != full
+                @test UInt(pointer(workspace.buffer)) == full
+            finally
+                LifeAI._inkling2_release_prefill_workspace!(independent)
+                LifeAI._inkling2_release_prefill_workspace!(workspace)
+            end
+
+            @testset "Pair-aligned reserve after repeated growth" begin
+                x = CUDA.zeros(Float32, 16, 1)
+                packed = CUDA.cu(reshape(UInt8.(0:127), 8, 1, 16))
+                scales = CUDA.cu(fill(UInt8(0x38), 1, 1, 16))
+                factors = ones(Float32, 16)
+                experts = LifeAI._Inkling2NVFP4Experts(packed, scales, factors, CUDA.cu(factors))
+                workspace = extension._Inkling2PrefillWorkspace(similar(x, BFloat16, 0))
+                try
+                    for (groups, capacity) in ((1, 16), (2, 32), (3, 48), (4, 72),
+                            (5, 108), (7, 162), (11, 244))
+                        check_buffered(experts, x, 1:groups, workspace)
+                        @test length(workspace.buffer) == capacity
+                    end
+                finally
+                    LifeAI._inkling2_release_prefill_workspace!(workspace)
+                end
+            end
+        end
+    end
+
     # Independent dense oracle at the BF16 precision boundaries. Full-model
     # Float32 comparison can diverge when a BF16 change moves a top-k route.
     function inkling2_test_bf16_moe(model, layer, x)
@@ -308,6 +651,10 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
     @testset "Inkling 2 Mini CUDA expert backends" begin
         CUDA.functional() || error("LIFEAI_TEST_CUDA requires a functional CUDA device")
         CUDA.allowscalar(false)
+        inkling2_test_residual_mix(CUDA.cu)
+        extension = Base.get_extension(LifeAI, :LifeAICUDAExt)
+        inkling2_test_stage_active(extension)
+        inkling2_test_staging_workspace(extension)
         mktempdir() do path
             inkling2_test_weights(path)
             ids = [3, 9, 1, 7, 8, 3]
@@ -322,13 +669,24 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
             @test cache.position == length(ids)
             inkling2_test_global_kv(reference)
 
-            extension = Base.get_extension(LifeAI, :LifeAICUDAExt)
             if extension._inkling2_grouped_supported()
                 cpu = load_hf_inkling2_mini(path)
                 bf16 = load_hf_inkling2_mini(path; device=CUDA.cu, expert_backend=:bf16)
                 x = reshape(sin.(Float32.(1:16*16)), 16, 16)
                 oracle = inkling2_test_bf16_moe(cpu, cpu.text.layers[1], x)
                 gpu = CUDA.cu(x)
+                @test LifeAI._inkling2_prefill_workspace(packed, gpu[:, 1:1]) === nothing
+                @test LifeAI._inkling2_prefill_workspace(packed, gpu[:, 1:15]) === nothing
+                @test LifeAI._inkling2_prefill_workspace(reference, gpu) === nothing
+                @test LifeAI._inkling2_prefill_workspace(bf16, gpu) === nothing
+                @test LifeAI._inkling2_prefill_workspace(cpu, x) === nothing
+                workspace = LifeAI._inkling2_prefill_workspace(packed, gpu)
+                try
+                    @test workspace isa extension._Inkling2PrefillWorkspace
+                    @test isempty(workspace.buffer)
+                finally
+                    LifeAI._inkling2_release_prefill_workspace!(workspace)
+                end
                 for model in (packed, bf16)
                     got = LifeAI._inkling2_resident_moe(model, model.text.layers[1], gpu)
                     @test Array(got) ≈ oracle atol=2f-4 rtol=3f-3
@@ -339,5 +697,10 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
                 @test Array(packed_logits) ≈ Array(bf16_logits) atol=5f-5 rtol=5f-5
             end
         end
+    end
+
+    mktempdir() do path
+        inkling2_test_weights(path; window=4, local_heads=4, local_kv_heads=2, max_context=20)
+        inkling2_test_sliding_kv(load_hf_inkling2_mini(path; device=CUDA.cu, expert_backend=:reference))
     end
 end
