@@ -1,0 +1,1367 @@
+{
+  "run_date_utc": "2026-12-01",
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "environment": {
+    "gpu": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "julia_threads": 4,
+    "blas_threads": 2
+  },
+  "sources": {
+    "attention": {
+      "baseline_blob": "52c714b9e247845123f24fd221d2f18ea6eefe32",
+      "candidate_blob": "776898bb83b9180a630c4d885256cddf032dec45"
+    },
+    "model": {
+      "baseline_blob": "3dc2ca97e6dfba3c7a777222334590ffc6759f04",
+      "candidate_blob": "debbe60b75e547027b01dbd99fc8bb0fd014e12a"
+    },
+    "experts": {
+      "shared_blob": "445f5407cb2f27311c3e1807932c3e48e4d2c9e5"
+    },
+    "test": "a4a3268532f169ffaa1a3f61e408ca2ff7d59401"
+  },
+  "julia_protocol": {
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "script_sha256": "9bf5ac8683c39cd4af9c496140571132bed0f50d8c701706c386642254114052",
+    "order": [
+      "baseline",
+      "scratch",
+      "scratch",
+      "baseline",
+      "scratch",
+      "baseline",
+      "baseline",
+      "scratch",
+      "baseline",
+      "scratch",
+      "scratch",
+      "baseline",
+      "scratch",
+      "baseline",
+      "baseline",
+      "scratch",
+      "baseline",
+      "scratch",
+      "scratch",
+      "baseline"
+    ],
+    "baseline": "Fresh dense residual stack at every ordinary mix. Adaptive expert staging retention is on.",
+    "candidate": "Reuse a dense residual stack on multi-token forwards while the decoder reads the same completed residual blocks, updating only the partial column. Adaptive expert staging retention is on.",
+    "timing": "Ten interleaved CUDA-synchronized packed prefill samples per mode. Julia GC runs before each sample outside the timed region. The 256-token case is the prefix of the fixed 512-token fixture.",
+    "memory": "CUDA.jl allocator bytes are cumulative. Retention data corresponds to live staging buffers per forward.",
+    "parity": "Every measured prefill and decode endpoint, all prompt positions for 32 tokens, two 512-token cache chunks plus one decode step, and prior saved 512-token checkpoint logits matched bitwise.",
+    "saved_checkpoint_logits_sha256": "c0cb91103fa9d9913e305331575506d7c331b789a8885e40a90e9b4566a14c4f"
+  },
+  "transformers_protocol": {
+    "fixture_sha256": "b6eb277cd16267040fe937c905c39472bdc3720bcb43b5d5b15f15b842c4ab56",
+    "script_sha256": "6de6c006dc8c030a170d331c6a9b3de213f2759b614d252a5d6a6ff97f149db7",
+    "timing": "Same GPU and checkpoint in a separate process. Ten CUDA-synchronized prefill/decode samples after one warmup per context, batch size one, TF32 disabled.",
+    "token_transfer": "PyTorch stages input IDs on CUDA before timing. Julia input IDs are on the host at the timed call boundary.",
+    "precision": "BF16 model with eager attention and grouped expert GEMMs."
+  },
+  "singleton_scratch_experiment": {
+    "note": "The first A/B also used scratch for single-token decode. Its measured median was higher, so the final implementation reuses scratch only for multi-token forwards.",
+    "decode_512": {
+      "baseline_samples": [
+        {
+          "elapsed": 0.558367275,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.558871647,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.532691148,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.517674763,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.507701514,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.524728495,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.525723148,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.517690884,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.52305324,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.505365038,
+          "cuda_allocated_bytes": 808361408
+        }
+      ],
+      "candidate_samples": [
+        {
+          "elapsed": 0.545735227,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.537242712,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.537952324,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.530995023,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.564537973,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.548186474,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.521818986,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.527156332,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.52630352,
+          "cuda_allocated_bytes": 764124608
+        },
+        {
+          "elapsed": 0.521275574,
+          "cuda_allocated_bytes": 764124608
+        }
+      ],
+      "baseline_median_s": 0.5238908675,
+      "candidate_median_s": 0.5341188674999999,
+      "baseline_median_cuda_allocated_bytes": 808361408.0,
+      "candidate_median_cuda_allocated_bytes": 764124608.0
+    }
+  },
+  "targeted_checks_passed": 2350,
+  "julia_cases": [
+    {
+      "prompt_tokens": 32,
+      "decode_steps": 0,
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.127602949,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.13149972,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.131071589,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.129297744,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.127959261,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.128832943,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.127732539,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.127551099,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.129355325,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.136636327,
+            "cuda_allocated_bytes": 2660879515,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.131509821,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.13135968,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.1310989,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.12787149,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.12772075,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.12772767,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.127723829,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.127581099,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.138086851,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          },
+          {
+            "elapsed": 0.129988146,
+            "cuda_allocated_bytes": 2572405915,
+            "retention": {
+              "budget": 0,
+              "bytes": 0,
+              "projections": 0
+            }
+          }
+        ],
+        "baseline_median_s": 0.12906534349999998,
+        "candidate_median_s": 0.128929818,
+        "baseline_median_cuda_allocated_bytes": 2660879515.0,
+        "candidate_median_cuda_allocated_bytes": 2572405915.0
+      },
+      "decode": null,
+      "bitwise_equal": true
+    },
+    {
+      "prompt_tokens": 256,
+      "decode_steps": 0,
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.193072579,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.205868498,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.205380196,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.199357308,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.20676137,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.214524494,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.219460749,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.187510831,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.187321011,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.212910399,
+            "cuda_allocated_bytes": 32065298967,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.202314277,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.20329075,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.202083906,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.204936315,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.207082512,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.203095139,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.186622289,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.216925251,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.211002833,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.186700809,
+            "cuda_allocated_bytes": 31357510167,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          }
+        ],
+        "baseline_median_s": 0.20562434699999999,
+        "candidate_median_s": 0.2031929445,
+        "baseline_median_cuda_allocated_bytes": 32065298967.0,
+        "candidate_median_cuda_allocated_bytes": 31357510167.0
+      },
+      "decode": null,
+      "bitwise_equal": true
+    },
+    {
+      "prompt_tokens": 512,
+      "decode_steps": 16,
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.274598888,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.273842865,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.260142513,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.264233335,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.261453227,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.259269911,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.261420077,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.261728718,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.261644708,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.27240633,
+            "cuda_allocated_bytes": 41462116151,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.233696512,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.264779887,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.238634467,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.270595665,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.233734662,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.266732613,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.260754985,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.263219853,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.259783662,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          },
+          {
+            "elapsed": 0.263577823,
+            "cuda_allocated_bytes": 40046538551,
+            "retention": {
+              "budget": 21474836480,
+              "bytes": 21063794688,
+              "projections": 21
+            }
+          }
+        ],
+        "baseline_median_s": 0.261686713,
+        "candidate_median_s": 0.261987419,
+        "baseline_median_cuda_allocated_bytes": 41462116151.0,
+        "candidate_median_cuda_allocated_bytes": 40046538551.0
+      },
+      "decode": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.535867604,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.570597779,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.533437647,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.569794167,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.518100229,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.536328825,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.548420302,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.551847693,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.532031292,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.574962492,
+            "cuda_allocated_bytes": 808361408
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.505551832,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.542780265,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.514986969,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.571765724,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.508686171,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.548637013,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.543486547,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.544777101,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.52799674,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.531848322,
+            "cuda_allocated_bytes": 808361408
+          }
+        ],
+        "baseline_median_s": 0.5423745635,
+        "candidate_median_s": 0.5373142934999999,
+        "baseline_median_cuda_allocated_bytes": 808361408.0,
+        "candidate_median_cuda_allocated_bytes": 808361408.0
+      },
+      "bitwise_equal": true
+    }
+  ],
+  "julia_natural_gc_512": {
+    "prompt_tokens": 512,
+    "decode_steps": 16,
+    "prefill": {
+      "baseline_samples": [
+        {
+          "elapsed": 0.380727421,
+          "cuda_allocated_bytes": 41462116151,
+          "retention": {
+            "budget": 21434720289,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.382758717,
+          "cuda_allocated_bytes": 41462116151,
+          "retention": {
+            "budget": 21222560294,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.384575763,
+          "cuda_allocated_bytes": 36026302847,
+          "retention": {
+            "budget": 16156193457,
+            "bytes": 15627976704,
+            "projections": 15
+          }
+        },
+        {
+          "elapsed": 0.487177525,
+          "cuda_allocated_bytes": 41462116151,
+          "retention": {
+            "budget": 21305130943,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.227410123,
+          "cuda_allocated_bytes": 41462116151,
+          "retention": {
+            "budget": 21474836480,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.318069309,
+          "cuda_allocated_bytes": 41462116151,
+          "retention": {
+            "budget": 21474836480,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.399777948,
+          "cuda_allocated_bytes": 34667349171,
+          "retention": {
+            "budget": 14597849031,
+            "bytes": 14269022208,
+            "projections": 14
+          }
+        },
+        {
+          "elapsed": 0.543406957,
+          "cuda_allocated_bytes": 39423685827,
+          "retention": {
+            "budget": 19579140550,
+            "bytes": 19025362944,
+            "projections": 19
+          }
+        },
+        {
+          "elapsed": 0.370298739,
+          "cuda_allocated_bytes": 40103163075,
+          "retention": {
+            "budget": 20211872304,
+            "bytes": 19704840192,
+            "projections": 19
+          }
+        },
+        {
+          "elapsed": 0.367848841,
+          "cuda_allocated_bytes": 34667349171,
+          "retention": {
+            "budget": 14676413341,
+            "bytes": 14269022208,
+            "projections": 14
+          }
+        }
+      ],
+      "candidate_samples": [
+        {
+          "elapsed": 0.330023176,
+          "cuda_allocated_bytes": 40046538551,
+          "retention": {
+            "budget": 21474836480,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.228727247,
+          "cuda_allocated_bytes": 40046538551,
+          "retention": {
+            "budget": 21474836480,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.379738808,
+          "cuda_allocated_bytes": 32572295083,
+          "retention": {
+            "budget": 13721862086,
+            "bytes": 13589544960,
+            "projections": 13
+          }
+        },
+        {
+          "elapsed": 0.358731034,
+          "cuda_allocated_bytes": 35290201675,
+          "retention": {
+            "budget": 16759313402,
+            "bytes": 16307453952,
+            "projections": 16
+          }
+        },
+        {
+          "elapsed": 0.330147467,
+          "cuda_allocated_bytes": 40046538551,
+          "retention": {
+            "budget": 21474836480,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.351382681,
+          "cuda_allocated_bytes": 38008108227,
+          "retention": {
+            "budget": 19080221715,
+            "bytes": 19025362944,
+            "projections": 19
+          }
+        },
+        {
+          "elapsed": 0.352161254,
+          "cuda_allocated_bytes": 40046538551,
+          "retention": {
+            "budget": 21223268385,
+            "bytes": 21063794688,
+            "projections": 21
+          }
+        },
+        {
+          "elapsed": 0.379547507,
+          "cuda_allocated_bytes": 32572295083,
+          "retention": {
+            "budget": 13852261236,
+            "bytes": 13589544960,
+            "projections": 13
+          }
+        },
+        {
+          "elapsed": 0.397815023,
+          "cuda_allocated_bytes": 33251771571,
+          "retention": {
+            "budget": 14398113820,
+            "bytes": 14269022208,
+            "projections": 14
+          }
+        },
+        {
+          "elapsed": 0.361394212,
+          "cuda_allocated_bytes": 39367061947,
+          "retention": {
+            "budget": 20416096923,
+            "bytes": 20384317440,
+            "projections": 20
+          }
+        }
+      ],
+      "baseline_median_s": 0.381743069,
+      "candidate_median_s": 0.35544614399999996,
+      "baseline_median_cuda_allocated_bytes": 40782639613.0,
+      "candidate_median_cuda_allocated_bytes": 38687585087.0
+    },
+    "decode": {
+      "baseline_samples": [
+        {
+          "elapsed": 0.664630417,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.527860889,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.637098122,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.531183449,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.625434327,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.527758749,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.549003874,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.526304975,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.516316434,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.519325314,
+          "cuda_allocated_bytes": 808361408
+        }
+      ],
+      "candidate_samples": [
+        {
+          "elapsed": 0.664778507,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.627078772,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.547901921,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.621367084,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.541636921,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.602570237,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.520777158,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.54766927,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.556143755,
+          "cuda_allocated_bytes": 808361408
+        },
+        {
+          "elapsed": 0.507987959,
+          "cuda_allocated_bytes": 808361408
+        }
+      ],
+      "baseline_median_s": 0.529522169,
+      "candidate_median_s": 0.5520228380000001,
+      "baseline_median_cuda_allocated_bytes": 808361408.0,
+      "candidate_median_cuda_allocated_bytes": 808361408.0
+    },
+    "bitwise_equal": true,
+    "protocol": "Ten interleaved samples per mode after the controlled run, with normal Julia garbage collection. Adaptive expert retention responds to memory headroom on each forward.",
+    "julia_to_transformers_prefill_latency": 1.5368173825665878,
+    "julia_to_transformers_decode_throughput": 2.7317635697544946
+  },
+  "transformers": {
+    "backend": "Transformers BF16 eager",
+    "transformers": "5.24.1",
+    "torch": "2.14.1+cu130",
+    "load_s": 13.138110908999806,
+    "loaded_vram_mib": 50900,
+    "experts_implementation": "grouped_mm",
+    "attention_implementation": "eager",
+    "torch_peak_allocated_mib": 50720.47412109375,
+    "torch_peak_reserved_mib": 50836.0,
+    "cases": [
+      {
+        "prompt_tokens": 32,
+        "decode_steps": 16,
+        "full": [
+          {
+            "prefill_s": 0.15032200500718318,
+            "decode_s": 1.5679420660017058,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.14602428302168846,
+            "decode_s": 1.5684976170014124,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.14648467398365028,
+            "decode_s": 1.5453982790058944,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.1473551170201972,
+            "decode_s": 1.6747181029932108,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.15124613800435327,
+            "decode_s": 1.5998038400139194,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.16713833599351346,
+            "decode_s": 1.5852273069904186,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.14986942399991676,
+            "decode_s": 1.5541215050034225,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.1460762429924216,
+            "decode_s": 1.5473699049907736,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.1469882349774707,
+            "decode_s": 1.5569514140079264,
+            "first_id": 149917,
+            "last_id": 82
+          },
+          {
+            "prefill_s": 0.16033293498912826,
+            "decode_s": 1.6031453299801797,
+            "first_id": 149917,
+            "last_id": 82
+          }
+        ],
+        "median_prefill_s": 0.148612270510057,
+        "median_decode_s": 1.5682198415015591,
+        "prefill_tokens_s": 215.32542292888579,
+        "decode_tokens_s": 10.202651169545282
+      },
+      {
+        "prompt_tokens": 256,
+        "decode_steps": 16,
+        "full": [
+          {
+            "prefill_s": 0.20163735700771213,
+            "decode_s": 1.5199234340107068,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.2006243650102988,
+            "decode_s": 1.528757760010194,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.20172311799251474,
+            "decode_s": 1.5232537539850455,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.20507379801711068,
+            "decode_s": 1.5280870779824909,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.20089316501980647,
+            "decode_s": 1.5431350330181886,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.20099979601218365,
+            "decode_s": 1.5155933609930798,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.20109593501547351,
+            "decode_s": 1.5122494009847287,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.2008621450222563,
+            "decode_s": 1.563826113997493,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.20193470802041702,
+            "decode_s": 1.5039438570092898,
+            "first_id": 150546,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.20073736499762163,
+            "decode_s": 1.5114822189789265,
+            "first_id": 150546,
+            "last_id": 158074
+          }
+        ],
+        "median_prefill_s": 0.20104786551382858,
+        "median_decode_s": 1.5215885939978762,
+        "prefill_tokens_s": 1273.3286142865898,
+        "decode_tokens_s": 10.515325931801993
+      },
+      {
+        "prompt_tokens": 512,
+        "decode_steps": 16,
+        "full": [
+          {
+            "prefill_s": 0.23170481700799428,
+            "decode_s": 1.564134454994928,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.2334798219962977,
+            "decode_s": 1.5351918890082743,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.23260275900247507,
+            "decode_s": 1.514131556992652,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.23113773498334922,
+            "decode_s": 1.5223147610086016,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.23120439500780776,
+            "decode_s": 1.506884335016366,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.23113909401581623,
+            "decode_s": 1.4965164739987813,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.23136994600645266,
+            "decode_s": 1.4678836190141737,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.2309164239850361,
+            "decode_s": 1.4607825089769904,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.23081543401349336,
+            "decode_s": 1.4807976779993623,
+            "first_id": 11,
+            "last_id": 158074
+          },
+          {
+            "prefill_s": 0.2316544360073749,
+            "decode_s": 1.5091074220254086,
+            "first_id": 11,
+            "last_id": 158074
+          }
+        ],
+        "median_prefill_s": 0.2312871705071302,
+        "median_decode_s": 1.5079958785208873,
+        "prefill_tokens_s": 2213.698230115258,
+        "decode_tokens_s": 10.610108573833468
+      }
+    ]
+  },
+  "comparison": [
+    {
+      "prompt_tokens": 32,
+      "julia_to_transformers_prefill_latency": 0.867558362156071
+    },
+    {
+      "prompt_tokens": 256,
+      "julia_to_transformers_prefill_latency": 1.0106694939570193
+    },
+    {
+      "prompt_tokens": 512,
+      "julia_to_transformers_prefill_latency": 1.132736495610868,
+      "julia_to_transformers_decode_throughput": 2.806543389527172
+    }
+  ]
+}

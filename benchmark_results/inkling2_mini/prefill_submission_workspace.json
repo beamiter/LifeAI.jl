@@ -1,0 +1,1624 @@
+{
+  "run_date_utc": "2026-12-01",
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "environment": {
+    "gpu": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "julia_threads": 4,
+    "blas_threads": 2
+  },
+  "sources": {
+    "attention": {
+      "shared_blob": "bbf72b0a068484bc74b57ee3c2374b1dfbd83edd"
+    },
+    "model": {
+      "shared_blob": "9084ba3f9f6c8c571323d551636462c0bf52f429"
+    },
+    "experts": {
+      "baseline_blob": "e6a035819121ed51abeb748b62170ad8b925bc80",
+      "candidate_blob": "64f42618ba3cf8c1dc8d54c121fd2815d2ef586c"
+    },
+    "resident": {
+      "baseline_blob": "2b38097bd270ac3a18309fa318a81081ea5f4f84",
+      "candidate_blob": "cbf28bde7a38ea7cde3ce58a98ff21dc7c9f31d6"
+    },
+    "test": "009dce3e33b769b22c3d54ba3f3f34b06dbdacd9"
+  },
+  "protocol": {
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "script_sha256": "b755a462796db0f0b1baf1fa86df3b4403d9a115775697c2ab8dd40923342df5",
+    "baseline": "Separate device address arrays per grouped GEMM, transient staging IDs and host route arrays. The BF16 tensor workspace and the current route scan are enabled in both modes.",
+    "candidate": "One reusable pageable host and device address table per forward. Reuse host cuBLAS argument arrays, staging IDs and host route arrays. Projection shapes and accumulation precision are shared.",
+    "timing": "Single CUDA process, alternating variants. Each request starts with a fresh cache. Prefill uses 512-token chunks and forced decode uses 16 fixed steps. 4096 and 8192 repeat the fixed 512 IDs. The controlled 512 case runs GC before each trial outside timing. All other cases use ordinary GC and adaptive expert retention.",
+    "memory": "CUDA.jl allocator bytes are cumulative across the timed phase. Retained staging bytes are recorded per chunk and can vary with available memory. An adjusted allocator total subtracts retained BF16 buffer bytes from each sample before taking the median. Peak memory is a separate quantity. CPU allocation count and GC time are process-local Julia counters. CUDA allocation count is measured from CUDA.jl in each timed phase.",
+    "parity": "Bitwise full logits for 32 tokens, prefill endpoints and 16-step decode endpoints after every sample, an 8229-token uneven-tail request, and the saved earlier 512-token checkpoint logits.",
+    "saved_checkpoint_logits_sha256": "c0cb91103fa9d9913e305331575506d7c331b789a8885e40a90e9b4566a14c4f"
+  },
+  "cuBLAS_grouped_contract": "https://docs.nvidia.com/cuda/archive/12.9.1/cublas/index.html#cublasgemmgroupedbatchedex",
+  "previous_transformers_512": {
+    "prompt_tokens": 512,
+    "decode_steps": 16,
+    "full": [
+      {
+        "prefill_s": 0.23170481700799428,
+        "decode_s": 1.564134454994928,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.2334798219962977,
+        "decode_s": 1.5351918890082743,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.23260275900247507,
+        "decode_s": 1.514131556992652,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.23113773498334922,
+        "decode_s": 1.5223147610086016,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.23120439500780776,
+        "decode_s": 1.506884335016366,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.23113909401581623,
+        "decode_s": 1.4965164739987813,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.23136994600645266,
+        "decode_s": 1.4678836190141737,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.2309164239850361,
+        "decode_s": 1.4607825089769904,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.23081543401349336,
+        "decode_s": 1.4807976779993623,
+        "first_id": 11,
+        "last_id": 158074
+      },
+      {
+        "prefill_s": 0.2316544360073749,
+        "decode_s": 1.5091074220254086,
+        "first_id": 11,
+        "last_id": 158074
+      }
+    ],
+    "median_prefill_s": 0.2312871705071302,
+    "median_decode_s": 1.5079958785208873,
+    "prefill_tokens_s": 2213.698230115258,
+    "decode_tokens_s": 10.610108573833468
+  },
+  "targeted_checks_passed": 2475,
+  "cases": [
+    {
+      "prompt_tokens": 512,
+      "decode_steps": 16,
+      "chunk_tokens": 512,
+      "clean_gc_before_sample": true,
+      "order": [
+        "baseline",
+        "reuse",
+        "reuse",
+        "baseline",
+        "reuse",
+        "baseline",
+        "baseline",
+        "reuse",
+        "baseline",
+        "reuse",
+        "reuse",
+        "baseline",
+        "reuse",
+        "baseline",
+        "baseline",
+        "reuse",
+        "baseline",
+        "reuse",
+        "reuse",
+        "baseline"
+      ],
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.245702531,
+            "cpu_gc_s": 0.018637188,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8414640,
+            "cpu_allocation_count": 187251,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.239936333,
+            "cpu_gc_s": 0.011858596,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8416192,
+            "cpu_allocation_count": 187348,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.242251011,
+            "cpu_gc_s": 0.015451418,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8420976,
+            "cpu_allocation_count": 187647,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.235427439,
+            "cpu_gc_s": 0.011416567,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8427840,
+            "cpu_allocation_count": 188076,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.243800446,
+            "cpu_gc_s": 0.018269207,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8399584,
+            "cpu_allocation_count": 186310,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.23597363,
+            "cpu_gc_s": 0.011382795,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8418448,
+            "cpu_allocation_count": 187489,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.234863307,
+            "cpu_gc_s": 0.013528922,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8423424,
+            "cpu_allocation_count": 187800,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.243405564,
+            "cpu_gc_s": 0.018198698,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8415952,
+            "cpu_allocation_count": 187333,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.250506686,
+            "cpu_gc_s": 0.019527902,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8394928,
+            "cpu_allocation_count": 186019,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.239939804,
+            "cpu_gc_s": 0.012168909,
+            "cuda_allocated_bytes": 33349594935,
+            "cuda_allocation_count": 5219,
+            "cpu_allocated_bytes": 8418240,
+            "cpu_allocation_count": 187476,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.236957414,
+            "cpu_gc_s": 0.008902477,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5639800,
+            "cpu_allocation_count": 179557,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.231804648,
+            "cpu_gc_s": 0.00679888,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5670648,
+            "cpu_allocation_count": 181485,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.236240771,
+            "cpu_gc_s": 0.009059729,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5661144,
+            "cpu_allocation_count": 180891,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.234185445,
+            "cpu_gc_s": 0.013508063,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5658952,
+            "cpu_allocation_count": 180754,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.24217876,
+            "cpu_gc_s": 0.017437884,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5668424,
+            "cpu_allocation_count": 181346,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.240230534,
+            "cpu_gc_s": 0.015013838,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5660088,
+            "cpu_allocation_count": 180825,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.233466423,
+            "cpu_gc_s": 0.011072065,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5672600,
+            "cpu_allocation_count": 181607,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.236510913,
+            "cpu_gc_s": 0.01271371,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5652840,
+            "cpu_allocation_count": 180372,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.247981938,
+            "cpu_gc_s": 0.016442583,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5650712,
+            "cpu_allocation_count": 180239,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          },
+          {
+            "elapsed": 0.240817186,
+            "cpu_gc_s": 0.014259705,
+            "cuda_allocated_bytes": 33349340243,
+            "cuda_allocation_count": 4837,
+            "cpu_allocated_bytes": 5662760,
+            "cpu_allocation_count": 180992,
+            "retained_by_chunk": [
+              21063794688
+            ]
+          }
+        ],
+        "baseline_median_s": 0.2410954075,
+        "candidate_median_s": 0.23673416349999998,
+        "baseline_median_cuda_allocated_bytes": 33349594935.0,
+        "candidate_median_cuda_allocated_bytes": 33349340243.0,
+        "baseline_median_cpu_gc_s": 0.01449017,
+        "baseline_median_cuda_allocation_count": 5219.0,
+        "baseline_median_cpu_allocated_bytes": 8417216.0,
+        "baseline_median_cpu_allocation_count": 187412.0,
+        "candidate_median_cpu_gc_s": 0.0131108865,
+        "candidate_median_cuda_allocation_count": 4837.0,
+        "candidate_median_cpu_allocated_bytes": 5660616.0,
+        "candidate_median_cpu_allocation_count": 180858.0,
+        "baseline_median_retained_allocations_bytes": 21063794688.0,
+        "baseline_median_cuda_allocated_excluding_retained_bytes": 12285800247.0,
+        "candidate_median_retained_allocations_bytes": 21063794688.0,
+        "candidate_median_cuda_allocated_excluding_retained_bytes": 12285545555.0
+      },
+      "decode": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.507658094,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70960496,
+            "cpu_allocation_count": 2104023
+          },
+          {
+            "elapsed": 0.530108534,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70450272,
+            "cpu_allocation_count": 2072134
+          },
+          {
+            "elapsed": 0.519428391,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70746064,
+            "cpu_allocation_count": 2090621
+          },
+          {
+            "elapsed": 0.521680158,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70749632,
+            "cpu_allocation_count": 2090844
+          },
+          {
+            "elapsed": 0.516697633,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70781232,
+            "cpu_allocation_count": 2092819
+          },
+          {
+            "elapsed": 0.523634614,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70605472,
+            "cpu_allocation_count": 2081834
+          },
+          {
+            "elapsed": 0.518413907,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70810416,
+            "cpu_allocation_count": 2094643
+          },
+          {
+            "elapsed": 0.542126932,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 69969600,
+            "cpu_allocation_count": 2042092
+          },
+          {
+            "elapsed": 0.52529535,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70701664,
+            "cpu_allocation_count": 2087846
+          },
+          {
+            "elapsed": 0.558636134,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 69999824,
+            "cpu_allocation_count": 2043981
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.52242644,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70799552,
+            "cpu_allocation_count": 2093964
+          },
+          {
+            "elapsed": 0.529908654,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70550496,
+            "cpu_allocation_count": 2078398
+          },
+          {
+            "elapsed": 0.522127139,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70681616,
+            "cpu_allocation_count": 2086593
+          },
+          {
+            "elapsed": 0.518119567,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70738400,
+            "cpu_allocation_count": 2090142
+          },
+          {
+            "elapsed": 0.527406406,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70482544,
+            "cpu_allocation_count": 2074151
+          },
+          {
+            "elapsed": 0.525144139,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70496144,
+            "cpu_allocation_count": 2075001
+          },
+          {
+            "elapsed": 0.517673086,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70755920,
+            "cpu_allocation_count": 2091237
+          },
+          {
+            "elapsed": 0.540909958,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70062832,
+            "cpu_allocation_count": 2047919
+          },
+          {
+            "elapsed": 0.513943433,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70665584,
+            "cpu_allocation_count": 2085591
+          },
+          {
+            "elapsed": 0.528270488,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70519808,
+            "cpu_allocation_count": 2076480
+          }
+        ],
+        "baseline_median_s": 0.522657386,
+        "candidate_median_s": 0.5237852895,
+        "baseline_median_cuda_allocated_bytes": 808361408.0,
+        "candidate_median_cuda_allocated_bytes": 808361408.0,
+        "baseline_median_cpu_gc_s": 0.0,
+        "baseline_median_cuda_allocation_count": 76416.0,
+        "baseline_median_cpu_allocated_bytes": 70723864.0,
+        "baseline_median_cpu_allocation_count": 2089233.5,
+        "candidate_median_cpu_gc_s": 0.0,
+        "candidate_median_cuda_allocation_count": 76416.0,
+        "candidate_median_cpu_allocated_bytes": 70608040.0,
+        "candidate_median_cpu_allocation_count": 2081994.5
+      },
+      "bitwise_equal": true,
+      "median_prefill_plus_decode_s": {
+        "baseline": 0.7610887405,
+        "candidate": 0.7618193365
+      }
+    },
+    {
+      "prompt_tokens": 512,
+      "decode_steps": 16,
+      "chunk_tokens": 512,
+      "clean_gc_before_sample": false,
+      "order": [
+        "baseline",
+        "reuse",
+        "reuse",
+        "baseline",
+        "reuse",
+        "baseline",
+        "baseline",
+        "reuse",
+        "baseline",
+        "reuse",
+        "reuse",
+        "baseline",
+        "reuse",
+        "baseline",
+        "baseline",
+        "reuse",
+        "baseline",
+        "reuse",
+        "reuse",
+        "baseline"
+      ],
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.3439753,
+            "cpu_gc_s": 0.041666061,
+            "cuda_allocated_bytes": 32670118331,
+            "cuda_allocation_count": 5218,
+            "cpu_allocated_bytes": 9535424,
+            "cpu_allocation_count": 257438,
+            "retained_by_chunk": [
+              20384317440
+            ]
+          },
+          {
+            "elapsed": 0.386858214,
+            "cpu_gc_s": 0.070479581,
+            "cuda_allocated_bytes": 28593258059,
+            "cuda_allocation_count": 5214,
+            "cpu_allocated_bytes": 9581312,
+            "cpu_allocation_count": 260782,
+            "retained_by_chunk": [
+              16307453952
+            ]
+          },
+          {
+            "elapsed": 0.329467185,
+            "cpu_gc_s": 0.027063985,
+            "cuda_allocated_bytes": 29272734475,
+            "cuda_allocation_count": 5215,
+            "cpu_allocated_bytes": 9602384,
+            "cpu_allocation_count": 261990,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.34386127,
+            "cpu_gc_s": 0.038568861,
+            "cuda_allocated_bytes": 29272734475,
+            "cuda_allocation_count": 5215,
+            "cpu_allocated_bytes": 9596240,
+            "cpu_allocation_count": 261606,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.341666013,
+            "cpu_gc_s": 0.038473951,
+            "cuda_allocated_bytes": 29272734475,
+            "cuda_allocation_count": 5215,
+            "cpu_allocated_bytes": 9598288,
+            "cpu_allocation_count": 261734,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.484930933,
+            "cpu_gc_s": 0.181801491,
+            "cuda_allocated_bytes": 29272734475,
+            "cuda_allocation_count": 5215,
+            "cpu_allocated_bytes": 9596992,
+            "cpu_allocation_count": 261653,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.348825045,
+            "cpu_gc_s": 0.039158133,
+            "cuda_allocated_bytes": 29272734475,
+            "cuda_allocation_count": 5215,
+            "cpu_allocated_bytes": 9595792,
+            "cpu_allocation_count": 261578,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.345019913,
+            "cpu_gc_s": 0.038841122,
+            "cuda_allocated_bytes": 29272734475,
+            "cuda_allocation_count": 5215,
+            "cpu_allocated_bytes": 9604352,
+            "cpu_allocation_count": 262113,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.348812685,
+            "cpu_gc_s": 0.038781722,
+            "cuda_allocated_bytes": 29272734475,
+            "cuda_allocation_count": 5215,
+            "cpu_allocated_bytes": 9593280,
+            "cpu_allocation_count": 261421,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.335626204,
+            "cpu_gc_s": 0.031463058,
+            "cuda_allocated_bytes": 29272734475,
+            "cuda_allocation_count": 5215,
+            "cpu_allocated_bytes": 9601680,
+            "cpu_allocation_count": 261946,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.352178876,
+            "cpu_gc_s": 0.041672301,
+            "cuda_allocated_bytes": 29272476755,
+            "cuda_allocation_count": 4833,
+            "cpu_allocated_bytes": 6822728,
+            "cpu_allocation_count": 254396,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.363524202,
+            "cpu_gc_s": 0.04798165,
+            "cuda_allocated_bytes": 28592999507,
+            "cuda_allocation_count": 4832,
+            "cpu_allocated_bytes": 6819464,
+            "cpu_allocation_count": 254405,
+            "retained_by_chunk": [
+              16307453952
+            ]
+          },
+          {
+            "elapsed": 0.505258007,
+            "cpu_gc_s": 0.195241993,
+            "cuda_allocated_bytes": 28592999507,
+            "cuda_allocation_count": 4832,
+            "cpu_allocated_bytes": 6845352,
+            "cpu_allocation_count": 256023,
+            "retained_by_chunk": [
+              16307453952
+            ]
+          },
+          {
+            "elapsed": 0.344745093,
+            "cpu_gc_s": 0.03801515,
+            "cuda_allocated_bytes": 29272476755,
+            "cuda_allocation_count": 4833,
+            "cpu_allocated_bytes": 6836216,
+            "cpu_allocation_count": 255239,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.343829779,
+            "cpu_gc_s": 0.038722972,
+            "cuda_allocated_bytes": 29272476755,
+            "cuda_allocation_count": 4833,
+            "cpu_allocated_bytes": 6823288,
+            "cpu_allocation_count": 254431,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.366831822,
+            "cpu_gc_s": 0.055745545,
+            "cuda_allocated_bytes": 29272476755,
+            "cuda_allocation_count": 4833,
+            "cpu_allocated_bytes": 6824776,
+            "cpu_allocation_count": 254524,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.342252794,
+            "cpu_gc_s": 0.036859546,
+            "cuda_allocated_bytes": 29272476755,
+            "cuda_allocation_count": 4833,
+            "cpu_allocated_bytes": 6830648,
+            "cpu_allocation_count": 254891,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.348794895,
+            "cpu_gc_s": 0.039777355,
+            "cuda_allocated_bytes": 29272476755,
+            "cuda_allocation_count": 4833,
+            "cpu_allocated_bytes": 6815432,
+            "cpu_allocation_count": 253940,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.366649971,
+            "cpu_gc_s": 0.055148973,
+            "cuda_allocated_bytes": 29272476755,
+            "cuda_allocation_count": 4833,
+            "cpu_allocated_bytes": 6832504,
+            "cpu_allocation_count": 255007,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 0.482056603,
+            "cpu_gc_s": 0.1783081,
+            "cuda_allocated_bytes": 29272476755,
+            "cuda_allocation_count": 4833,
+            "cpu_allocated_bytes": 6835960,
+            "cpu_allocation_count": 255223,
+            "retained_by_chunk": [
+              16986931200
+            ]
+          }
+        ],
+        "baseline_median_s": 0.3444976065,
+        "candidate_median_s": 0.357851539,
+        "baseline_median_cuda_allocated_bytes": 29272734475.0,
+        "candidate_median_cuda_allocated_bytes": 29272476755.0,
+        "baseline_median_cpu_gc_s": 0.038811422,
+        "baseline_median_cuda_allocation_count": 5215.0,
+        "baseline_median_cpu_allocated_bytes": 9596616.0,
+        "baseline_median_cpu_allocation_count": 261629.5,
+        "candidate_median_cpu_gc_s": 0.044826975500000005,
+        "candidate_median_cuda_allocation_count": 4833.0,
+        "candidate_median_cpu_allocated_bytes": 6827712.0,
+        "candidate_median_cpu_allocation_count": 254707.5,
+        "baseline_median_retained_allocations_bytes": 16986931200.0,
+        "baseline_median_cuda_allocated_excluding_retained_bytes": 12285803275.0,
+        "candidate_median_retained_allocations_bytes": 16986931200.0,
+        "candidate_median_cuda_allocated_excluding_retained_bytes": 12285545555.0
+      },
+      "decode": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.518183367,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71023296,
+            "cpu_allocation_count": 2107948
+          },
+          {
+            "elapsed": 0.518724869,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70936912,
+            "cpu_allocation_count": 2102549
+          },
+          {
+            "elapsed": 0.511150165,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71131904,
+            "cpu_allocation_count": 2114736
+          },
+          {
+            "elapsed": 0.51265875,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71112336,
+            "cpu_allocation_count": 2113513
+          },
+          {
+            "elapsed": 0.519724082,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71079488,
+            "cpu_allocation_count": 2111460
+          },
+          {
+            "elapsed": 0.521209917,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70958944,
+            "cpu_allocation_count": 2103926
+          },
+          {
+            "elapsed": 0.515123327,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71024816,
+            "cpu_allocation_count": 2108043
+          },
+          {
+            "elapsed": 0.516382911,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71002720,
+            "cpu_allocation_count": 2106662
+          },
+          {
+            "elapsed": 0.544324119,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70113040,
+            "cpu_allocation_count": 2051057
+          },
+          {
+            "elapsed": 0.51577861,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70983120,
+            "cpu_allocation_count": 2105437
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.51896811,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70918096,
+            "cpu_allocation_count": 2101373
+          },
+          {
+            "elapsed": 0.519582762,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70997600,
+            "cpu_allocation_count": 2106342
+          },
+          {
+            "elapsed": 0.512480089,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71063632,
+            "cpu_allocation_count": 2110469
+          },
+          {
+            "elapsed": 0.512138818,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71149360,
+            "cpu_allocation_count": 2115827
+          },
+          {
+            "elapsed": 0.520128733,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71065280,
+            "cpu_allocation_count": 2110572
+          },
+          {
+            "elapsed": 0.519958962,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71110656,
+            "cpu_allocation_count": 2113408
+          },
+          {
+            "elapsed": 0.522814861,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70923152,
+            "cpu_allocation_count": 2101689
+          },
+          {
+            "elapsed": 0.517059594,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 70950592,
+            "cpu_allocation_count": 2103404
+          },
+          {
+            "elapsed": 0.514722736,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71055600,
+            "cpu_allocation_count": 2109967
+          },
+          {
+            "elapsed": 0.515592539,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 808361408,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71022560,
+            "cpu_allocation_count": 2107902
+          }
+        ],
+        "baseline_median_s": 0.517283139,
+        "candidate_median_s": 0.5180138519999999,
+        "baseline_median_cuda_allocated_bytes": 808361408.0,
+        "candidate_median_cuda_allocated_bytes": 808361408.0,
+        "baseline_median_cpu_gc_s": 0.0,
+        "baseline_median_cuda_allocation_count": 76416.0,
+        "baseline_median_cpu_allocated_bytes": 71013008.0,
+        "baseline_median_cpu_allocation_count": 2107305.0,
+        "candidate_median_cpu_gc_s": 0.0,
+        "candidate_median_cuda_allocation_count": 76416.0,
+        "candidate_median_cpu_allocated_bytes": 71039080.0,
+        "candidate_median_cpu_allocation_count": 2108934.5
+      },
+      "bitwise_equal": true,
+      "median_prefill_plus_decode_s": {
+        "baseline": 0.8617807455,
+        "candidate": 0.8762598465
+      }
+    },
+    {
+      "prompt_tokens": 4096,
+      "decode_steps": 16,
+      "chunk_tokens": 512,
+      "clean_gc_before_sample": false,
+      "order": [
+        "baseline",
+        "reuse",
+        "reuse",
+        "baseline",
+        "reuse",
+        "baseline",
+        "baseline",
+        "reuse"
+      ],
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 2.603600605,
+            "cpu_gc_s": 0.404614619,
+            "cuda_allocated_bytes": 239984543856,
+            "cuda_allocation_count": 42809,
+            "cpu_allocated_bytes": 72338496,
+            "cpu_allocation_count": 1676771,
+            "retained_by_chunk": [
+              14948499456,
+              13589544960,
+              14948499456,
+              16986931200,
+              16307453952,
+              17666408448,
+              17666408448,
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 2.418118253,
+            "cpu_gc_s": 0.176159873,
+            "cuda_allocated_bytes": 222318150188,
+            "cuda_allocation_count": 42792,
+            "cpu_allocated_bytes": 72082432,
+            "cpu_allocation_count": 1662980,
+            "retained_by_chunk": [
+              16307453952,
+              12230590464,
+              13589544960,
+              11551113216,
+              15627976704,
+              15627976704,
+              12230590464,
+              12910067712
+            ]
+          },
+          {
+            "elapsed": 2.282718497,
+            "cpu_gc_s": 0.125603654,
+            "cuda_allocated_bytes": 253574078560,
+            "cuda_allocation_count": 42823,
+            "cpu_allocated_bytes": 72222960,
+            "cpu_allocation_count": 1668099,
+            "retained_by_chunk": [
+              18345885696,
+              15627976704,
+              19025362944,
+              16986931200,
+              19025362944,
+              16307453952,
+              16986931200,
+              19025362944
+            ]
+          },
+          {
+            "elapsed": 2.429819359,
+            "cpu_gc_s": 0.210924971,
+            "cuda_allocated_bytes": 232510300956,
+            "cuda_allocation_count": 42803,
+            "cpu_allocated_bytes": 72058384,
+            "cpu_allocation_count": 1660232,
+            "retained_by_chunk": [
+              17666408448,
+              13589544960,
+              14948499456,
+              13589544960,
+              14948499456,
+              12910067712,
+              16307453952,
+              16307453952
+            ]
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 2.374993627,
+            "cpu_gc_s": 0.199519845,
+            "cuda_allocated_bytes": 243379987096,
+            "cuda_allocation_count": 39758,
+            "cpu_allocated_bytes": 50493184,
+            "cpu_allocation_count": 1612903,
+            "retained_by_chunk": [
+              15627976704,
+              19704840192,
+              14948499456,
+              19025362944,
+              16986931200,
+              11551113216,
+              16986931200,
+              17666408448
+            ]
+          },
+          {
+            "elapsed": 2.339605977,
+            "cpu_gc_s": 0.157871467,
+            "cuda_allocated_bytes": 238623646360,
+            "cuda_allocation_count": 39754,
+            "cpu_allocated_bytes": 50327472,
+            "cpu_allocation_count": 1603601,
+            "retained_by_chunk": [
+              18345885696,
+              14269022208,
+              16986931200,
+              14948499456,
+              16986931200,
+              13589544960,
+              16307453952,
+              14948499456
+            ]
+          },
+          {
+            "elapsed": 2.511856357,
+            "cpu_gc_s": 0.335950276,
+            "cuda_allocated_bytes": 244738941592,
+            "cuda_allocation_count": 39760,
+            "cpu_allocated_bytes": 50304192,
+            "cpu_allocation_count": 1600570,
+            "retained_by_chunk": [
+              14269022208,
+              10192158720,
+              10871635968,
+              20384317440,
+              21063794688,
+              20384317440,
+              19704840192,
+              16986931200
+            ]
+          },
+          {
+            "elapsed": 2.361233104,
+            "cpu_gc_s": 0.159808151,
+            "cuda_allocated_bytes": 218918806168,
+            "cuda_allocation_count": 39733,
+            "cpu_allocated_bytes": 50334592,
+            "cpu_allocation_count": 1608484,
+            "retained_by_chunk": [
+              16307453952,
+              12230590464,
+              14269022208,
+              11551113216,
+              12910067712,
+              15627976704,
+              11551113216,
+              12230590464
+            ]
+          }
+        ],
+        "baseline_median_s": 2.423968806,
+        "candidate_median_s": 2.3681133655,
+        "baseline_median_cuda_allocated_bytes": 236247422406.0,
+        "candidate_median_cuda_allocated_bytes": 241001816728.0,
+        "baseline_median_cpu_gc_s": 0.193542422,
+        "baseline_median_cuda_allocation_count": 42806.0,
+        "baseline_median_cpu_allocated_bytes": 72152696.0,
+        "baseline_median_cpu_allocation_count": 1665539.5,
+        "candidate_median_cpu_gc_s": 0.179663998,
+        "candidate_median_cuda_allocation_count": 39756.0,
+        "candidate_median_cpu_allocated_bytes": 50331032.0,
+        "candidate_median_cpu_allocation_count": 1606042.5,
+        "baseline_median_retained_allocations_bytes": 124684075008.0,
+        "baseline_median_cuda_allocated_excluding_retained_bytes": 112242819518.0,
+        "candidate_median_retained_allocations_bytes": 129440415744.0,
+        "candidate_median_cuda_allocated_excluding_retained_bytes": 111561400984.0
+      },
+      "decode": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.557666081,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 1364633024,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71353312,
+            "cpu_allocation_count": 2122094
+          },
+          {
+            "elapsed": 0.618801023,
+            "cpu_gc_s": 0.020501764,
+            "cuda_allocated_bytes": 1364633024,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71440176,
+            "cpu_allocation_count": 2127523
+          },
+          {
+            "elapsed": 0.587027113,
+            "cpu_gc_s": 0.012163068,
+            "cuda_allocated_bytes": 1364633024,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71113152,
+            "cpu_allocation_count": 2107084
+          },
+          {
+            "elapsed": 0.599775003,
+            "cpu_gc_s": 0.017133423,
+            "cuda_allocated_bytes": 1364633024,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71264400,
+            "cpu_allocation_count": 2116537
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.597752887,
+            "cpu_gc_s": 0.017600455,
+            "cuda_allocated_bytes": 1364633024,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71191568,
+            "cpu_allocation_count": 2111985
+          },
+          {
+            "elapsed": 0.594011675,
+            "cpu_gc_s": 0.017645975,
+            "cuda_allocated_bytes": 1364633024,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71197120,
+            "cpu_allocation_count": 2112332
+          },
+          {
+            "elapsed": 0.564274192,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 1364633024,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71164976,
+            "cpu_allocation_count": 2110323
+          },
+          {
+            "elapsed": 0.76415666,
+            "cpu_gc_s": 0.071179224,
+            "cuda_allocated_bytes": 1364633024,
+            "cuda_allocation_count": 76416,
+            "cpu_allocated_bytes": 71719872,
+            "cpu_allocation_count": 2145004
+          }
+        ],
+        "baseline_median_s": 0.593401058,
+        "candidate_median_s": 0.595882281,
+        "baseline_median_cuda_allocated_bytes": 1364633024.0,
+        "candidate_median_cuda_allocated_bytes": 1364633024.0,
+        "baseline_median_cpu_gc_s": 0.0146482455,
+        "baseline_median_cuda_allocation_count": 76416.0,
+        "baseline_median_cpu_allocated_bytes": 71308856.0,
+        "baseline_median_cpu_allocation_count": 2119315.5,
+        "candidate_median_cpu_gc_s": 0.017623215,
+        "candidate_median_cuda_allocation_count": 76416.0,
+        "candidate_median_cpu_allocated_bytes": 71194344.0,
+        "candidate_median_cpu_allocation_count": 2112158.5
+      },
+      "bitwise_equal": true,
+      "median_prefill_plus_decode_s": {
+        "baseline": 3.033256819,
+        "candidate": 3.0244385315
+      }
+    },
+    {
+      "prompt_tokens": 8192,
+      "decode_steps": 16,
+      "chunk_tokens": 512,
+      "clean_gc_before_sample": false,
+      "order": [
+        "baseline",
+        "reuse",
+        "reuse",
+        "baseline",
+        "reuse",
+        "baseline",
+        "baseline",
+        "reuse"
+      ],
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 5.057675831,
+            "cpu_gc_s": 0.507710122,
+            "cuda_allocated_bytes": 401856099840,
+            "cuda_allocation_count": 85752,
+            "cpu_allocated_bytes": 142386544,
+            "cpu_allocation_count": 3210486,
+            "retained_by_chunk": [
+              14948499456,
+              9512681472,
+              10192158720,
+              12230590464,
+              13589544960,
+              10871635968,
+              12230590464,
+              8833204224,
+              12230590464,
+              12230590464,
+              8153726976,
+              10871635968,
+              10192158720,
+              7474249728,
+              8833204224,
+              10871635968
+            ]
+          },
+          {
+            "elapsed": 4.955618741,
+            "cpu_gc_s": 0.407092912,
+            "cuda_allocated_bytes": 403894530268,
+            "cuda_allocation_count": 85754,
+            "cpu_allocated_bytes": 142533504,
+            "cpu_allocation_count": 3219359,
+            "retained_by_chunk": [
+              14269022208,
+              10871635968,
+              12910067712,
+              10192158720,
+              11551113216,
+              8833204224,
+              12230590464,
+              12230590464,
+              8833204224,
+              9512681472,
+              11551113216,
+              8833204224,
+              10871635968,
+              10192158720,
+              11551113216,
+              10871635968
+            ]
+          },
+          {
+            "elapsed": 4.869997882,
+            "cpu_gc_s": 0.427635942,
+            "cuda_allocated_bytes": 465047438296,
+            "cuda_allocation_count": 85814,
+            "cpu_allocated_bytes": 143740112,
+            "cpu_allocation_count": 3288024,
+            "retained_by_chunk": [
+              14948499456,
+              14948499456,
+              17666408448,
+              14269022208,
+              17666408448,
+              16986931200,
+              13589544960,
+              14948499456,
+              13589544960,
+              13589544960,
+              14948499456,
+              12910067712,
+              14948499456,
+              14269022208,
+              14948499456,
+              12230590464
+            ]
+          },
+          {
+            "elapsed": 4.899633794,
+            "cpu_gc_s": 0.391206109,
+            "cuda_allocated_bytes": 411368775508,
+            "cuda_allocation_count": 85760,
+            "cpu_allocated_bytes": 143335968,
+            "cpu_allocation_count": 3268847,
+            "retained_by_chunk": [
+              14269022208,
+              10192158720,
+              10871635968,
+              9512681472,
+              12910067712,
+              12230590464,
+              12910067712,
+              11551113216,
+              11551113216,
+              11551113216,
+              12230590464,
+              12230590464,
+              9512681472,
+              10871635968,
+              11551113216,
+              8833204224
+            ]
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 4.876100601,
+            "cpu_gc_s": 0.495514525,
+            "cuda_allocated_bytes": 487466353968,
+            "cuda_allocation_count": 79725,
+            "cpu_allocated_bytes": 100192512,
+            "cpu_allocation_count": 3152359,
+            "retained_by_chunk": [
+              10871635968,
+              7474249728,
+              9512681472,
+              17666408448,
+              16986931200,
+              19025362944,
+              19704840192,
+              18345885696,
+              16986931200,
+              19025362944,
+              15627976704,
+              19025362944,
+              18345885696,
+              19025362944,
+              18345885696,
+              18345885696
+            ]
+          },
+          {
+            "elapsed": 4.762889085,
+            "cpu_gc_s": 0.332956022,
+            "cuda_allocated_bytes": 462325695792,
+            "cuda_allocation_count": 79696,
+            "cpu_allocated_bytes": 100453968,
+            "cpu_allocation_count": 3175599,
+            "retained_by_chunk": [
+              16986931200,
+              13589544960,
+              17666408448,
+              12230590464,
+              14269022208,
+              15627976704,
+              13589544960,
+              15627976704,
+              16307453952,
+              13589544960,
+              13589544960,
+              13589544960,
+              13589544960,
+              14269022208,
+              14948499456,
+              14269022208
+            ]
+          },
+          {
+            "elapsed": 4.912920647,
+            "cpu_gc_s": 0.514346334,
+            "cuda_allocated_bytes": 473197331760,
+            "cuda_allocation_count": 79710,
+            "cpu_allocated_bytes": 99869568,
+            "cpu_allocation_count": 3135865,
+            "retained_by_chunk": [
+              10871635968,
+              6794772480,
+              7474249728,
+              20384317440,
+              14948499456,
+              9512681472,
+              16307453952,
+              20384317440,
+              19704840192,
+              16307453952,
+              19025362944,
+              15627976704,
+              19025362944,
+              19025362944,
+              14948499456,
+              15627976704
+            ]
+          },
+          {
+            "elapsed": 4.869163819,
+            "cpu_gc_s": 0.538163441,
+            "cuda_allocated_bytes": 494261126448,
+            "cuda_allocation_count": 79731,
+            "cpu_allocated_bytes": 99702112,
+            "cpu_allocation_count": 3120918,
+            "retained_by_chunk": [
+              10871635968,
+              6115295232,
+              21063794688,
+              19704840192,
+              14948499456,
+              16307453952,
+              16307453952,
+              20384317440,
+              19025362944,
+              16307453952,
+              18345885696,
+              15627976704,
+              18345885696,
+              16307453952,
+              19025362944,
+              18345885696
+            ]
+          }
+        ],
+        "baseline_median_s": 4.9276262675,
+        "candidate_median_s": 4.87263221,
+        "baseline_median_cuda_allocated_bytes": 407631652888.0,
+        "candidate_median_cuda_allocated_bytes": 480331842864.0,
+        "baseline_median_cpu_gc_s": 0.417364427,
+        "baseline_median_cuda_allocation_count": 85757.0,
+        "baseline_median_cpu_allocated_bytes": 142934736.0,
+        "baseline_median_cpu_allocation_count": 3244103.0,
+        "candidate_median_cpu_gc_s": 0.5049304295,
+        "candidate_median_cuda_allocation_count": 79717.5,
+        "candidate_median_cpu_allocated_bytes": 100031040.0,
+        "candidate_median_cpu_allocation_count": 3144112.0,
+        "baseline_median_retained_allocations_bytes": 179042254848.0,
+        "baseline_median_cuda_allocated_excluding_retained_bytes": 228589398040.0,
+        "candidate_median_retained_allocations_bytes": 255143706624.0,
+        "candidate_median_cuda_allocated_excluding_retained_bytes": 227226567984.0
+      },
+      "decode": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.696406786,
+            "cpu_gc_s": 0.058826514,
+            "cuda_allocated_bytes": 1685170112,
+            "cuda_allocation_count": 76800,
+            "cpu_allocated_bytes": 72422864,
+            "cpu_allocation_count": 2161549
+          },
+          {
+            "elapsed": 0.717417482,
+            "cpu_gc_s": 0.055157764,
+            "cuda_allocated_bytes": 1685170112,
+            "cuda_allocation_count": 76800,
+            "cpu_allocated_bytes": 72548240,
+            "cpu_allocation_count": 2169385
+          },
+          {
+            "elapsed": 0.623548318,
+            "cpu_gc_s": 0.018609988,
+            "cuda_allocated_bytes": 1685170112,
+            "cuda_allocation_count": 76800,
+            "cpu_allocated_bytes": 71902320,
+            "cpu_allocation_count": 2129015
+          },
+          {
+            "elapsed": 0.756677386,
+            "cpu_gc_s": 0.071412824,
+            "cuda_allocated_bytes": 1685170112,
+            "cuda_allocation_count": 76800,
+            "cpu_allocated_bytes": 72791216,
+            "cpu_allocation_count": 2184571
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.578956688,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 1685170112,
+            "cuda_allocation_count": 76800,
+            "cpu_allocated_bytes": 71992256,
+            "cpu_allocation_count": 2134636
+          },
+          {
+            "elapsed": 0.744387277,
+            "cpu_gc_s": 0.070331872,
+            "cuda_allocated_bytes": 1685170112,
+            "cuda_allocation_count": 76800,
+            "cpu_allocated_bytes": 72358784,
+            "cpu_allocation_count": 2157544
+          },
+          {
+            "elapsed": 0.578715217,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 1685170112,
+            "cuda_allocation_count": 76800,
+            "cpu_allocated_bytes": 71983456,
+            "cpu_allocation_count": 2134086
+          },
+          {
+            "elapsed": 0.577838844,
+            "cpu_gc_s": 0.0,
+            "cuda_allocated_bytes": 1685170112,
+            "cuda_allocation_count": 76800,
+            "cpu_allocated_bytes": 71956544,
+            "cpu_allocation_count": 2132404
+          }
+        ],
+        "baseline_median_s": 0.706912134,
+        "candidate_median_s": 0.5788359525,
+        "baseline_median_cuda_allocated_bytes": 1685170112.0,
+        "candidate_median_cuda_allocated_bytes": 1685170112.0,
+        "baseline_median_cpu_gc_s": 0.056992139,
+        "baseline_median_cuda_allocation_count": 76800.0,
+        "baseline_median_cpu_allocated_bytes": 72485552.0,
+        "baseline_median_cpu_allocation_count": 2165467.0,
+        "candidate_median_cpu_gc_s": 0.0,
+        "candidate_median_cuda_allocation_count": 76800.0,
+        "candidate_median_cpu_allocated_bytes": 71987856.0,
+        "candidate_median_cpu_allocation_count": 2134361.0
+      },
+      "bitwise_equal": true,
+      "median_prefill_plus_decode_s": {
+        "baseline": 5.6646737015,
+        "candidate": 5.4733465765
+      }
+    }
+  ]
+}

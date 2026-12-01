@@ -1,3 +1,5 @@
+using LinearAlgebra: mul!
+
 # KV views retain the backing buffer's stride between heads. Pass that stride
 # to cuBLAS so attention can use the active tokens without packing the cache.
 const _Inkling2CuKVView = SubArray{Float32,3,<:CUDA.CuArray{Float32,3},
@@ -28,11 +30,11 @@ LifeAI._inkling2_value_context(v::_Inkling2CuKVView, p::CUDA.CuArray{Float32,3})
     return @inbounds shared[9]
 end
 
-function _inkling2_attention_softmax_kernel!(dots, bias, sink, window, scale)
+function _inkling2_attention_softmax_kernel!(dots, bias, sink, window, scale, tokens)
     thread = CUDA.threadIdx().x
     stride = CUDA.blockDim().x
     column = CUDA.blockIdx().x
-    keys, tokens, _ = size(dots)
+    keys = size(dots, 1)
     query_position = keys - tokens + (column - 1) % tokens + 1
     extent = size(bias, 1)
     offset = keys * (column - 1)
@@ -71,12 +73,93 @@ end
 
 _inkling2_reduction_threads(rows) = clamp(nextpow(2, rows), 32, 256)
 
-function LifeAI._inkling2_attention_probabilities!(dots::CUDA.CuArray{Float32,3},
-        bias, sink, window, _to, scale)
-    keys, tokens, heads = size(dots)
-    CUDA.@cuda threads=_inkling2_reduction_threads(keys) blocks=(tokens * heads) _inkling2_attention_softmax_kernel!(
-        dots, bias, sink, Int32(window), scale)
+function _inkling2_attention_softmax!(dots, bias, sink, window, scale, tokens)
+    keys, columns, batches = size(dots)
+    CUDA.@cuda threads=_inkling2_reduction_threads(keys) blocks=(columns * batches) _inkling2_attention_softmax_kernel!(
+        dots, bias, sink, Int32(window), scale, tokens)
     return dots
+end
+
+LifeAI._inkling2_attention_probabilities!(dots::CUDA.CuArray{Float32,3}, bias, sink, window, _to, scale) =
+    _inkling2_attention_softmax!(dots, bias, sink, window, scale, size(dots, 2))
+
+mutable struct _Inkling2AttentionBuffer{N,B}
+    owner::Union{Nothing,CUDA.CuArray{Float32,1,B}}
+    array::Union{Nothing,CUDA.CuArray{Float32,N,B}}
+end
+
+struct _Inkling2AttentionWorkspace{B}
+    scores::_Inkling2AttentionBuffer{3,B}
+    bias::_Inkling2AttentionBuffer{2,B}
+end
+
+function LifeAI._inkling2_attention_workspace(x::CUDA.CuArray{Float32,2,B}) where {B}
+    size(x, 2) > 1 || return nothing
+    return _Inkling2AttentionWorkspace(_Inkling2AttentionBuffer{3,B}(nothing, nothing),
+        _Inkling2AttentionBuffer{2,B}(nothing, nothing))
+end
+
+function _inkling2_attention_array!(buffer, prototype, dims)
+    current = buffer.array
+    current !== nothing && size(current) == dims && return current
+    current === nothing || CUDA.unsafe_free!(current)
+    buffer.array = nothing
+    required = prod(dims)
+    owner = buffer.owner
+    if owner === nothing || length(owner) < required
+        owner === nothing || CUDA.unsafe_free!(owner)
+        buffer.owner = nothing
+        owner = similar(prototype, Float32, required)
+        buffer.owner = owner
+    end
+    if length(owner) == required
+        buffer.array = reshape(owner, dims)
+    else
+        prefix = view(owner, 1:required)
+        try
+            buffer.array = reshape(prefix, dims)
+        finally
+            CUDA.unsafe_free!(prefix)
+        end
+    end
+    return buffer.array
+end
+
+function LifeAI._inkling2_release_attention_workspace!(workspace::_Inkling2AttentionWorkspace)
+    for buffer in (workspace.scores, workspace.bias)
+        buffer.array === nothing || CUDA.unsafe_free!(buffer.array)
+        buffer.owner === nothing || CUDA.unsafe_free!(buffer.owner)
+        buffer.array = nothing
+        buffer.owner = nothing
+    end
+    return nothing
+end
+
+function LifeAI._inkling2_attention_context(
+        k::Union{CUDA.CuArray{Float32,3},_Inkling2CuKVView}, v,
+        q::CUDA.CuArray{Float32,3,B}, rel_proj::CUDA.CuMatrix{Float32},
+        rel::CUDA.CuMatrix{Float32}, sink, tokens, heads, window, to, scale,
+        workspace::_Inkling2AttentionWorkspace{B},
+    ) where {B}
+    # Both outputs are tightly packed. Changing the active KV length only
+    # changes the logical prefix of the score buffer.
+    score_dims = (size(k, 2), size(q, 2), size(q, 3))
+    bias_dims = (size(rel_proj, 1), size(rel, 2))
+    # Leave unusually large attention tensors scoped to their own visit.
+    if sizeof(Float32) * (prod(score_dims) + prod(bias_dims)) > 512 << 20
+        return LifeAI._inkling2_attention_context(k, v, q, rel_proj, rel, sink, tokens, heads, window, to, scale, nothing)
+    end
+    dots = _inkling2_attention_array!(workspace.scores, q, score_dims)
+    bias = _inkling2_attention_array!(workspace.bias, q, bias_dims)
+    if k isa _Inkling2CuKVView
+        CUDA.CUBLAS.gemm_strided_batched!('T', 'N', 1f0, k, q, 0f0, dots)
+    else
+        LifeAI.NNlib.batched_mul!(dots, LifeAI.NNlib.batched_transpose(k), q, 1f0, 0f0)
+    end
+    mul!(bias, rel_proj, rel)
+    _inkling2_attention_softmax!(dots, bias, sink, window, scale, tokens)
+    # The next layer only overwrites dots after this same-stream GEMM.
+    return LifeAI._inkling2_value_context(v, dots)
 end
 
 @inline _inkling2_norm_weight(weight::Float32, index) = weight
@@ -93,15 +176,14 @@ end
 @inline _inkling2_norm_factor(::Val{:clip}, sum_squares, rows, threshold) =
     min(1f0, threshold / (sqrt(sum_squares) + 1f-6))
 
-function _inkling2_normalize_kernel!(output, input, weight, parameter, mode)
+@inline function _inkling2_normalize_column!(output, output_offset, input, input_offset, weight, parameter, mode)
     rows = size(input, 1)
     thread = CUDA.threadIdx().x
-    offset = (CUDA.blockIdx().x - 1) * rows
     stride = CUDA.blockDim().x
     sum_squares = 0f0
     row = thread
     while row <= rows
-        index = offset + row
+        index = input_offset + row
         @inbounds value = _inkling2_norm_input(mode, input[index], weight, index)
         sum_squares += value * value
         row += stride
@@ -110,11 +192,17 @@ function _inkling2_normalize_kernel!(output, input, weight, parameter, mode)
     factor = _inkling2_norm_factor(mode, sum_squares, rows, parameter)
     row = thread
     while row <= rows
-        index = offset + row
+        index = input_offset + row
         @inbounds value = _inkling2_norm_input(mode, input[index], weight, index)
-        @inbounds output[index] = _inkling2_norm_output(mode, value, factor, weight, index)
+        @inbounds output[output_offset+row] = _inkling2_norm_output(mode, value, factor, weight, index)
         row += stride
     end
+    return
+end
+
+function _inkling2_normalize_kernel!(output, input, weight, parameter, mode)
+    offset = (CUDA.blockIdx().x - 1) * size(input, 1)
+    _inkling2_normalize_column!(output, offset, input, offset, weight, parameter, mode)
     return
 end
 
@@ -124,6 +212,114 @@ function _inkling2_normalize(input, weight, parameter, mode)
     rows = size(input, 1)
     CUDA.@cuda threads=_inkling2_reduction_threads(rows) blocks=(length(input) ÷ rows) _inkling2_normalize_kernel!(
         output, input, weight, Float32(parameter), mode)
+    return output
+end
+
+function _inkling2_prepare_mix_kernel!(output, inputs)
+    column = CUDA.blockIdx().x - 1
+    token, member = divrem(column, length(inputs))
+    input = @inbounds inputs[member+1]
+    rows = size(output, 1)
+    _inkling2_normalize_column!(output, column * rows, input, token * rows, 1f0, 1f-6, Val(:rms))
+    return
+end
+
+function LifeAI._inkling2_prepare_mix(blocks::AbstractVector{<:CUDA.CuArray{Float32,2}},
+        partial::CUDA.CuArray{Float32,2})
+    # Bound the by-value kernel arguments for custom configurations.
+    if isempty(partial) || length(blocks) >= 32 || !all(block -> size(block) == size(partial), blocks)
+        return invoke(LifeAI._inkling2_prepare_mix, Tuple{Any,Any}, blocks, partial)
+    end
+    inputs = (blocks..., partial)
+    rows, tokens = size(partial)
+    output = similar(partial, rows, length(inputs), tokens)
+    # Each CTA keeps the original column reduction and writes one dense output column.
+    CUDA.@cuda threads=_inkling2_reduction_threads(rows) blocks=(tokens * length(inputs)) _inkling2_prepare_mix_kernel!(
+        output, inputs)
+    return output
+end
+
+mutable struct _Inkling2MixWorkspace{B}
+    blocks::Union{Nothing,Vector{CUDA.CuArray{Float32,2,B}}}
+    stack::Union{Nothing,CUDA.CuArray{Float32,3,B}}
+    flat::Union{Nothing,CUDA.CuArray{Float32,2,B}}
+end
+
+function LifeAI._inkling2_mix_workspace(x::CUDA.CuArray{Float32,2,B}) where {B}
+    size(x, 2) > 1 || return nothing
+    return _Inkling2MixWorkspace{B}(nothing, nothing, nothing)
+end
+
+function LifeAI._inkling2_release_mix_workspace!(workspace::_Inkling2MixWorkspace)
+    workspace.flat === nothing || CUDA.unsafe_free!(workspace.flat)
+    workspace.stack === nothing || CUDA.unsafe_free!(workspace.stack)
+    workspace.blocks = nothing
+    workspace.stack = nothing
+    workspace.flat = nothing
+    return nothing
+end
+
+function _inkling2_update_mix_partial_kernel!(stack, partial)
+    token = CUDA.blockIdx().x - 1
+    rows, count, _ = size(stack)
+    destination = (token * count + count - 1) * rows
+    _inkling2_normalize_column!(stack, destination, partial, token * rows, 1f0, 1f-6, Val(:rms))
+    return
+end
+
+function LifeAI._inkling2_mix(blocks::Vector{CUDA.CuArray{Float32,2,B}},
+        partial::CUDA.CuArray{Float32,2,B}, queries, workspace::_Inkling2MixWorkspace{B}) where {B}
+    rows, tokens = size(partial)
+    if workspace.blocks === blocks && size(workspace.stack) == (rows, length(blocks) + 1, tokens)
+        # The previous mix's GEMMs were submitted on this stream before we
+        # overwrite its partial column. The completed residual blocks are immutable.
+        CUDA.@cuda threads=_inkling2_reduction_threads(rows) blocks=tokens _inkling2_update_mix_partial_kernel!(
+            workspace.stack, partial)
+    else
+        if isempty(blocks) || isempty(partial) || !all(block -> size(block) == size(partial), blocks)
+            return LifeAI._inkling2_mix(blocks, partial, queries)
+        end
+        LifeAI._inkling2_release_mix_workspace!(workspace)
+        workspace.stack = LifeAI._inkling2_prepare_mix(blocks, partial)
+        workspace.flat = reshape(workspace.stack, rows, :)
+        workspace.blocks = blocks
+    end
+    return LifeAI._inkling2_mix_prepared(workspace.stack, queries, workspace.flat)
+end
+
+function _inkling2_gate_input_kernel!(output, hidden, message, eps, hidden_normalized)
+    column = CUDA.blockIdx().x - 1
+    token, member = divrem(column, 2)
+    rows = size(hidden, 1)
+    input_offset = token * rows
+    output_offset = column * rows
+    if member == 1
+        _inkling2_normalize_column!(output, output_offset, message, input_offset, 1f0, eps, Val(:rms))
+    elseif hidden_normalized
+        # Sliding attention can reuse one normalized hidden state across three gates.
+        row = CUDA.threadIdx().x
+        while row <= rows
+            @inbounds output[output_offset+row] = hidden[input_offset+row]
+            row += CUDA.blockDim().x
+        end
+    else
+        _inkling2_normalize_column!(output, output_offset, hidden, input_offset, 1f0, eps, Val(:rms))
+    end
+    return
+end
+
+function LifeAI._inkling2_gate_input(hidden::CUDA.CuMatrix{Float32}, message::CUDA.CuMatrix{Float32},
+        eps, normalized_hidden::Union{Nothing,CUDA.CuMatrix{Float32}})
+    left = normalized_hidden === nothing ? hidden : normalized_hidden
+    if isempty(left) || size(left) != size(message)
+        return invoke(LifeAI._inkling2_gate_input, Tuple{Any,Any,Any,Any},
+            hidden, message, eps, normalized_hidden)
+    end
+    rows, tokens = size(left)
+    output = similar(left, 2rows, tokens)
+    # Write the same dense column layout that the controller GEMM expects.
+    CUDA.@cuda threads=_inkling2_reduction_threads(rows) blocks=(2tokens) _inkling2_gate_input_kernel!(
+        output, left, message, Float32(eps), normalized_hidden !== nothing)
     return output
 end
 

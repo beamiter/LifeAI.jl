@@ -469,6 +469,196 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
     using CUDA
     using BFloat16s: BFloat16
 
+    function inkling2_test_prepare_mix_cuda()
+        @testset "Dense CUDA residual preparation" begin
+            rng = Xoshiro(2304)
+            bits(x) = reinterpret(UInt32, Array(x))
+            cases = ((1024, 1, 2), (2048, 9, 1), (2304, 1, 0),
+                (2304, 1, 4), (2304, 17, 0), (2304, 17, 4))
+            for (hidden, tokens, history) in cases
+                host_partial = randn(rng, Float32, hidden, tokens)
+                host_partial[1:2, 1] = Float32[0, -0.0]
+                tokens > 1 && fill!(view(host_partial, :, tokens), 0f0)
+                partial = CUDA.cu(host_partial)
+                blocks = typeof(partial)[CUDA.cu(randn(rng, Float32, hidden, tokens)) for _ in 1:history]
+                count = history + 1
+                source = reshape(hcat(blocks..., partial), hidden, tokens, count)
+                reference = permutedims(LifeAI._inkling2_rms(source, 1f-6), (1, 3, 2))
+
+                prepared = LifeAI._inkling2_prepare_mix(blocks, partial)
+                @test prepared isa CUDA.CuArray{Float32,3}
+                @test size(prepared) == (hidden, count, tokens)
+                @test strides(prepared) == (1, hidden, hidden * count)
+                @test bits(prepared) == bits(reference)
+
+                if (hidden, tokens, history) == (2304, 17, 4)
+                    fallback = LifeAI._inkling2_prepare_mix(Tuple(blocks), partial)
+                    @test bits(fallback) == bits(reference)
+                    queries = CUDA.cu(randn(rng, Float32, hidden, 3))
+                    @test map(bits, LifeAI._inkling2_mix_prepared(prepared, queries)) ==
+                        map(bits, LifeAI._inkling2_mix_prepared(reference, queries))
+                end
+            end
+        end
+    end
+
+    function inkling2_test_mix_workspace(extension)
+        @testset "CUDA residual mix workspace" begin
+            rng = Xoshiro(812)
+            rows, tokens = 2304, 7
+            matrix(cols) = CUDA.cu(randn(rng, Float32, rows, cols))
+            bits(x) = reinterpret(UInt32, Array(x))
+            partial1, partial2 = matrix(tokens), matrix(tokens)
+            blocks = [matrix(tokens), matrix(tokens)]
+            other_blocks = [matrix(tokens), matrix(tokens)]
+            single, multiple = matrix(1), matrix(3)
+            cases = ((blocks, partial1, single), (blocks, partial2, single),
+                (other_blocks, partial2, single), (blocks, partial2, single),
+                (blocks, partial1, multiple))
+
+            @test LifeAI._inkling2_mix_workspace(single) === nothing
+            workspace = LifeAI._inkling2_mix_workspace(partial1)
+            @test workspace isa extension._Inkling2MixWorkspace
+            actual = try
+                first = LifeAI._inkling2_mix(cases[1]..., workspace)
+                stack, flat = workspace.stack, workspace.flat
+                @test workspace.blocks === blocks
+                @test UInt(pointer(stack)) == UInt(pointer(flat))
+
+                second = LifeAI._inkling2_mix(cases[2]..., workspace)
+                @test workspace.stack === stack && workspace.flat === flat
+
+                third = LifeAI._inkling2_mix(cases[3]..., workspace)
+                @test workspace.blocks === other_blocks && workspace.stack !== stack
+
+                fourth = LifeAI._inkling2_mix(cases[4]..., workspace)
+                @test workspace.blocks === blocks
+                fifth = LifeAI._inkling2_mix(cases[5]..., workspace)
+                (first, second, third, fourth, fifth)
+            finally
+                LifeAI._inkling2_release_mix_workspace!(workspace)
+            end
+            @test all(isnothing, (workspace.blocks, workspace.stack, workspace.flat))
+
+            # Do not synchronize or read the queued mixes until all scratch
+            # overwrites and the workspace release have been submitted.
+            reference = map(case -> map(bits, LifeAI._inkling2_mix(case...)), cases)
+            @test reference[1] != reference[2]
+            @test reference[2] != reference[3]
+            @test reference[2] == reference[4]
+            for (outputs, expected) in zip(actual, reference)
+                @test all(x -> x isa CUDA.CuArray{Float32,2} && size(x) == (rows, tokens), outputs)
+                @test map(bits, outputs) == expected
+            end
+        end
+    end
+
+    function inkling2_test_attention_workspace(extension)
+        @testset "CUDA attention workspace" begin
+            rng = Xoshiro(144)
+            d, heads, kv_heads, relative_dim, extent = 32, 6, 2, 5, 9
+            group = heads ÷ kv_heads
+            device_array(dims...) = CUDA.cu(randn(rng, Float32, dims...))
+            cases = ((5, 3, 0, false), (49, 9, 6, true), (11, 3, 0, true), (11, 3, 6, false))
+            rel_proj = device_array(extent, relative_dim)
+            partial = device_array(d, 9)
+            @test LifeAI._inkling2_attention_workspace(device_array(d, 1)) === nothing
+            @test LifeAI._inkling2_attention_workspace(zeros(Float32, d, 9)) === nothing
+
+            fixtures = map(cases) do case
+                keys, tokens, window, strided = case
+                kv() = strided ? view(device_array(d, keys + 7, kv_heads), :, 3:(keys + 2), :) :
+                    device_array(d, keys, kv_heads)
+                k, v = kv(), kv()
+                if strided
+                    @test first(parentindices(k)[2]) == 3
+                    @test stride(k, 3) == stride(v, 3) == d * (keys + 7)
+                end
+                return (k, v, device_array(d, tokens * group, kv_heads), rel_proj,
+                    device_array(relative_dim, tokens * heads), device_array(1, tokens, heads),
+                    tokens, heads, window, CUDA.cu, inv(sqrt(Float32(d))))
+            end
+            arguments = (fixtures..., last(fixtures))
+            workspace = LifeAI._inkling2_attention_workspace(partial)
+            @test workspace isa extension._Inkling2AttentionWorkspace
+            owners = arrays = (nothing, nothing)
+            outputs = try
+                map(eachindex(arguments)) do i
+                    args = arguments[i]
+                    output = LifeAI._inkling2_attention_context(args..., workspace)
+                    keys, tokens = size(args[1], 2), args[7]
+                    scores, bias = workspace.scores, workspace.bias
+                    @test size(scores.array) == (keys, tokens * group, kv_heads)
+                    @test size(bias.array) == (extent, tokens * heads)
+                    @test strides(scores.array) == (1, keys, keys * tokens * group)
+                    @test strides(bias.array) == (1, extent)
+                    @test all(buffer -> UInt(pointer(buffer.array)) == UInt(pointer(buffer.owner)), (scores, bias))
+                    current_owners = (scores.owner, bias.owner)
+                    current_arrays = (scores.array, bias.array)
+                    if i == 2
+                        @test all(new !== old for (new, old) in zip(current_owners, owners))
+                    elseif i >= 3
+                        @test all(new === old for (new, old) in zip(current_owners, owners))
+                    end
+                    if i == 3
+                        @test all(length(buffer.owner) > length(buffer.array) for buffer in (scores, bias))
+                    elseif i >= 4
+                        @test all(new === old for (new, old) in zip(current_arrays, arrays))
+                    end
+                    owners, arrays = current_owners, current_arrays
+                    @test size(output) == (d, tokens * group, kv_heads)
+                    return output
+                end
+            finally
+                LifeAI._inkling2_release_attention_workspace!(workspace)
+            end
+            @test all(buffer -> buffer.owner === nothing && buffer.array === nothing,
+                (workspace.scores, workspace.bias))
+
+            # Read the output only after later attention calls have reused the
+            # buffers and the workspace has been released.
+            bits(x) = reinterpret(UInt32, Array(x))
+            expected = map(args -> bits(LifeAI._inkling2_attention_context(args..., nothing)), arguments)
+            @test expected[3] != expected[4]
+            @test expected[4] == expected[5]
+            for (output, reference) in zip(outputs, expected)
+                @test bits(output) == reference
+            end
+        end
+    end
+
+    function inkling2_test_gate_input_cuda()
+        @testset "Dense CUDA controller input" begin
+            rng = Xoshiro(95)
+            eps = 1f-6
+            bits(x) = reinterpret(UInt32, Array(x))
+            for rows in (16, 257, 2304), tokens in (1, 7)
+                hidden_host = randn(rng, Float32, rows, tokens)
+                message_host = randn(rng, Float32, rows, tokens)
+                hidden_host[1:2, 1] = Float32[0, -0.0]
+                message_host[1:2, 1] = Float32[-0.0, 0]
+                hidden, message = CUDA.cu(hidden_host), CUDA.cu(message_host)
+                normalized = LifeAI._inkling2_rms(hidden, eps)
+                snapshot = copy(bits(normalized))
+                for prior in (nothing, normalized)
+                    expected = invoke(LifeAI._inkling2_gate_input, Tuple{Any,Any,Any,Any},
+                        hidden, message, eps, prior)
+                    joined = LifeAI._inkling2_gate_input(hidden, message, eps, prior)
+                    @test joined isa CUDA.CuArray{Float32,2}
+                    @test size(joined) == (2rows, tokens)
+                    @test bits(joined) == bits(expected)
+                end
+                @test bits(normalized) == snapshot
+            end
+
+            hidden = CUDA.cu(randn(rng, Float32, 257, 3))
+            message = CUDA.cu(randn(rng, Float32, 129, 3))
+            expected = invoke(LifeAI._inkling2_gate_input, Tuple{Any,Any,Any,Any},
+                hidden, message, eps, nothing)
+            @test bits(LifeAI._inkling2_gate_input(hidden, message, eps, nothing)) == bits(expected)
+        end
+    end
+
     function inkling2_test_stage_active(extension)
         width, rows, count = 96, 9, 5
         active = (5, 2, 4)
@@ -508,6 +698,17 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
             experts = LifeAI._Inkling2NVFP4Experts(CUDA.cu(packed), CUDA.cu(scales),
                 factors, CUDA.cu(factors))
             check_staged(experts, expected)
+
+            # Preserve the same payload at an address unsuitable for UInt64
+            # loads so the scalar kernel must produce the same BF16 bits.
+            storage = CUDA.cu(vcat(UInt8[0], vec(packed)))
+            offset_packed = reshape(view(storage, 2:(length(packed) + 1)), size(packed))
+            @test offset_packed isa CUDA.CuArray{UInt8,3}
+            @test UInt(pointer(experts.packed)) % 8 == 0
+            @test UInt(pointer(offset_packed)) % 8 != 0
+            unaligned = LifeAI._Inkling2NVFP4Experts(offset_packed, experts.scales,
+                factors, experts.device_factors)
+            check_staged(unaligned, expected)
         end
 
         @testset "MXFP8 active expert staging" begin
@@ -623,6 +824,327 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
                     LifeAI._inkling2_release_prefill_workspace!(workspace)
                 end
             end
+            inkling2_test_retained_staging(extension, gate, down, gate_input, down_input)
+        end
+    end
+
+    function inkling2_test_retained_staging(extension, gate, down, gate_input, down_input)
+        @testset "Retained prefill expert staging" begin
+            bits(x) = reinterpret(UInt16, Array(x))
+            shape(experts, x) = (size(x, 1), size(experts.packed, 2), size(experts.packed, 3))
+            bytes(experts, x) = sizeof(BFloat16) * prod(shape(experts, x))
+            gate_bytes, down_bytes = bytes(gate, gate_input), bytes(down, down_input)
+            workspace = extension._Inkling2PrefillWorkspace(similar(gate_input, BFloat16, 0),
+                gate_bytes + down_bytes)
+            independent = extension._Inkling2PrefillWorkspace(similar(gate_input, BFloat16, 0), gate_bytes)
+            limited = extension._Inkling2PrefillWorkspace(similar(gate_input, BFloat16, 0), gate_bytes - 1)
+
+            function check_slots(owner, experts, x, active)
+                compact = extension._inkling2_stage_active(experts, x, active)
+                try
+                    for (slot, expert) in pairs(active)
+                        @test bits(selectdim(owner, 3, expert)) == bits(selectdim(compact, 3, slot))
+                    end
+                finally
+                    CUDA.unsafe_free!(compact)
+                end
+            end
+
+            try
+                @test extension._inkling2_retained_stage!(workspace, gate, gate_input, (5, 2)) === nothing
+                limited.retained[gate] = extension._Inkling2RetainedEntry(0, nothing)
+                @test extension._inkling2_retained_stage!(limited, gate, gate_input, (5, 2)) === nothing
+                @test limited.retained_bytes == 0
+
+                allocated = 0
+                for (experts, x) in ((gate, gate_input), (down, down_input))
+                    workspace.retained[experts] = extension._Inkling2RetainedEntry(0, nothing)
+                    owner = extension._inkling2_retained_stage!(workspace, experts, x, (5, 2))
+                    @test size(owner) == shape(experts, x)
+                    @test eltype(owner) === BFloat16
+                    allocated += bytes(experts, x)
+                    @test workspace.retained_bytes == allocated
+                    @test findall(workspace.retained[experts].projection.populated) == [2, 5]
+                    check_slots(owner, experts, x, (5, 2))
+
+                    inactive = selectdim(owner, 3, 1)
+                    fill!(inactive, BFloat16(-11))
+                    @test extension._inkling2_retained_stage!(workspace, experts, x, (2, 4)) === owner
+                    @test workspace.retained_bytes == allocated
+                    @test findall(workspace.retained[experts].projection.populated) == [2, 4, 5]
+                    @test all(==(BFloat16(-11)), Array(inactive))
+                    check_slots(owner, experts, x, (4, 2, 5))
+
+                    if extension._inkling2_grouped_supported()
+                        input = CUDA.cu(BFloat16.(reshape(sin.(Float32.(1:(3size(x, 1)))),
+                            size(x, 1), 3)))
+                        active, counts = (4, 2), [1, 2]
+                        eager = extension._inkling2_grouped_projection(experts, input, active, counts)
+                        retained = extension._inkling2_grouped_projection(experts, input, active, counts, workspace)
+                        @test bits(retained) == bits(eager)
+                    end
+                end
+
+                independent.retained[gate] = extension._Inkling2RetainedEntry(0, nothing)
+                other = extension._inkling2_retained_stage!(independent, gate, gate_input, (1, 3))
+                original = extension._inkling2_retained_stage!(workspace, gate, gate_input, (5, 2))
+                @test UInt(pointer(other)) != UInt(pointer(original))
+                independent.retained[down] = extension._Inkling2RetainedEntry(0, nothing)
+                @test extension._inkling2_retained_stage!(independent, down, down_input, (2,)) === nothing
+                @test independent.retained_bytes == gate_bytes
+                @test all(==(BFloat16(-11)), Array(selectdim(original, 3, 1)))
+                check_slots(other, gate, gate_input, (1, 3))
+            finally
+                for owner in (workspace, independent, limited)
+                    LifeAI._inkling2_release_prefill_workspace!(owner)
+                    @test isempty(owner.retained)
+                    @test owner.retained_bytes == 0
+                end
+            end
+            inkling2_test_retention_lifetime(extension, gate, down, gate_input, down_input, gate_bytes, down_bytes)
+        end
+    end
+
+    function inkling2_test_retention_lifetime(extension, gate, down, gate_input, down_input, gate_bytes, down_bytes)
+        @testset "Scheduled expert retention lifetime" begin
+            entry = extension._Inkling2RetainedEntry
+            scheduled = extension._Inkling2PrefillWorkspace(similar(gate_input, BFloat16, 0), gate_bytes)
+            single = LifeAI._Inkling2NVFP4Experts(gate.packed, gate.scales, copy(gate.factors), gate.device_factors)
+            router_bias = vec(gate_input)
+            layers = (
+                (; gate_up=gate, down=single, router_bias),
+                (; gate_up=gate, down=gate, router_bias),
+                (; gate_up=down, down=gate, router_bias),
+                (gate_up=gate, down=single, router_bias=Float32[0]),
+                (; gate_up=down, down=single, router_bias),
+            )
+            model = (; config=(; text=(; core_start=1, core_end=4, passes=3)), text=(; layers))
+            try
+                extension._inkling2_plan_retained_uses!(scheduled, model)
+                ordered = CUDA.CUDACore.stream_ordered(CUDA.device())
+                @test length(scheduled.retained) == 2
+                @test !haskey(scheduled.retained, single)
+                @test scheduled.retained[gate].remaining == (ordered ? 10 : 0)
+                @test scheduled.retained[down].remaining == (ordered ? 4 : 0)
+                @test all(item -> item.projection === nothing, values(scheduled.retained))
+                @test scheduled.retained_bytes == 0
+
+                if ordered && extension._inkling2_grouped_supported()
+                    scheduled.retained[gate] = entry(2, nothing)
+                    scheduled.retained[down] = entry(3, nothing)
+                    input(x) = CUDA.cu(BFloat16.(reshape(sin.(Float32.(1:(3size(x, 1)))), size(x, 1), 3)))
+                    a, b = input(gate_input), input(down_input)
+                    cases = ((gate, a, (5, 2), [1, 2]), (down, b, (4, 1), [2, 1]),
+                        (gate, a, (2, 3), [2, 1]), (down, b, (1, 5), [1, 2]),
+                        (down, b, (2, 5), [2, 1]))
+                    bytes = (gate_bytes, gate_bytes, 0, down_bytes, 0)
+                    remaining = ((1, 3), (1, 2), (0, 2), (0, 1), (0, 0))
+                    left(experts) = haskey(scheduled.retained, experts) ? scheduled.retained[experts].remaining : 0
+                    bitpattern(x) = reinterpret(UInt16, Array(x))
+                    results = map(eachindex(cases)) do i
+                        result = extension._inkling2_grouped_projection(cases[i]..., scheduled)
+                        @test scheduled.retained_bytes == bytes[i]
+                        @test (left(gate), left(down)) == remaining[i]
+                        if i == 2
+                            @test scheduled.retained[down].projection === nothing
+                        elseif i == 3
+                            @test !haskey(scheduled.retained, gate)
+                        elseif i == 4
+                            @test scheduled.retained[down].projection !== nothing
+                        end
+                        return result
+                    end
+                    @test isempty(scheduled.retained)
+                    scheduled.retained[single] = entry(1, nothing)
+                    @test extension._inkling2_retained_stage!(scheduled, single, a, (2,)) === nothing
+                    @test scheduled.retained[single].projection === nothing
+                    @test scheduled.retained_bytes == 0
+                    last = extension._inkling2_grouped_projection(single, a, (2,), [3], scheduled)
+                    @test isempty(scheduled.retained)
+                    @test scheduled.retained_bytes == 0
+                    @test bitpattern(last) == bitpattern(extension._inkling2_grouped_projection(single, a, (2,), [3]))
+                    for (result, args) in zip(results, cases)
+                        @test bitpattern(result) == bitpattern(extension._inkling2_grouped_projection(args...))
+                    end
+                end
+            finally
+                LifeAI._inkling2_release_prefill_workspace!(scheduled)
+            end
+        end
+    end
+
+    struct Inkling2RetryProbe{C,T}
+        config::C
+        text::T
+        device::typeof(identity)
+        calls::Vector{Tuple{Int,Int}}
+    end
+
+    function LifeAI._inkling2_layer(model::Inkling2RetryProbe, layer, x, blocks, messages,
+            visit, past, limit, shifts, workspace, scratch=nothing)
+        push!(model.calls, (layer, workspace.retention_budget))
+        layer == 1 && workspace.retention_budget > 0 && throw(CUDA.OutOfGPUMemoryError(1))
+        return x .+ Float32(layer + 1), blocks, (layer, visit)
+    end
+
+    function inkling2_test_retained_oom_retry(extension)
+        @testset "Retained prefill retries after allocation failure" begin
+            config = (; text=(; core_start=1, core_end=2, layers=3, passes=1, eps=1f-6))
+            text = (; output_query=ones(Float32, 2, 1), norm=ones(Float32, 2))
+            model = Inkling2RetryProbe(config, text, identity, Tuple{Int,Int}[])
+            input = reshape(Float32[1, -2, 3, -4], 2, 2)
+            visits = Any[:first, :core, :last]
+            weights = CUDA.zeros(BFloat16, 2, 1, 1)
+            budget = sizeof(BFloat16) * length(weights)
+            workspace = extension._Inkling2PrefillWorkspace(similar(weights, BFloat16, 0), budget)
+            projection = extension._Inkling2RetainedProjection(weights, trues(1))
+            workspace.retained[:projection] = extension._Inkling2RetainedEntry(0, projection)
+            workspace.retained_bytes = budget
+            try
+                hidden, recent = LifeAI._inkling2_decoder(model, visits, 3, 5, input, workspace)
+                @test model.calls == [(0, budget), (1, budget), (0, 0), (1, 0), (2, 0)]
+                expected = LifeAI._inkling2_rms(
+                    LifeAI._inkling2_rms(input .+ 6f0, config.text.eps), config.text.eps, text.norm)
+                @test hidden == expected
+                @test visits == [:first, :core, :last]
+                @test recent == [(0, :first), (1, :core), (2, :last)]
+                @test workspace.retention_budget == workspace.retained_bytes == 0
+                @test isempty(workspace.retained)
+            finally
+                LifeAI._inkling2_release_prefill_workspace!(workspace)
+            end
+        end
+    end
+
+    function inkling2_test_grouped_submission(extension, submission)
+        @testset "Reusable grouped cuBLAS submission" begin
+            rng = Xoshiro(836)
+            device_bf16(dims...) = CUDA.cu(BFloat16.(randn(rng, Float32, dims...)))
+            weight1, weight2 = device_bf16(16, 32, 5), device_bf16(32, 16, 5)
+            cases = (
+                (weight1, device_bf16(16, 6), (5, 2, 4), [1, 3, 2]),
+                (weight2, device_bf16(32, 4), (2,), [4]),
+                (weight1, device_bf16(16, 5), (4, 1), [2, 3]),
+                (weight2, device_bf16(32, 6), (1, 5, 3), [2, 1, 3]),
+            )
+            addresses = submission.device_addresses
+            arguments = submission.arguments
+            blas = CUDA.CUBLAS
+            handle = blas.handle()
+            mode = Ref{blas.cublasPointerMode_t}()
+            blas.cublasGetPointerMode_v2(handle, mode)
+            initial_mode = mode[]
+            outputs = try
+                map(eachindex(cases)) do i
+                    weight, input, experts, counts = cases[i]
+                    requested_mode = isodd(i) ? blas.CUBLAS_POINTER_MODE_HOST : blas.CUBLAS_POINTER_MODE_DEVICE
+                    blas.cublasSetPointerMode_v2(handle, requested_mode)
+                    destination = isodd(i) ? similar(input, BFloat16, size(weight, 2), size(input, 2)) : nothing
+                    output = extension._inkling2_grouped_bf16(weight, input, experts, counts;
+                        destination, submission)
+                    blas.cublasGetPointerMode_v2(handle, mode)
+                    @test mode[] == requested_mode
+                    @test submission.device_addresses === addresses
+                    @test submission.arguments === arguments
+                    @test destination === nothing || output === destination
+                    @test size(output) == (size(weight, 2), size(input, 2))
+                    groups = length(experts)
+                    @test arguments.m[1:groups] == fill(Cint(size(weight, 2)), groups)
+                    @test arguments.n[1:groups] == counts
+                    @test arguments.k[1:groups] == fill(Cint(size(input, 1)), groups)
+
+                    if i == lastindex(cases)
+                        # The last successful submission populated valid device
+                        # pointer lists. Invalidate only one host dimension.
+                        count = arguments.n[1]
+                        arguments.n[1] = -1
+                        try
+                            @test_throws blas.CUBLASError extension._inkling2_submit_grouped!(
+                                weight, input, output, groups, arguments, addresses,
+                                pointer(addresses), pointer(addresses, groups + 1),
+                                pointer(addresses, 2groups + 1),
+                            )
+                        finally
+                            arguments.n[1] = count
+                        end
+                        blas.cublasGetPointerMode_v2(handle, mode)
+                        @test mode[] == requested_mode
+                    end
+                    return output
+                end
+            finally
+                blas.cublasSetPointerMode_v2(handle, initial_mode)
+            end
+
+            bits(x) = reinterpret(UInt16, Array(x))
+            for (output, case) in zip(outputs, cases)
+                @test bits(output) == bits(extension._inkling2_grouped_bf16(case...))
+            end
+        end
+    end
+
+    function inkling2_test_routed_workspace(extension, model)
+        @testset "Packed MoE forward scratch" begin
+            c = model.config.text
+            tokens = 16
+            routes = tokens * c.top_k
+            rng = Xoshiro(429)
+            first_input = CUDA.cu(randn(rng, Float32, c.hidden, tokens))
+            second_input = CUDA.cu(randn(rng, Float32, c.hidden, tokens))
+            first_layer, second_layer = model.text.layers[1], model.text.layers[3]
+            cases = ((first_layer, first_input), (first_layer, second_input),
+                (second_layer, second_input), (first_layer, first_input))
+            workspace = extension._Inkling2PrefillWorkspace(similar(first_input, BFloat16, 0), 0)
+            @test workspace.routed === nothing
+
+            address(x) = UInt(pointer(x))
+            fields = (:input_buffer, :output_buffer, :packed, :activation, :hidden,
+                :projected, :logits, :ids, :factors, :indices)
+            addresses(scratch) = map(field -> address(getproperty(scratch, field)), fields)
+            scratch_addresses = ()
+            outputs = try
+                first_output = LifeAI._inkling2_resident_moe(model, cases[1]..., workspace)
+                scratch = workspace.routed
+                scratch_addresses = addresses(scratch)
+                submission = scratch.submission
+                metadata_fields = (:device_addresses, :stage_ids, :host_ids, :active, :counts, :token_ids, :arguments)
+                metadata = map(field -> getproperty(submission, field), metadata_fields)
+                @test address(scratch.packed) == address(scratch.hidden) == address(scratch.input_buffer)
+                @test address(scratch.activation) == address(scratch.projected) == address(scratch.output_buffer)
+                @test size(scratch.packed) == size(scratch.projected) == (c.hidden, routes)
+                @test size(scratch.activation) == (2c.intermediate, routes)
+                @test size(scratch.hidden) == (c.intermediate, routes)
+                @test size(scratch.logits) == (c.experts, tokens)
+                @test size(scratch.ids) == size(scratch.factors) == (c.top_k, tokens)
+                @test length(scratch.indices) == routes
+
+                remaining = map(Base.tail(cases)) do case
+                    output = LifeAI._inkling2_resident_moe(model, case..., workspace)
+                    @test workspace.routed === scratch
+                    @test addresses(scratch) == scratch_addresses
+                    @test scratch.submission === submission
+                    @test all(getproperty(submission, field) === value
+                        for (field, value) in zip(metadata_fields, metadata))
+                    return output
+                end
+                inkling2_test_grouped_submission(extension, submission)
+                (first_output, remaining...)
+            finally
+                LifeAI._inkling2_release_prefill_workspace!(workspace)
+            end
+            @test workspace.routed === nothing
+            @test allunique(map(address, outputs))
+            @test all(output -> address(output) ∉ scratch_addresses, outputs)
+
+            bits(x) = reinterpret(UInt32, Array(x))
+            expected = map(case -> bits(LifeAI._inkling2_resident_moe(model, case..., nothing)), cases)
+            @test expected[1] != expected[2]
+            @test expected[2] != expected[3]
+            @test expected[1] == expected[4]
+            for (output, reference) in zip(outputs, expected)
+                @test size(output) == (c.hidden, tokens)
+                @test bits(output) == reference
+            end
         end
     end
 
@@ -652,9 +1174,14 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
         CUDA.functional() || error("LIFEAI_TEST_CUDA requires a functional CUDA device")
         CUDA.allowscalar(false)
         inkling2_test_residual_mix(CUDA.cu)
+        inkling2_test_prepare_mix_cuda()
+        inkling2_test_gate_input_cuda()
         extension = Base.get_extension(LifeAI, :LifeAICUDAExt)
+        inkling2_test_mix_workspace(extension)
+        inkling2_test_attention_workspace(extension)
         inkling2_test_stage_active(extension)
         inkling2_test_staging_workspace(extension)
+        inkling2_test_retained_oom_retry(extension)
         mktempdir() do path
             inkling2_test_weights(path)
             ids = [3, 9, 1, 7, 8, 3]
@@ -670,6 +1197,7 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
             inkling2_test_global_kv(reference)
 
             if extension._inkling2_grouped_supported()
+                inkling2_test_routed_workspace(extension, packed)
                 cpu = load_hf_inkling2_mini(path)
                 bf16 = load_hf_inkling2_mini(path; device=CUDA.cu, expert_backend=:bf16)
                 x = reshape(sin.(Float32.(1:16*16)), 16, 16)

@@ -1,0 +1,1731 @@
+{
+  "run_date_utc": "2026-12-01",
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "environment": {
+    "gpu": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "julia_threads": 4,
+    "blas_threads": 2
+  },
+  "sources": {
+    "attention": {
+      "baseline_blob": "79d87e4ee2c2cf50ffa3dc60a2d29bfbcddf97a9",
+      "candidate_blob": "52c714b9e247845123f24fd221d2f18ea6eefe32"
+    },
+    "model": {
+      "baseline_blob": "dedff162dc9780837110e3e48b517e1c2b3fe4aa",
+      "candidate_blob": "3dc2ca97e6dfba3c7a777222334590ffc6759f04"
+    },
+    "experts": {
+      "baseline_blob": "bfebe169a6b430ae6591a8e54ed2a972216790b6",
+      "candidate_blob": "5b5a2b32d68e3994cea295f186edb806ab525696"
+    },
+    "test": "89071bae880e6fc89635a2f662e1d60ad7b23da3"
+  },
+  "protocol": {
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "script_sha256": "0de914ac9d318b7de6cb30ff3be0fbdb14c4f72ad8d8788f3a57a1903b789cb5",
+    "order": [
+      "baseline",
+      "controller",
+      "combined",
+      "combined",
+      "controller",
+      "baseline",
+      "baseline",
+      "combined",
+      "controller",
+      "controller",
+      "combined",
+      "baseline",
+      "controller",
+      "baseline",
+      "combined",
+      "combined",
+      "baseline",
+      "controller",
+      "combined",
+      "controller",
+      "baseline",
+      "baseline",
+      "controller",
+      "combined",
+      "controller",
+      "baseline",
+      "combined",
+      "combined",
+      "baseline",
+      "controller"
+    ],
+    "baseline": "Fused residual prepare with separate controller RMS/concatenation and per-byte staging.",
+    "controller": "Write normalized controller inputs into both halves of the dense GEMM input, copying a previously normalized half when available.",
+    "combined": "Controller fusion plus one lane handling the eight packed bytes in an aligned NVFP4 scale block. Unaligned and MXFP8 staging keep the existing kernel.",
+    "timing": "One CUDA-synchronized model process, ten interleaved samples per variant. Decode measures 16 forced continuation steps after 512-token prefill.",
+    "cuda_allocated_bytes": "Cumulative CUDA.jl allocations in the timed phase.",
+    "parity": "Bitwise endpoint logits for every sample, all prefill positions for 32 tokens, and separate saved 512-token checkpoint logits.",
+    "saved_checkpoint_logits_sha256": "c0cb91103fa9d9913e305331575506d7c331b789a8885e40a90e9b4566a14c4f"
+  },
+  "historical_transformers": {
+    "backend": "Transformers BF16 eager",
+    "version": "5.24.1",
+    "timing": "Historical same-GPU benchmark on the same prompt token IDs. See summary.json.",
+    "cases": [
+      {
+        "prompt_tokens": 32,
+        "median_prefill_s": 0.14549407099548262
+      },
+      {
+        "prompt_tokens": 128,
+        "median_prefill_s": 0.18052686500595883
+      },
+      {
+        "prompt_tokens": 512,
+        "median_prefill_s": 0.2320688159961719
+      }
+    ]
+  },
+  "targeted_checks_passed": 2280,
+  "controller_microbenchmark": {
+    "hidden": 2304,
+    "tokens": 512,
+    "normalize_both": {
+      "baseline": {
+        "median_s": 0.000234281,
+        "median_cuda_allocated_bytes": 18874368.0,
+        "samples": [
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.041690096,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.000230761,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.000223071,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.00024561,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.000240481,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.000237801,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.000240611,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.00021771,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.00021511,
+            "cuda_allocated_bytes": 18874368
+          },
+          {
+            "shared": false,
+            "fused": false,
+            "elapsed": 0.000216841,
+            "cuda_allocated_bytes": 18874368
+          }
+        ]
+      },
+      "candidate": {
+        "median_s": 1.975e-05,
+        "median_cuda_allocated_bytes": 9437184.0,
+        "samples": [
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 0.0001631,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 1.921e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 5.158e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 1.996e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 1.954e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 1.856e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 1.913e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 4.207e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 1.877e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": false,
+            "fused": true,
+            "elapsed": 4.119e-05,
+            "cuda_allocated_bytes": 9437184
+          }
+        ]
+      }
+    },
+    "shared_hidden_rms": {
+      "baseline": {
+        "median_s": 0.0002076055,
+        "median_cuda_allocated_bytes": 14155776.0,
+        "samples": [
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.000318241,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.00021013,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.000222881,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.000208141,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.00020863,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.00020707,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.000201361,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.000204631,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.00020135,
+            "cuda_allocated_bytes": 14155776
+          },
+          {
+            "shared": true,
+            "fused": false,
+            "elapsed": 0.000202341,
+            "cuda_allocated_bytes": 14155776
+          }
+        ]
+      },
+      "candidate": {
+        "median_s": 1.8725e-05,
+        "median_cuda_allocated_bytes": 9437184.0,
+        "samples": [
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 2.247e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 2.606e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 1.934e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 1.925e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 1.82e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 1.666e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 1.731e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 2.377e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 1.78e-05,
+            "cuda_allocated_bytes": 9437184
+          },
+          {
+            "shared": true,
+            "fused": true,
+            "elapsed": 1.653e-05,
+            "cuda_allocated_bytes": 9437184
+          }
+        ]
+      }
+    }
+  },
+  "staging_microbenchmark": {
+    "format": "NVFP4",
+    "protocol": "Synthetic packed bytes with official projection shapes, interleaved CUDA-event intervals, exact BF16 output comparisons.",
+    "script_sha256": "abec0ddc66f250f92fd272eb8339af32526975e9354241a0a25c72cd0126275c",
+    "cases": [
+      {
+        "input": 2304,
+        "output": 2304,
+        "active_experts": 32,
+        "bitwise_equal": true,
+        "measurements": [
+          {
+            "pairs": 1,
+            "threads": 256,
+            "median_s": 0.000458512018667534,
+            "times": [
+              0.00046086401562206447,
+              0.0004466559912543744,
+              0.0004586560244206339,
+              0.00044876799802295864,
+              0.0004583680129144341,
+              0.0004465600068215281,
+              0.00044435198651626706,
+              0.0004598720115609467,
+              0.0004489599959924817,
+              0.0004600959946401417,
+              0.0004593920020852238,
+              0.0004668160108849406
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 128,
+            "median_s": 0.0004516640037763864,
+            "times": [
+              0.0004566720162983984,
+              0.0004425599763635546,
+              0.0004444480000529438,
+              0.00044416001765057445,
+              0.0004567040014080703,
+              0.0004443200014065951,
+              0.0004548800061456859,
+              0.0004438399919308722,
+              0.00044844800140708685,
+              0.0004569280135910958,
+              0.00045571199734695256,
+              0.0004568000149447471
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 256,
+            "median_s": 0.00043576001189649105,
+            "times": [
+              0.00044470399734564126,
+              0.00043417600682005286,
+              0.0004339840088505298,
+              0.0004288319905754179,
+              0.0004319360014051199,
+              0.0004372160183265805,
+              0.0004471360007300973,
+              0.0004343040054664016,
+              0.00044019200140610337,
+              0.0004406399966683239,
+              0.00044476802577264607,
+              0.00043244799599051476
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 128,
+            "median_s": 0.0004380799946375191,
+            "times": [
+              0.00043731200275942683,
+              0.0004346559871919453,
+              0.00044041601358912885,
+              0.00044095999328419566,
+              0.0004421760095283389,
+              0.0004382719926070422,
+              0.0004340799932833761,
+              0.0004285119939595461,
+              0.0004397759912535548,
+              0.00043238402577117085,
+              0.0004385279898997396,
+              0.00043788799666799605
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 256,
+            "median_s": 0.0004319360014051199,
+            "times": [
+              0.0004307200142648071,
+              0.000432096014264971,
+              0.00043164798989892006,
+              0.0004339840088505298,
+              0.00043187200208194554,
+              0.00042988802306354046,
+              0.0004300799919292331,
+              0.00043654401088133454,
+              0.0004382080223876983,
+              0.00043276799260638654,
+              0.00043200000072829425,
+              0.00042979198042303324
+            ]
+          }
+        ]
+      },
+      {
+        "input": 2304,
+        "output": 2304,
+        "active_experts": 64,
+        "bitwise_equal": true,
+        "measurements": [
+          {
+            "pairs": 1,
+            "threads": 256,
+            "median_s": 0.0009250719740521163,
+            "times": [
+              0.0009177920292131603,
+              0.0009258560021407902,
+              0.0009319999953731894,
+              0.0009278720244765282,
+              0.0009359359974041581,
+              0.0009233920136466622,
+              0.0009242879459634423,
+              0.0009258880163542926,
+              0.0009225599933415651,
+              0.0009279680089093745,
+              0.0009227200062014163,
+              0.0009214080055244267
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 128,
+            "median_s": 0.0009052320092450827,
+            "times": [
+              0.0009132479899562895,
+              0.0009042560122907162,
+              0.0008968639886006713,
+              0.0008870399906300008,
+              0.0009211520082317293,
+              0.0008866239804774523,
+              0.0009096320136450231,
+              0.0008988800109364092,
+              0.0009090880048461258,
+              0.0009119680034928024,
+              0.0009062080061994493,
+              0.0008889280143193901
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 256,
+            "median_s": 0.0008862080285325646,
+            "times": [
+              0.0008912640041671693,
+              0.0008901759865693748,
+              0.0008621760061942041,
+              0.0008722880156710744,
+              0.0008929279865697026,
+              0.0008727679960429668,
+              0.0008914560312405229,
+              0.0008850880549289286,
+              0.000880256004165858,
+              0.0008918079547584057,
+              0.0008873280021362007,
+              0.00086665601702407
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 128,
+            "median_s": 0.0008711839909665287,
+            "times": [
+              0.0008677440346218646,
+              0.0008589120116084814,
+              0.0008796160109341145,
+              0.0008733440190553665,
+              0.0008770879940129817,
+              0.0008713920251466334,
+              0.0008666240028105676,
+              0.0008792639710009098,
+              0.0008622080204077065,
+              0.0008732479764148593,
+              0.0008709759567864239,
+              0.0008643199689686298
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 256,
+            "median_s": 0.0008590719953645021,
+            "times": [
+              0.0008577280095778406,
+              0.0008621119777671993,
+              0.0008736960007809103,
+              0.0008678400190547109,
+              0.0008604159811511636,
+              0.0008519680122844875,
+              0.0008651199750602245,
+              0.0008674240089021623,
+              0.0008562559960409999,
+              0.0008551040082238615,
+              0.0008566079777665436,
+              0.0008520639967173338
+            ]
+          }
+        ]
+      },
+      {
+        "input": 2304,
+        "output": 2304,
+        "active_experts": 128,
+        "bitwise_equal": true,
+        "measurements": [
+          {
+            "pairs": 1,
+            "threads": 256,
+            "median_s": 0.0018556159920990467,
+            "times": [
+              0.0018526079365983605,
+              0.001855775946751237,
+              0.0018553279805928469,
+              0.0018615679582580924,
+              0.0018538880394771695,
+              0.0018595840083435178,
+              0.0018556480063125491,
+              0.001856383983977139,
+              0.0018544959602877498,
+              0.0018555839778855443,
+              0.0018538240110501647,
+              0.0018666558898985386
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 128,
+            "median_s": 0.0018189600086770952,
+            "times": [
+              0.0018306879792362452,
+              0.0018063039751723409,
+              0.0018233919981867075,
+              0.0018145600333809853,
+              0.0018246719846501946,
+              0.0018059840658679605,
+              0.0018288320861756802,
+              0.0017987840110436082,
+              0.0018266240367665887,
+              0.0017979199765250087,
+              0.0018142720218747854,
+              0.001823359983973205
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 256,
+            "median_s": 0.0017640800215303898,
+            "times": [
+              0.0017618559068068862,
+              0.001744735985994339,
+              0.0017736000008881092,
+              0.001763424021191895,
+              0.0017754239961504936,
+              0.0017406720435246825,
+              0.0017647360218688846,
+              0.0017430399311706424,
+              0.001776800025254488,
+              0.0017328319372609258,
+              0.0017874559853225946,
+              0.0017801279900595546
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 128,
+            "median_s": 0.0017319199396297336,
+            "times": [
+              0.0017312959535047412,
+              0.0017359360354021192,
+              0.0017655680421739817,
+              0.0017345279920846224,
+              0.0017222720198333263,
+              0.001732543925754726,
+              0.0017388160340487957,
+              0.0017380800563842058,
+              0.0017292159609496593,
+              0.001728608040139079,
+              0.0017304960638284683,
+              0.001723359921015799
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 256,
+            "median_s": 0.001708719995804131,
+            "times": [
+              0.0017082879785448313,
+              0.0017106879968196154,
+              0.0017106879968196154,
+              0.0017002560198307037,
+              0.001707967952825129,
+              0.001708191935904324,
+              0.0017157119000330567,
+              0.001703775953501463,
+              0.0017091520130634308,
+              0.0017227520002052188,
+              0.0017120320117101073,
+              0.001700863940641284
+            ]
+          }
+        ]
+      },
+      {
+        "input": 1152,
+        "output": 2304,
+        "active_experts": 32,
+        "bitwise_equal": true,
+        "measurements": [
+          {
+            "pairs": 1,
+            "threads": 256,
+            "median_s": 0.00022724799782736227,
+            "times": [
+              0.00022227199224289507,
+              0.00022732799698133022,
+              0.00022726399765815586,
+              0.00022556800104212016,
+              0.00022563200036529452,
+              0.00023315200814977288,
+              0.00022640000679530203,
+              0.00022723199799656868,
+              0.00022803198953624815,
+              0.00022739199630450457,
+              0.00022572799935005605,
+              0.00022755199461244047
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 128,
+            "median_s": 0.00022404800256481394,
+            "times": [
+              0.00021897601254750043,
+              0.00021747199934907258,
+              0.00022976000036578625,
+              0.00022355200781021267,
+              0.00022739199630450457,
+              0.0002281280030729249,
+              0.00022713599901180714,
+              0.00022137600171845406,
+              0.00023455999325960875,
+              0.00022387200442608446,
+              0.00022406400239560753,
+              0.00022403200273402035
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 256,
+            "median_s": 0.0002153919922420755,
+            "times": [
+              0.0002151039952877909,
+              0.00021516799461096525,
+              0.00021503999596461654,
+              0.0002157440030714497,
+              0.0002150080108549446,
+              0.00021391999325715005,
+              0.00021532799291890115,
+              0.00021545599156524986,
+              0.00021820800611749291,
+              0.00021660800848621875,
+              0.00021785600984003395,
+              0.00021772799664177
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 128,
+            "median_s": 0.00021950399968773127,
+            "times": [
+              0.000219295994611457,
+              0.00022015998547431082,
+              0.00022124800307210535,
+              0.0002163519966416061,
+              0.00022064000950194895,
+              0.00021887999901082367,
+              0.00022227199224289507,
+              0.00021747199934907258,
+              0.00021971200476400554,
+              0.000221184003748931,
+              0.00021097600983921438,
+              0.00021555200510192662
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 256,
+            "median_s": 0.00021985600324114785,
+            "times": [
+              0.00021919999562669545,
+              0.00021763199765700847,
+              0.00021990400273352861,
+              0.0002216319990111515,
+              0.00022374400577973574,
+              0.00022121598885860294,
+              0.00021548800577875227,
+              0.00021536000713240355,
+              0.00022291200002655387,
+              0.00022358399291988462,
+              0.0002179200091632083,
+              0.00021980800374876708
+            ]
+          }
+        ]
+      },
+      {
+        "input": 1152,
+        "output": 2304,
+        "active_experts": 64,
+        "bitwise_equal": true,
+        "measurements": [
+          {
+            "pairs": 1,
+            "threads": 256,
+            "median_s": 0.0004604159912560135,
+            "times": [
+              0.0004612480115611106,
+              0.00045897599193267524,
+              0.0004587840230669826,
+              0.00046208000276237726,
+              0.00046086401562206447,
+              0.0004592000041157007,
+              0.0004652479838114232,
+              0.00045779201900586486,
+              0.00046067198854871094,
+              0.0004596160142682493,
+              0.0004614079953171313,
+              0.0004601599939633161
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 128,
+            "median_s": 0.0004538879875326529,
+            "times": [
+              0.00045264000073075294,
+              0.00045529601629823446,
+              0.0004556479980237782,
+              0.0004570239980239421,
+              0.0004512319865170866,
+              0.0004567040014080703,
+              0.00045084801968187094,
+              0.00045539200073108077,
+              0.0004531199811026454,
+              0.00045465599396266043,
+              0.0004529919824562967,
+              0.000442591990577057
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 256,
+            "median_s": 0.00043695999193005264,
+            "times": [
+              0.00043503998313099146,
+              0.000434336019679904,
+              0.000445055979071185,
+              0.0004424319777172059,
+              0.00044083199463784695,
+              0.00043059198651462793,
+              0.0004445119993761182,
+              0.00042451199260540307,
+              0.0004388800007291138,
+              0.0004319680156186223,
+              0.0004428160027600825,
+              0.0004310079966671765
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 128,
+            "median_s": 0.00043374400411266834,
+            "times": [
+              0.000434560002759099,
+              0.00043484801426529884,
+              0.0004356800054665655,
+              0.0004333440156187862,
+              0.00043606400140561163,
+              0.0004327360074967146,
+              0.0004387199878692627,
+              0.00043414399260655046,
+              0.0004302720190025866,
+              0.0004264639865141362,
+              0.0004291200020816177,
+              0.00043244799599051476
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 256,
+            "median_s": 0.00043121600174345076,
+            "times": [
+              0.0004253759980201721,
+              0.00043289599125273526,
+              0.00043200000072829425,
+              0.0004344959743320942,
+              0.0004282240115571767,
+              0.000434336019679904,
+              0.00042428800952620804,
+              0.00043043200275860727,
+              0.0004288319905754179,
+              0.00043904001358896494,
+              0.0004332799871917814,
+              0.00042624000343494117
+            ]
+          }
+        ]
+      },
+      {
+        "input": 1152,
+        "output": 2304,
+        "active_experts": 128,
+        "bitwise_equal": true,
+        "measurements": [
+          {
+            "pairs": 1,
+            "threads": 256,
+            "median_s": 0.0009257439814973623,
+            "times": [
+              0.0009184639784507453,
+              0.0009295999770984054,
+              0.0009294720366597176,
+              0.0009260479710064828,
+              0.000924416002817452,
+              0.0009341760305687785,
+              0.0009204159723594785,
+              0.0009245759574696422,
+              0.000929280009586364,
+              0.0009224640089087188,
+              0.0009254399919882417,
+              0.000931743998080492
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 128,
+            "median_s": 0.0008950399933382869,
+            "times": [
+              0.0008948479662649333,
+              0.000883615983184427,
+              0.0008792000007815659,
+              0.0008830720325931907,
+              0.0009103999473154545,
+              0.0008863360271789134,
+              0.0009109120001085103,
+              0.0008959040278568864,
+              0.000908352027181536,
+              0.0008831999730318785,
+              0.000904768006876111,
+              0.0008952320204116404
+            ]
+          },
+          {
+            "pairs": 4,
+            "threads": 256,
+            "median_s": 0.0008733280119486153,
+            "times": [
+              0.0008708160021342337,
+              0.0008603839669376612,
+              0.0008608960197307169,
+              0.0008641600143164396,
+              0.0008808959973976016,
+              0.0008758400217629969,
+              0.0008826239500194788,
+              0.0008693119743838906,
+              0.0008843520190566778,
+              0.0008624320034869015,
+              0.0008784000528976321,
+              0.0008812159649096429
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 128,
+            "median_s": 0.0008644159825053066,
+            "times": [
+              0.0008588479831814766,
+              0.0008598080021329224,
+              0.0008764160447753966,
+              0.0008654079865664244,
+              0.0008617599960416555,
+              0.0008634239784441888,
+              0.0008654400007799268,
+              0.000860224012285471,
+              0.0008779199561104178,
+              0.0008687679655849934,
+              0.0008655359852127731,
+              0.0008605440380051732
+            ]
+          },
+          {
+            "pairs": 8,
+            "threads": 256,
+            "median_s": 0.0008541919814888388,
+            "times": [
+              0.0008509439649060369,
+              0.0008489280007779598,
+              0.0008656319696456194,
+              0.0008574399980716407,
+              0.0008565760217607021,
+              0.0008469760068692267,
+              0.0008524479926563799,
+              0.0008534719818271697,
+              0.00086403195746243,
+              0.0008569920319132507,
+              0.0008539519621990621,
+              0.0008544320007786155
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "prompt_tokens": 32,
+      "decode_steps": 0,
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.130705644,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.132010508,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.132185379,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.242348251,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.130369223,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.131125295,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.130898455,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.130272383,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.130094082,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.131353107,
+            "cuda_allocated_bytes": 2699807899
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.126616822,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.12620293,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.128477997,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.127718055,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.125835449,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.127140253,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.125639559,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.125528509,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.12575822,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.127161344,
+            "cuda_allocated_bytes": 2660879515
+          }
+        ],
+        "baseline_median_s": 0.131011875,
+        "candidate_median_s": 0.12640987599999998,
+        "baseline_median_cuda_allocated_bytes": 2699807899.0,
+        "candidate_median_cuda_allocated_bytes": 2660879515.0
+      },
+      "prefill_controller": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.130705644,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.132010508,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.132185379,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.242348251,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.130369223,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.131125295,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.130898455,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.130272383,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.130094082,
+            "cuda_allocated_bytes": 2699807899
+          },
+          {
+            "elapsed": 0.131353107,
+            "cuda_allocated_bytes": 2699807899
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.130024042,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.131619417,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.130146543,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.130743334,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.129701791,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.128965849,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.128858139,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.128678798,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.231011507,
+            "cuda_allocated_bytes": 2660879515
+          },
+          {
+            "elapsed": 0.129386,
+            "cuda_allocated_bytes": 2660879515
+          }
+        ],
+        "baseline_median_s": 0.131011875,
+        "candidate_median_s": 0.1298629165,
+        "baseline_median_cuda_allocated_bytes": 2699807899.0,
+        "candidate_median_cuda_allocated_bytes": 2660879515.0
+      },
+      "decode": null,
+      "decode_controller": null,
+      "bitwise_equal": true
+    },
+    {
+      "prompt_tokens": 128,
+      "decode_steps": 0,
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.193524334,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.192137249,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.191329687,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.192161089,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.370787698,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.225949641,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.19224182,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.192198309,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.230375895,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.230153384,
+            "cuda_allocated_bytes": 6672026731
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.186220352,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.185298709,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.215082649,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.246916035,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.187972786,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.187090554,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.186056082,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.186242602,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.185328179,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.184609637,
+            "cuda_allocated_bytes": 6516313195
+          }
+        ],
+        "baseline_median_s": 0.19288307700000001,
+        "candidate_median_s": 0.186231477,
+        "baseline_median_cuda_allocated_bytes": 6672026731.0,
+        "candidate_median_cuda_allocated_bytes": 6516313195.0
+      },
+      "prefill_controller": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.193524334,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.192137249,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.191329687,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.192161089,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.370787698,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.225949641,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.19224182,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.192198309,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.230375895,
+            "cuda_allocated_bytes": 6672026731
+          },
+          {
+            "elapsed": 0.230153384,
+            "cuda_allocated_bytes": 6672026731
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.232517601,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.2220041,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.190563915,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.191640718,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.190438434,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.190556815,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.23209955,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.228964821,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.189785253,
+            "cuda_allocated_bytes": 6516313195
+          },
+          {
+            "elapsed": 0.190306894,
+            "cuda_allocated_bytes": 6516313195
+          }
+        ],
+        "baseline_median_s": 0.19288307700000001,
+        "candidate_median_s": 0.19110231649999998,
+        "baseline_median_cuda_allocated_bytes": 6672026731.0,
+        "candidate_median_cuda_allocated_bytes": 6516313195.0
+      },
+      "decode": null,
+      "decode_controller": null,
+      "bitwise_equal": true
+    },
+    {
+      "prompt_tokens": 512,
+      "decode_steps": 16,
+      "prefill": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.435788944,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.434692831,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.464588561,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.295360791,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.450001257,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.547846043,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.403764628,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.418497993,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.405085272,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.411572862,
+            "cuda_allocated_bytes": 21021192403
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.415635044,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.549129276,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.361132969,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.553803811,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.432504295,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.272756803,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.379510125,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.362721754,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.360340457,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.393832028,
+            "cuda_allocated_bytes": 20398338259
+          }
+        ],
+        "baseline_median_s": 0.426595412,
+        "candidate_median_s": 0.3866710765,
+        "baseline_median_cuda_allocated_bytes": 21021192403.0,
+        "candidate_median_cuda_allocated_bytes": 20398338259.0
+      },
+      "prefill_controller": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.435788944,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.434692831,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.464588561,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.295360791,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.450001257,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.547846043,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.403764628,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.418497993,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.405085272,
+            "cuda_allocated_bytes": 21021192403
+          },
+          {
+            "elapsed": 0.411572862,
+            "cuda_allocated_bytes": 21021192403
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.397313598,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.367388938,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.404250249,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.419041614,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.438463863,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.3910275,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.276766704,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.41115356,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.393451717,
+            "cuda_allocated_bytes": 20398338259
+          },
+          {
+            "elapsed": 0.52379727,
+            "cuda_allocated_bytes": 20398338259
+          }
+        ],
+        "baseline_median_s": 0.426595412,
+        "candidate_median_s": 0.40078192349999997,
+        "baseline_median_cuda_allocated_bytes": 21021192403.0,
+        "candidate_median_cuda_allocated_bytes": 20398338259.0
+      },
+      "decode": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.632591098,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.575880537,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.610580811,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.65971208,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.55677541,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.536686189,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.534965344,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.524439952,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.602449168,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.602628457,
+            "cuda_allocated_bytes": 827825600
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.501169872,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.581596414,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.532005795,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.578252894,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.658439586,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.635051335,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.596350659,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.532591426,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.529457767,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.513006508,
+            "cuda_allocated_bytes": 808361408
+          }
+        ],
+        "baseline_median_s": 0.5891648525,
+        "candidate_median_s": 0.55542216,
+        "baseline_median_cuda_allocated_bytes": 827825600.0,
+        "candidate_median_cuda_allocated_bytes": 808361408.0
+      },
+      "decode_controller": {
+        "baseline_samples": [
+          {
+            "elapsed": 0.632591098,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.575880537,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.610580811,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.65971208,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.55677541,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.536686189,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.534965344,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.524439952,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.602449168,
+            "cuda_allocated_bytes": 827825600
+          },
+          {
+            "elapsed": 0.602628457,
+            "cuda_allocated_bytes": 827825600
+          }
+        ],
+        "candidate_samples": [
+          {
+            "elapsed": 0.5304056,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.524713623,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.518585404,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.502944237,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.552562517,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.502079754,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.587144251,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.713210861,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.516297458,
+            "cuda_allocated_bytes": 808361408
+          },
+          {
+            "elapsed": 0.530148069,
+            "cuda_allocated_bytes": 808361408
+          }
+        ],
+        "baseline_median_s": 0.5891648525,
+        "candidate_median_s": 0.527430846,
+        "baseline_median_cuda_allocated_bytes": 827825600.0,
+        "candidate_median_cuda_allocated_bytes": 808361408.0
+      },
+      "bitwise_equal": true
+    }
+  ]
+}

@@ -210,22 +210,255 @@ _inkling2_cuda_packed(experts::LifeAI._Inkling2NVFP4Experts) =
 _inkling2_cuda_packed(experts::LifeAI._Inkling2MXFP8Experts) = experts.packed isa CUDA.CuArray
 _inkling2_cuda_packed(::Any) = false
 
-mutable struct _Inkling2PrefillWorkspace{A<:CUDA.CuVector{BFloat16}}
-    buffer::A
+_inkling2_grouped_layer_supported(layer) =
+    layer.router_bias isa CUDA.CuArray &&
+    _inkling2_cuda_packed(layer.gate_up) && _inkling2_cuda_packed(layer.down)
+
+struct _Inkling2RetainedProjection{A<:CUDA.CuArray{BFloat16,3}}
+    weight::A
+    populated::BitVector
+end
+
+mutable struct _Inkling2RetainedEntry
+    # Zero leaves lifetime untracked on devices without stream-ordered allocation.
+    remaining::Int
+    projection::Union{Nothing,_Inkling2RetainedProjection}
+end
+
+struct _Inkling2GroupedArguments
+    transa::Vector{CUDA.CUBLAS.cublasOperation_t}
+    transb::Vector{CUDA.CUBLAS.cublasOperation_t}
+    m::Vector{Cint}
+    n::Vector{Cint}
+    k::Vector{Cint}
+    alpha::Vector{Float32}
+    beta::Vector{Float32}
+    group_sizes::Vector{Cint}
+end
+
+function _inkling2_grouped_arguments(groups, output, input)
+    return _Inkling2GroupedArguments(
+        fill(CUDA.CUBLAS.CUBLAS_OP_T, groups), fill(CUDA.CUBLAS.CUBLAS_OP_N, groups),
+        fill(Cint(output), groups), Vector{Cint}(undef, groups), fill(Cint(input), groups),
+        fill(1f0, groups), fill(0f0, groups), fill(Cint(1), groups),
+    )
+end
+
+struct _Inkling2MoeSubmission{B}
+    device_addresses::CUDA.CuArray{UInt,1,B}
+    host_addresses::Vector{UInt}
+    stage_ids::CUDA.CuArray{Int32,1,B}
+    stage_host_ids::Vector{Int32}
+    arguments::_Inkling2GroupedArguments
+    host_ids::Matrix{Int32}
+    cursor::Vector{Int}
+    active::Vector{Int}
+    counts::Vector{Int}
+    token_ids::Vector{Int32}
+end
+
+mutable struct _Inkling2RoutedWorkspace{B}
+    input_buffer::CUDA.CuArray{BFloat16,1,B}
+    output_buffer::CUDA.CuArray{BFloat16,1,B}
+    packed::CUDA.CuArray{BFloat16,2,B}
+    activation::CUDA.CuArray{BFloat16,2,B}
+    hidden::CUDA.CuArray{BFloat16,2,B}
+    projected::CUDA.CuArray{BFloat16,2,B}
+    logits::CUDA.CuArray{Float32,2,B}
+    ids::CUDA.CuArray{Int32,2,B}
+    factors::CUDA.CuArray{Float32,2,B}
+    indices::CUDA.CuArray{Int32,1,B}
+    submission::Union{Nothing,_Inkling2MoeSubmission{B}}
+end
+
+mutable struct _Inkling2PrefillWorkspace{B}
+    buffer::CUDA.CuArray{BFloat16,1,B}
+    retention_budget::Int
+    retained_bytes::Int
+    retained::IdDict{Any,_Inkling2RetainedEntry}
+    routed::Union{Nothing,_Inkling2RoutedWorkspace{B}}
+end
+
+_Inkling2PrefillWorkspace(buffer, budget::Int=0) =
+    _Inkling2PrefillWorkspace(buffer, budget, 0, IdDict{Any,_Inkling2RetainedEntry}(), nothing)
+
+_inkling2_routed_workspace!(::Nothing, x, c) = nothing
+
+function _inkling2_routed_workspace!(workspace::_Inkling2PrefillWorkspace, x, c)
+    workspace.routed === nothing || return workspace.routed
+    width, tokens = size(x)
+    intermediate = c.intermediate
+    routes = tokens * c.top_k
+    input_size = max(width, intermediate) * routes
+    output_size = max(width, 2intermediate) * routes
+    sizeof(BFloat16) * (input_size + output_size) <= (256 << 20) || return nothing
+
+    created = CUDA.CuArray[]
+    function own(array)
+        push!(created, array)
+        return array
+    end
+    try
+        input = own(similar(x, BFloat16, input_size))
+        output = own(similar(x, BFloat16, output_size))
+        # Each arena has two non-overlapping uses on the same submitting stream.
+        packed = own(_inkling2_buffer_view(input, (width, routes)))
+        activation = own(_inkling2_buffer_view(output, (2intermediate, routes)))
+        hidden = own(_inkling2_buffer_view(input, (intermediate, routes)))
+        projected = own(_inkling2_buffer_view(output, (width, routes)))
+        logits = own(similar(x, Float32, c.experts, tokens))
+        ids = own(similar(x, Int32, c.top_k, tokens))
+        factors = own(similar(x, Float32, c.top_k, tokens))
+        indices = own(similar(x, Int32, routes))
+        workspace.routed = _Inkling2RoutedWorkspace(
+            input, output, packed, activation, hidden, projected, logits, ids, factors, indices, nothing,
+        )
+    catch error
+        foreach(CUDA.unsafe_free!, Iterators.reverse(created))
+        error isa CUDA.OutOfGPUMemoryError || rethrow()
+        return nothing
+    end
+    return workspace.routed
+end
+
+_inkling2_moe_submission!(::Nothing, x, c) = nothing
+
+function _inkling2_moe_submission!(routed::_Inkling2RoutedWorkspace, x, c)
+    routed.submission === nothing || return routed.submission
+    experts = c.experts
+    addresses = stage_ids = nothing
+    try
+        addresses = similar(x, UInt, 3experts)
+        stage_ids = similar(x, Int32, experts)
+        tokens = size(x, 2)
+        routed.submission = _Inkling2MoeSubmission(
+            addresses, Vector{UInt}(undef, 3experts),
+            stage_ids, Vector{Int32}(undef, experts),
+            _inkling2_grouped_arguments(experts, 0, 0),
+            Matrix{Int32}(undef, c.top_k, tokens), Vector{Int}(undef, experts),
+            sizehint!(Int[], experts), sizehint!(Int[], experts), Vector{Int32}(undef, c.top_k*tokens),
+        )
+    catch error
+        stage_ids === nothing || CUDA.unsafe_free!(stage_ids)
+        addresses === nothing || CUDA.unsafe_free!(addresses)
+        error isa CUDA.OutOfGPUMemoryError || rethrow()
+        return nothing
+    end
+    return routed.submission
+end
+
+function _inkling2_release_routed_workspace!(workspace)
+    routed = workspace.routed
+    routed === nothing && return nothing
+    if routed.submission !== nothing
+        CUDA.unsafe_free!(routed.submission.device_addresses)
+        CUDA.unsafe_free!(routed.submission.stage_ids)
+        routed.submission = nothing
+    end
+    for array in (routed.packed, routed.activation, routed.hidden, routed.projected,
+            routed.input_buffer, routed.output_buffer, routed.logits, routed.ids, routed.factors, routed.indices)
+        CUDA.unsafe_free!(array)
+    end
+    workspace.routed = nothing
+    return nothing
+end
+
+function _inkling2_retention_budget()
+    info = CUDA.CUDACore.MemoryInfo()
+    live = something(info.pool_used_bytes, info.total_bytes - info.free_bytes)
+    available = info.free_bytes + something(info.pool_reserved_bytes, live) - live
+    limits = CUDA.CUDACore.memory_limits()
+    for cap in (limits.soft, limits.hard)
+        cap > 0 && (available = min(available, Int(min(cap, UInt(info.total_bytes))) - live))
+    end
+    # Leave room for attention, the compact staging buffer, and other work.
+    return clamp((available - (8 << 30)) ÷ 2, 0, 20 << 30)
+end
+
+function _inkling2_plan_retained_uses!(workspace, model)
+    c = model.config.text
+    for index in c.core_start+1:c.core_end
+        layer = model.text.layers[index]
+        _inkling2_grouped_layer_supported(layer) || continue
+        for experts in (layer.gate_up, layer.down)
+            haskey(workspace.retained, experts) ||
+                (workspace.retained[experts] = _Inkling2RetainedEntry(0, nothing))
+        end
+    end
+    CUDA.CUDACore.stream_ordered(CUDA.device()) || return nothing
+    # Count every use of a core projection, including tied prefix or suffix
+    # layers and the case where a layer uses the same handle twice.
+    for (index, layer) in enumerate(model.text.layers)
+        _inkling2_grouped_layer_supported(layer) || continue
+        visits = c.core_start < index <= c.core_end ? c.passes : 1
+        for experts in (layer.gate_up, layer.down)
+            entry = get(workspace.retained, experts, nothing)
+            entry === nothing || (entry.remaining += visits)
+        end
+    end
+    return nothing
 end
 
 function LifeAI._inkling2_prefill_workspace(model, x::CUDA.CuMatrix{Float32})
-    model.text.expert_backend === :packed && size(x, 2) >= 16 &&
-        model.config.text.experts <= 1024 && _inkling2_grouped_supported() || return nothing
-    return _Inkling2PrefillWorkspace(similar(x, BFloat16, 0))
+    c = model.config.text
+    tokens = size(x, 2)
+    model.text.expert_backend === :packed && tokens >= 16 &&
+        c.experts <= 1024 && _inkling2_grouped_supported() || return nothing
+    budget = c.passes > 1 && 256 <= tokens <= LifeAI._INKLING2_PREFILL_CHUNK ?
+        _inkling2_retention_budget() : 0
+    workspace = _Inkling2PrefillWorkspace(similar(x, BFloat16, 0), budget)
+    budget > 0 && _inkling2_plan_retained_uses!(workspace, model)
+    return workspace
 end
 
-LifeAI._inkling2_release_prefill_workspace!(workspace::_Inkling2PrefillWorkspace) =
+function _inkling2_drop_retained!(workspace)
+    for entry in values(workspace.retained)
+        entry.projection === nothing || CUDA.unsafe_free!(entry.projection.weight)
+    end
+    empty!(workspace.retained)
+    workspace.retained_bytes = 0
+    return nothing
+end
+
+function _inkling2_finish_retained_use!(workspace, experts)
+    entry = get(workspace.retained, experts, nothing)
+    (entry === nothing || entry.remaining == 0) && return nothing
+    entry.remaining -= 1
+    entry.remaining > 0 && return nothing
+    delete!(workspace.retained, experts)
+    if entry.projection !== nothing
+        weight = entry.projection.weight
+        bytes = sizeof(BFloat16) * length(weight)
+        # This is the same stream that just submitted the final grouped GEMM.
+        CUDA.unsafe_free!(weight)
+        workspace.retained_bytes -= bytes
+    end
+    return nothing
+end
+
+function LifeAI._inkling2_release_prefill_workspace!(workspace::_Inkling2PrefillWorkspace)
+    _inkling2_release_routed_workspace!(workspace)
+    _inkling2_drop_retained!(workspace)
     CUDA.unsafe_free!(workspace.buffer)
+    return nothing
+end
+
+function LifeAI._inkling2_decoder(model, visits, past, limit, x, workspace::_Inkling2PrefillWorkspace)
+    signature = Tuple{Any,Any,Any,Any,Any,Any}
+    try
+        return invoke(LifeAI._inkling2_decoder, signature, model, visits, past, limit, x, workspace)
+    catch error
+        error isa CUDA.OutOfGPUMemoryError && workspace.retention_budget > 0 || rethrow()
+        _inkling2_drop_retained!(workspace)
+        workspace.retention_budget = 0
+        # Only successful forwards publish visits and position. A retry writes
+        # the same uncommitted KV ranges after dropping retained projections.
+        return invoke(LifeAI._inkling2_decoder, signature, model, visits, past, limit, x, workspace)
+    end
+end
 
 function LifeAI._inkling2_moe(model, layer, x::CUDA.CuArray{Float32,2}, shifts, workspace=nothing)
-    if model.config.text.experts <= 1024 && layer.router_bias isa CUDA.CuArray &&
-            _inkling2_cuda_packed(layer.gate_up) && _inkling2_cuda_packed(layer.down)
+    if model.config.text.experts <= 1024 && _inkling2_grouped_layer_supported(layer)
         tokens = size(x, 2)
         tokens == 1 && return _inkling2_packed_decode_moe(model, layer, x)
         if tokens >= 16 && _inkling2_grouped_supported()
@@ -268,7 +501,7 @@ end
     return a | (b << 16)
 end
 
-function _inkling2_stage_active_kernel!(staged, packed, scales, factors, active)
+function _inkling2_stage_active_kernel!(staged, packed, scales, factors, active, ::Val{Physical}) where {Physical}
     group = CUDA.blockIdx().y
     @inbounds expert = active[group]
     output_pairs = reinterpret(UInt32, staged)
@@ -276,7 +509,7 @@ function _inkling2_stage_active_kernel!(staged, packed, scales, factors, active)
     items = size(input_pairs, 1) * size(input_pairs, 2)
     scale_count = size(scales, 1) * size(scales, 2)
     source = items * (expert - 1)
-    destination = items * (group - 1)
+    destination = items * ((Physical ? expert : group) - 1)
     scale_base = scale_count * (expert - 1)
     @inbounds factor = factors === nothing ? 1f0 : factors[expert]
     offset = (CUDA.blockIdx().x - Int32(1)) * CUDA.blockDim().x + CUDA.threadIdx().x
@@ -302,6 +535,41 @@ function _inkling2_stage_active_kernel!(staged, packed, scales, factors, active)
     return nothing
 end
 
+const _Inkling2BFloat16x8 = NTuple{4,VecElement{UInt32}}
+
+@inline function _inkling2_stage_four_pairs(word, scale, factor)
+    return ntuple(Val(4)) do index
+        byte = (word >> ((index - 1) * 8)) & UInt32(0xff)
+        low = (_inkling2_stage_e2m1(byte & UInt32(0x0f)) * scale) * factor
+        high = (_inkling2_stage_e2m1(byte >> 4) * scale) * factor
+        VecElement(_inkling2_stage_pair(low, high))
+    end
+end
+
+# Each lane reads one NVFP4 scale block and writes its sixteen BF16 values.
+function _inkling2_stage_nvfp4_kernel!(staged, packed, scales, factors, active, ::Val{Physical}) where {Physical}
+    group = CUDA.blockIdx().y
+    @inbounds expert = active[group]
+    words = reinterpret(UInt64, packed)
+    vectors = reinterpret(Core.LLVMPtr{_Inkling2BFloat16x8,CUDA.AS.Global}, pointer(staged))
+    items = size(words, 1) * size(words, 2)
+    source = items * (expert - 1)
+    destination = items * ((Physical ? expert : group) - 1)
+    @inbounds factor = factors[expert]
+    offset = (CUDA.blockIdx().x - Int32(1)) * CUDA.blockDim().x + CUDA.threadIdx().x
+    stride = CUDA.blockDim().x * CUDA.gridDim().x
+    @inbounds while offset <= items
+        word = words[source + offset]
+        scale = _inkling2_stage_e4m3(scales[source + offset])
+        # The two stores cover one scale block in the original nibble order.
+        vector = 2 * (destination + offset)
+        unsafe_store!(vectors, _inkling2_stage_four_pairs(word % UInt32, scale, factor), vector - 1, Val(16))
+        unsafe_store!(vectors, _inkling2_stage_four_pairs((word >> 32) % UInt32, scale, factor), vector, Val(16))
+        offset += stride
+    end
+    return
+end
+
 _inkling2_staging_buffer(x, dims, ::Nothing, limit) = similar(x, BFloat16, dims)
 
 function _inkling2_staging_buffer(x, dims, workspace::_Inkling2PrefillWorkspace, limit)
@@ -319,7 +587,7 @@ function _inkling2_staging_buffer(x, dims, workspace::_Inkling2PrefillWorkspace,
     return workspace.buffer
 end
 
-function _inkling2_stage_storage(experts, x, active, workspace)
+function _inkling2_stage_dimensions(experts, x, active)
     _inkling2_cuda_packed(experts) || throw(ArgumentError("packed staging requires CUDA expert storage"))
     width, rows, count = size(experts.packed)
     factors = _inkling2_packed_factors(experts)
@@ -329,35 +597,84 @@ function _inkling2_stage_storage(experts, x, active, workspace)
     width % block_width == 0 && size(experts.scales) == (width ÷ block_width, rows, count) ||
         throw(DimensionMismatch("Inkling 2 expert scale blocks do not match the input width"))
     all(expert -> 1 <= expert <= count, active) || throw(ArgumentError("Inkling 2 expert ID out of range"))
+    return (expanded_width, rows, count), factors
+end
+
+function _inkling2_stage_write!(staged, experts, active, factors, physical, submission=nothing)
     groups = length(active)
-    dims = (expanded_width, rows, groups)
-    staged = _inkling2_staging_buffer(x, dims, workspace, expanded_width * rows * count)
-    groups == 0 && return staged, dims
-    ids = nothing
+    groups == 0 && return nothing
+    reuse_ids = submission !== nothing && groups <= length(submission.stage_ids)
+    ids = if reuse_ids
+        for (index, expert) in enumerate(active)
+            submission.stage_host_ids[index] = expert
+        end
+        copyto!(submission.stage_ids, 1, submission.stage_host_ids, 1, groups)
+    else
+        CUDA.CuArray(collect(Int32, active))
+    end
     try
-        ids = CUDA.CuArray(collect(Int32, active))
         threads = 256
         # Enough blocks to cover the GPU even when few experts receive tokens.
-        items = (expanded_width ÷ 2) * rows
-        blocks = (min(cld(items, threads), cld(8192, groups)), groups)
-        CUDA.@cuda threads=threads blocks=blocks _inkling2_stage_active_kernel!(
-            staged, experts.packed, experts.scales, factors, ids,
-        )
+        width, rows, _ = size(experts.packed)
+        items = (factors === nothing ? width ÷ 2 : width) * rows
+        vectorized = factors !== nothing && UInt(pointer(experts.packed)) % 8 == 0 && UInt(pointer(staged)) % 16 == 0
+        blocks = (min(cld(vectorized ? items ÷ 8 : items, threads), cld(8192, groups)), groups)
+        if vectorized
+            CUDA.@cuda threads=threads blocks=blocks _inkling2_stage_nvfp4_kernel!(
+                staged, experts.packed, experts.scales, factors, ids, physical,
+            )
+        else
+            CUDA.@cuda threads=threads blocks=blocks _inkling2_stage_active_kernel!(
+                staged, experts.packed, experts.scales, factors, ids, physical,
+            )
+        end
+    finally
+        reuse_ids || CUDA.unsafe_free!(ids)
+    end
+    return nothing
+end
+
+function _inkling2_stage_storage(experts, x, active, workspace, submission=nothing)
+    (input, output, count), factors = _inkling2_stage_dimensions(experts, x, active)
+    dims = (input, output, length(active))
+    staged = _inkling2_staging_buffer(x, dims, workspace, input * output * count)
+    try
+        _inkling2_stage_write!(staged, experts, active, factors, Val(false), submission)
         return staged, dims
     catch
         workspace === nothing && CUDA.unsafe_free!(staged)
         rethrow()
-    finally
-        ids === nothing || CUDA.unsafe_free!(ids)
     end
 end
 
-function _inkling2_stage_active(experts, x, active, workspace=nothing)
-    staged, dims = _inkling2_stage_storage(experts, x, active, workspace)
-    workspace === nothing && return staged
+function _inkling2_retained_stage!(workspace, experts, x, active, submission=nothing)
+    entry = get(workspace.retained, experts, nothing)
+    (entry === nothing || isempty(active)) && return nothing
+    projection = entry.projection
+    # A new buffer on its final use cannot pay off. An existing buffer may
+    # still need to expand the experts that have just become active.
+    projection === nothing && entry.remaining == 1 && return nothing
+    dims, factors = _inkling2_stage_dimensions(experts, x, active)
+    if projection === nothing
+        bytes = sizeof(BFloat16) * prod(dims)
+        bytes <= workspace.retention_budget - workspace.retained_bytes || return nothing
+        populated = falses(dims[3])
+        projection = _Inkling2RetainedProjection(similar(x, BFloat16, dims), populated)
+        entry.projection = projection
+        workspace.retained_bytes += bytes
+    end
+    missing_experts = unique!(Int[expert for expert in active if !projection.populated[expert]])
+    if !isempty(missing_experts)
+        _inkling2_stage_write!(projection.weight, experts, missing_experts, factors, Val(true), submission)
+        projection.populated[missing_experts] .= true
+    end
+    return projection.weight
+end
+
+function _inkling2_buffer_view(buffer, dims)
     required = prod(dims)
-    length(staged) == required && return reshape(staged, dims)
-    prefix = view(staged, 1:required)
+    length(buffer) == required && return reshape(buffer, dims)
+    prefix = view(buffer, 1:required)
     try
         return reshape(prefix, dims)
     finally
@@ -365,16 +682,31 @@ function _inkling2_stage_active(experts, x, active, workspace=nothing)
     end
 end
 
+function _inkling2_stage_active(experts, x, active, workspace=nothing)
+    staged, dims = _inkling2_stage_storage(experts, x, active, workspace)
+    return workspace === nothing ? staged : _inkling2_buffer_view(staged, dims)
+end
+
 function _inkling2_grouped_projection(
         experts::Union{LifeAI._Inkling2NVFP4Experts{<:CUDA.CuArray},
-            LifeAI._Inkling2MXFP8Experts{<:CUDA.CuArray}}, x, active, counts, workspace=nothing,
+            LifeAI._Inkling2MXFP8Experts{<:CUDA.CuArray}}, x, active, counts, workspace=nothing, destination=nothing, submission=nothing,
     )
-    staged, dims = _inkling2_stage_storage(experts, x, active, workspace)
-    try
+    if workspace !== nothing
+        retained = _inkling2_retained_stage!(workspace, experts, x, active, submission)
+        if retained !== nothing
+            y = _inkling2_grouped_bf16(retained, x, active, counts; destination, submission)
+            _inkling2_finish_retained_use!(workspace, experts)
+            return y
+        end
+    end
+    staged, dims = _inkling2_stage_storage(experts, x, active, workspace, submission)
+    y = try
         # Both the expansion and GEMM use the submitting stream. The GEMM
         # only needs the staging address and matrix dimensions.
-        return _inkling2_grouped_bf16(staged, x, eachindex(active), counts, dims[1], dims[2])
+        _inkling2_grouped_bf16(staged, x, eachindex(active), counts, dims[1], dims[2]; destination, submission)
     finally
         workspace === nothing && CUDA.unsafe_free!(staged)
     end
+    workspace === nothing || _inkling2_finish_retained_use!(workspace, experts)
+    return y
 end

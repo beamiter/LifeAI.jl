@@ -701,6 +701,22 @@ Packed 预填充在每次前向中复用一块按需扩展的 BF16 权重展开�
 
 循环层共用上一轮归一化后的残差栈，单例维度直接重塑。滑窗控制器复用输入的无权重归一化结果。512-token 输入的预填充中位数由 0.490 变为 0.478 秒，后续 16 步解码吞吐由 27.08 变为 26.99 tok/s。预填充及解码端点的 logits 逐位一致，并对 32-token 输入核验了全部位置。[残差混合基准](benchmark_results/inkling2_mini/residual_mixing.json)
 
+CUDA 残差准备沿用原 Float32 归约，直接写入 GEMM 所需的稠密布局。同进程 512-token 预填充中位数从 0.470 变为 0.424 秒，累计 CUDA 分配从 24.19 变为 21.02 GB。预填充和解码端点的 logits 逐位一致。[CUDA 残差准备基准](benchmark_results/inkling2_mini/fused_residual_prepare.json)
+
+CUDA 控制器直接写入归一化后的拼接布局。NVFP4 权重按量化比例块展开，每个线程处理相邻八个压缩字节。同进程 512-token 预填充中位数从 0.427 变为 0.387 秒，单独启用控制器融合时为 0.401 秒。三条路径的预填充和解码端点 logits 逐位一致。[控制器与专家展开基准](benchmark_results/inkling2_mini/prefill_controller_staging.json)
+
+循环层在一次 256–512 token 前向中按需展开命中的专家，并在同次前向的后续轮次复用。512-token 预填充中位数从 0.382 降到 0.359 秒，实测保留的 BF16 缓冲区为 14.6–19.6 GiB。独立采样的整卡显存峰值从 36.4 变为 50.6 GiB。两段 512-token 预填充和随后的解码 logits 逐位一致。[循环层专家权重复用基准](benchmark_results/inkling2_mini/prefill_expert_retention.json)
+
+CUDA 多 token 前向在同一组残差块上复用稠密残差栈，每层只重新归一化当前输入。512-token 预填充中位数从 0.262 变为 0.262 秒，累计 CUDA 分配从 41.46 变为 40.05 GB。采用默认 GC 调度时，512-token 预填充中位数为 0.355 秒。同卡重新测量的 Transformers BF16 预填充为 0.231 秒。固定 16 token 续写时，Julia 和 Transformers 分别为 29.78 和 10.61 tok/s。[残差栈复用与 Transformers 基准](benchmark_results/inkling2_mini/prefill_residual_workspace.json)
+
+CUDA 在每次多 token 前向内复用 QK 分数和相对位置偏置两块缓冲区。512-token 固定专家暂存预算对照中，累计 CUDA 分配从 40.05 变为 36.50 GB。8,192-token 分块预填充中位数从 4.771 变为 4.839 秒，累计 CUDA 分配从 569.81 变为 551.10 GB。预填充和解码端点 logits 逐位一致。[注意力缓冲区复用基准](benchmark_results/inkling2_mini/prefill_attention_workspace.json)
+
+Packed 专家路径在同次预填充内复用两块 BF16 缓冲区和路由元数据。512-token 固定专家暂存预算下，累计 CUDA 分配从 36.50 变为 33.35 GB。默认 GC 下，512-token 预填充中位数从 0.366 变为 0.364 秒，8,192-token 分块预填充从 5.046 变为 4.922 秒。预填充和解码端点 logits 逐位一致。[专家中间缓冲区复用基准](benchmark_results/inkling2_mini/prefill_routed_workspace.json)
+
+Packed 专家预填充在每次分组 GEMM 中批量上传地址表，并复用主机路由数组、GEMM 参数和专家 ID 缓冲区。512-token 固定专家暂存预算下，CUDA 分配次数从 5219 变为 4837。默认 GC 下，512-token 预填充中位数从 0.344 变为 0.358 秒，8,192-token 分块预填充从 4.928 变为 4.873 秒。预填充和解码端点 logits 逐位一致。[分组 GEMM 提交基准](benchmark_results/inkling2_mini/prefill_submission_workspace.json)
+
+循环专家的 BF16 权重在各自最后一次分组乘法提交后排入同一 CUDA 流释放。512-token 固定专家预算下，进入后续层时仍保留的权重从 19.62 变为 0.00 GiB，独立 NVML 采样的整卡峰值从 49.68 变为 47.83 GiB。默认 GC 下，512-token 预填充中位数从 0.355 变为 0.361 秒，8,192-token 分块预填充从 4.937 变为 4.885 秒。8,192-token 独立采样的整卡峰值从 54.33 变为 58.21 GiB。预填充和解码端点 logits 逐位一致。[专家权重驻留基准](benchmark_results/inkling2_mini/prefill_retained_lifetime.json)
+
 官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 
 ## Flint：原生推理与权重量化

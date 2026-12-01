@@ -16,6 +16,14 @@ benchmark_results/inkling2_mini/*
 !benchmark_results/inkling2_mini/prefill_expert_staging.json
 !benchmark_results/inkling2_mini/prefill_workspace.json
 !benchmark_results/inkling2_mini/residual_mixing.json
+!benchmark_results/inkling2_mini/fused_residual_prepare.json
+!benchmark_results/inkling2_mini/prefill_controller_staging.json
+!benchmark_results/inkling2_mini/prefill_expert_retention.json
+!benchmark_results/inkling2_mini/prefill_residual_workspace.json
+!benchmark_results/inkling2_mini/prefill_attention_workspace.json
+!benchmark_results/inkling2_mini/prefill_routed_workspace.json
+!benchmark_results/inkling2_mini/prefill_submission_workspace.json
+!benchmark_results/inkling2_mini/prefill_retained_lifetime.json
 !benchmark_results/flint_decode_optimized/
 benchmark_results/flint_decode_optimized/*
 !benchmark_results/flint_decode_optimized/summary.json

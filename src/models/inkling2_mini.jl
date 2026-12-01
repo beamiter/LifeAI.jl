@@ -101,6 +101,18 @@ _inkling2_projection_rows(projected, rows) = size(projected, 2) == 1 ?
 _inkling2_key_scores(keys, queries) = batched_mul(NNlib.batched_transpose(keys), queries)
 _inkling2_value_context(values, probabilities) = batched_mul(values, probabilities)
 
+_inkling2_attention_workspace(x) = nothing
+_inkling2_release_attention_workspace!(::Nothing) = nothing
+
+function _inkling2_attention_context(k, v, q, rel_proj, rel, sink, tokens, heads, window, to, scale, workspace)
+    keys = size(k, 2)
+    dots = reshape(_inkling2_key_scores(k, q), keys, tokens, heads)
+    bias = rel_proj * rel
+    probability = _inkling2_attention_probabilities!(dots, bias, sink, window, to, scale)
+    return _inkling2_value_context(v, reshape(probability, keys, size(q, 2), size(q, 3)))
+end
+
+
 function _inkling2_append_global_kv(k, v, visit, past, limit)
     visit === nothing && return k, v, (keys=k, values=v)
 
@@ -163,7 +175,7 @@ function _inkling2_append_sliding_kv(k, v, visit, capacity)
     return storage, start:tail+tokens
 end
 
-function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, limit)
+function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, limit, workspace=nothing)
     c = model.config.text
     q_input, k_input, v_input = inputs
     d, heads, kv_heads = _inkling2_heads(c, sliding)
@@ -212,15 +224,13 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, lim
     # Fold the query heads sharing a KV head into the GEMM's token axis.
     # The KV cache stays grouped throughout attention.
     q_grouped = reshape(_inkling2_head_major(q, d, heads, tokens), d, tokens*group, kv_heads)
-    dots = reshape(_inkling2_key_scores(k, q_grouped), keys, tokens, heads)
     rel = _inkling2_head_major(rel, c.relative_dim, heads, tokens)
-    bias = attn.rel_proj * reshape(rel, c.relative_dim, :)
     sink = view(projected, sink_rows, :)
     sink = reshape(tokens == 1 ? sink : permutedims(sink), 1, tokens, heads)
-    probability = _inkling2_attention_probabilities!(
-        dots, bias, sink, sliding ? c.window : 0, model.device, inv(sqrt(Float32(d))))
-    grouped_prob = reshape(probability, keys, tokens*group, kv_heads)
-    out = reshape(_inkling2_value_context(v, grouped_prob), d, tokens, heads)
+    context = _inkling2_attention_context(k, v, q_grouped, attn.rel_proj,
+        reshape(rel, c.relative_dim, :), sink, tokens, heads, sliding ? c.window : 0,
+        model.device, inv(sqrt(Float32(d))), workspace)
+    out = reshape(context, d, tokens, heads)
     out = tokens == 1 ? out : permutedims(out, (1,3,2))
     gate = _inkling2_sigmoid.(view(projected, gate_rows, :))
     if sliding && keys >= c.window
@@ -320,10 +330,10 @@ function _inkling2_prepare_mix(blocks, partial)
     return permutedims(stacked, (1,3,2))
 end
 
-function _inkling2_mix_prepared(stacked, queries)
+function _inkling2_mix_prepared(stacked, queries, flat=reshape(stacked, size(stacked, 1), :))
     h, count, tokens = size(stacked)
     query_count = size(queries, 2)
-    scores = transpose(queries) * reshape(stacked, h, :)
+    scores = transpose(queries) * flat
     scores = if query_count == 1 || count == 1
         reshape(scores, count, query_count, tokens)
     else
@@ -338,18 +348,27 @@ end
 _inkling2_mix(blocks, partial, queries) =
     _inkling2_mix_prepared(_inkling2_prepare_mix(blocks, partial), queries)
 
-function _inkling2_gate(controller, hidden, message, eps, normalized_hidden=_inkling2_rms(hidden, eps))
-    gate_hidden = controller.down * vcat(normalized_hidden, _inkling2_rms(message, eps))
+_inkling2_mix_workspace(x) = nothing
+_inkling2_release_mix_workspace!(::Nothing) = nothing
+_inkling2_mix(blocks, partial, queries, workspace) = _inkling2_mix(blocks, partial, queries)
+
+function _inkling2_gate_input(hidden, message, eps, normalized_hidden)
+    normalized_hidden === nothing && (normalized_hidden = _inkling2_rms(hidden, eps))
+    return vcat(normalized_hidden, _inkling2_rms(message, eps))
+end
+
+function _inkling2_gate(controller, hidden, message, eps, normalized_hidden=nothing)
+    gate_hidden = controller.down * _inkling2_gate_input(hidden, message, eps, normalized_hidden)
     return (1f0 .- tanh.(controller.forget * gate_hidden)) .* hidden .+
         tanh.(controller.gain * gate_hidden) .* message
 end
 
-function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shifts, workspace)
+function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shifts, workspace, scratch=(mix=nothing, attention=nothing))
     c = model.config.text
     layer = model.text.layers[i+1]
     sliding = c.sliding[i+1]
     partial = x
-    inputs = layer.queries === nothing ? (x,) : _inkling2_mix(blocks, x, layer.queries)
+    inputs = layer.queries === nothing ? (x,) : _inkling2_mix(blocks, x, layer.queries, scratch.mix)
     inputs = sliding ? (inputs[1], inputs[1], inputs[1]) :
         layer.queries === nothing ? (x, x, x) : inputs
     if messages !== nothing
@@ -368,7 +387,7 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shif
     else
         ntuple(j -> _inkling2_rms(inputs[j], c.eps, layer.norm[sliding ? 1 : j]), 3)
     end
-    attn, updated = _inkling2_text_attention(model, layer.attn, sliding, inputs, visit, past, limit)
+    attn, updated = _inkling2_text_attention(model, layer.attn, sliding, inputs, visit, past, limit, scratch.attention)
     attn, attn_tail = _inkling2_convolve(attn, visit === nothing ? nothing : visit.attn_tail, layer.attn_conv)
     if i % c.block == 0
         blocks = [blocks; [partial]]
@@ -376,7 +395,7 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shif
     else
         residual = partial .+ attn
     end
-    hidden = only(_inkling2_mix(blocks, residual, layer.mlp_query))
+    hidden = only(_inkling2_mix(blocks, residual, layer.mlp_query, scratch.mix))
     if messages !== nothing
         hidden = _inkling2_gate(layer.controllers[4], hidden, messages[4], c.eps)
     end
@@ -393,34 +412,40 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shif
 end
 
 function _inkling2_decoder(model, visits, past, limit, x, workspace)
-    c = model.config.text
-    recent = similar(visits)
-    blocks = typeof(x)[]
-    shifts = reshape(model.device(UInt8[0,4]), 2, 1, 1, 1)
-    slot = 0
-    for i in 0:c.core_start-1
-        slot += 1
-        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts, workspace)
-    end
-    pre_loop, pre_blocks = x, blocks
-    for pass in 1:c.passes
-        # A pass reads the same previous-pass states for every layer. Only
-        # the query weights vary between its loop messages.
-        previous_mix = pass == 1 ? nothing :
-            _inkling2_prepare_mix(blocks[length(pre_blocks)+2:end], x)
-        x, blocks = pre_loop, pre_blocks
-        for i in c.core_start:c.core_end-1
+    scratch = (mix=_inkling2_mix_workspace(x), attention=_inkling2_attention_workspace(x))
+    try
+        c = model.config.text
+        recent = similar(visits)
+        blocks = typeof(x)[]
+        shifts = reshape(model.device(UInt8[0,4]), 2, 1, 1, 1)
+        slot = 0
+        for i in 0:c.core_start-1
             slot += 1
-            message = previous_mix === nothing ? nothing :
-                _inkling2_mix_prepared(previous_mix, model.text.messages[i-c.core_start+1])
-            x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, message, visits[slot], past, limit, shifts, workspace)
+            x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts, workspace, scratch)
         end
+        pre_loop, pre_blocks = x, blocks
+        for pass in 1:c.passes
+            # A pass reads the same previous-pass states for every layer. Only
+            # the query weights vary between its loop messages.
+            previous_mix = pass == 1 ? nothing :
+                _inkling2_prepare_mix(blocks[length(pre_blocks)+2:end], x)
+            x, blocks = pre_loop, pre_blocks
+            for i in c.core_start:c.core_end-1
+                slot += 1
+                message = previous_mix === nothing ? nothing :
+                    _inkling2_mix_prepared(previous_mix, model.text.messages[i-c.core_start+1])
+                x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, message, visits[slot], past, limit, shifts, workspace, scratch)
+            end
+        end
+        for i in c.core_end:c.layers-1
+            slot += 1
+            x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts, workspace, scratch)
+        end
+        return _inkling2_rms(only(_inkling2_mix(blocks, x, model.text.output_query, scratch.mix)), c.eps, model.text.norm), recent
+    finally
+        _inkling2_release_attention_workspace!(scratch.attention)
+        _inkling2_release_mix_workspace!(scratch.mix)
     end
-    for i in c.core_end:c.layers-1
-        slot += 1
-        x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, nothing, visits[slot], past, limit, shifts, workspace)
-    end
-    return _inkling2_rms(only(_inkling2_mix(blocks, x, model.text.output_query)), c.eps, model.text.norm), recent
 end
 
 """
