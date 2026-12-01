@@ -131,3 +131,6 @@ benchmark_results/qwen3_vl_multi_image/*
 !benchmark_results/qwen3_vl_multi_image/initial_bf16_diagnostic.json
 !benchmark_results/qwen3_vl_multi_image/initial_attention_stride_diagnostic.json
 !benchmark_results/qwen3_vl_multi_image/context_view_probe.json
+
+# MuJoCo simulator warnings
+/MUJOCO_LOG.TXT

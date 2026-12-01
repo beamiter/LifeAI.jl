@@ -78,6 +78,10 @@ include("agent/environment_memory.jl")
 include("agent/safety.jl")
 include("agent/embodied_vla.jl")
 
+# Model-based humanoid motion tracking.
+include("supermimic/SuperMimic.jl")
+export SuperMimic
+
 # Task-level quality evaluation.
 include("eval/task_quality.jl")
 include("eval/memory_quality.jl")

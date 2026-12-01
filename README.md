@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+G1 全身动作跟踪已接入 [SuperMimic Julia 版](notes/supermimic.md)，包含 GenCoord 和 MaxCoord 的 MuJoCo 采集、世界模型训练、想象中的 actor–critic 更新与策略回放。
+
 已完成 [Ricursive Ripple-65B Preview 完整接入与实测](notes/ripple.md)：全部 65B 原始权重核验、完整 Float32 数学参考对齐、32.76GiB INT4 运行包、显存预算加载和原生 packed INT4 CUDA 解码。1,057-token 参考最大 logits 误差为 `3.51e-4`；当前共享 GPU、12GiB 权重常驻配置下，96-token decode 实测 `0.727 token/s`，数学、Python 函数、中文及默认 CLI smoke 通过。
 
 DLC 单节点 8 卡 BF16 TP8 的历史短请求基准为 **2.48 → 6.15 token/s（2.48×）**。128Ki pilot 与 v14 原生长测共同完成 128Ki、256Ki、512Ki、1Mi 功能验收，公开已验证上限为 1,048,576 tokens；当前 HTTP v15 与 installed Lumen 接口验收通过。用 `lumen --model ripple --file /path/to/document.txt`，当前连接与预算以 [部署收据](configs/deployment/ripple_tp8/deployment.json) 和 `lumen --status` 为准，详见 [Ripple 说明](notes/ripple.md)。
