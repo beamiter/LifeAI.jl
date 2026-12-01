@@ -197,3 +197,65 @@ end
         @test all(==(-8f0), dense[2,33:64])
     end
 end
+
+if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
+    using CUDA
+    using BFloat16s: BFloat16
+
+    # Independent dense oracle at the BF16 precision boundaries. Full-model
+    # Float32 comparison can diverge when a BF16 change moves a top-k route.
+    function inkling2_test_bf16_moe(model, layer, x)
+        c = model.config.text
+        shifts = reshape(UInt8[0, 4], 2, 1, 1, 1)
+        rounded(x) = Float32.(BFloat16.(x))
+        columns, weights = LifeAI._inkling2_routes(model, layer, x)
+        y = zeros(Float32, size(x))
+        for expert in eachindex(columns)
+            tokens = columns[expert]
+            isempty(tokens) && continue
+            w13 = rounded(LifeAI._inkling2_dequantize(layer.gate_up, expert, shifts))
+            w2 = rounded(LifeAI._inkling2_dequantize(layer.down, expert, shifts))
+            activation = rounded(w13 * rounded(x[:,tokens]))
+            gate, up = activation[1:2:end,:], activation[2:2:end,:]
+            hidden = rounded(c.gate_cap .* tanh.(gate ./ c.gate_cap) ./
+                (1f0 .+ exp.(-gate)) .* c.up_cap .* tanh.(up ./ c.up_cap))
+            y[:,tokens] .+= rounded(w2 * hidden) .* reshape(weights[expert], 1, :)
+        end
+        return y
+    end
+
+    @testset "Inkling 2 Mini CUDA expert backends" begin
+        CUDA.functional() || error("LIFEAI_TEST_CUDA requires a functional CUDA device")
+        CUDA.allowscalar(false)
+        mktempdir() do path
+            inkling2_test_weights(path)
+            ids = [3, 9, 1, 7, 8, 3]
+            reference = load_hf_inkling2_mini(path; device=CUDA.cu, expert_backend=:reference)
+            packed = load_hf_inkling2_mini(path; device=CUDA.cu)
+            ref_cache = Inkling2MiniCache(reference; capacity=length(ids))
+            cache = Inkling2MiniCache(packed; capacity=length(ids))
+            @test Array(inkling2_forward!(cache, ids[1:5])) ≈
+                Array(inkling2_forward!(ref_cache, ids[1:5])) atol=5f-5 rtol=5f-5
+            @test Array(inkling2_forward!(cache, ids[6:6])) ≈
+                Array(inkling2_forward!(ref_cache, ids[6:6])) atol=5f-5 rtol=5f-5
+            @test cache.position == length(ids)
+
+            extension = Base.get_extension(LifeAI, :LifeAICUDAExt)
+            if extension._inkling2_grouped_supported()
+                cpu = load_hf_inkling2_mini(path)
+                bf16 = load_hf_inkling2_mini(path; device=CUDA.cu, expert_backend=:bf16)
+                x = reshape(sin.(Float32.(1:16*16)), 16, 16)
+                oracle = inkling2_test_bf16_moe(cpu, cpu.text.layers[1], x)
+                gpu = CUDA.cu(x)
+                for model in (packed, bf16)
+                    got = LifeAI._inkling2_resident_moe(model, model.text.layers[1], gpu)
+                    @test Array(got) ≈ oracle atol=2f-4 rtol=3f-3
+                end
+                long_ids = repeat(ids, 3)[1:16]
+                packed_logits = inkling2_forward!(Inkling2MiniCache(packed; capacity=16), long_ids)
+                bf16_logits = inkling2_forward!(Inkling2MiniCache(bf16; capacity=16), long_ids)
+                @test Array(packed_logits) ≈ Array(bf16_logits) atol=5f-5 rtol=5f-5
+            end
+        end
+    end
+end

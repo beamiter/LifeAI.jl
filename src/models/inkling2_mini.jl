@@ -27,9 +27,14 @@ function _inkling2_rms(x, eps, weight=1f0)
     return x .* (inv.(sqrt.(sum(abs2, x; dims=1) ./ size(x,1) .+ eps))) .* weight
 end
 
-function _inkling2_clip(x, threshold)
-    return x .* min.(1f0, threshold ./ (sqrt.(sum(abs2, x; dims=1)) .+ 1f-6))
+function _inkling2_clip(x, threshold, weight=1f0)
+    weighted = weight === 1f0 ? x : x .* weight
+    return weighted .* min.(1f0, threshold ./ (sqrt.(sum(abs2, weighted; dims=1)) .+ 1f-6))
 end
+
+# Moving a singleton token axis for decode requires only a metadata change.
+_inkling2_head_major(x, rows, heads, tokens) = tokens == 1 ?
+    reshape(x, rows, 1, heads) : permutedims(x, (1,3,2))
 
 function _inkling2_convolve(x, history, weights, dynamic=nothing, heads=1)
     width, tokens = size(x)
@@ -57,68 +62,93 @@ function _inkling2_convolve(x, history, weights, dynamic=nothing, heads=1)
     return out .* scale, context[:, tokens+1:end]
 end
 
-function _inkling2_kv_projection(weight, conv, x, history, d, heads)
-    states = weight * x
+function _inkling2_kv_convolve(states, conv, x, history, d, heads)
     dynamic = conv.dynamic === nothing ? nothing :
         reshape(conv.dynamic * x, size(conv.static,2), heads, :)
     states, tail = _inkling2_convolve(states, history, conv.static, dynamic, heads)
     return reshape(states, d, heads, :), tail
 end
 
+function _inkling2_attention_probabilities!(dots, bias, sink, window, to, scale)
+    keys, tokens, heads = size(dots)
+    extent = size(bias, 1)
+    # Query and key positions share an origin at the end of the cache.
+    kp = to(collect(1:keys))
+    qp = reshape(to(collect(keys-tokens+1:keys)), 1, tokens)
+    distance = qp .- kp
+    offsets = reshape(to(collect(0:extent:extent*(tokens*heads-1))), 1, tokens, heads)
+    index = clamp.(distance, 0, extent-1) .+ offsets .+ 1
+    position_bias = ifelse.((0 .<= distance) .& (distance .< extent), bias[index], 0f0)
+    allowed = 0 .<= distance
+    window > 0 && (allowed = allowed .& (distance .< window))
+    scores = ifelse.(allowed, dots .* scale .+ position_bias, -Inf32)
+
+    maximum_score = max.(maximum(scores; dims=1), sink)
+    numerator = exp.(scores .- maximum_score)
+    return numerator ./ (sum(numerator; dims=1) .+ exp.(sink .- maximum_score))
+end
+
+# The single-token rows are contiguous even though the multi-token slices
+# have a larger leading stride than their logical size.
+_inkling2_projection_rows(projected, rows) = size(projected, 2) == 1 ?
+    reshape(view(vec(projected), rows), :, 1) : projected[rows,:]
+
 function _inkling2_text_attention(model, attn, sliding, inputs, visit, past)
     c = model.config.text
     q_input, k_input, v_input = inputs
     d, heads, kv_heads = _inkling2_heads(c, sliding)
     tokens = size(q_input, 2)
-    q = reshape(attn.q * q_input, d, heads, tokens)
-    q = _inkling2_clip(q .* attn.l2q, c.qk_clip)
-    rel = reshape(attn.rel * q_input, c.relative_dim, heads, tokens)
-    rel = _inkling2_clip(rel .* attn.l2rel, c.relative_clip)
+    q_rows = 1:d*heads
+    rel_rows = last(q_rows) .+ (1:c.relative_dim*heads)
+    sink_rows = last(rel_rows) .+ (1:heads)
+    gate_rows = last(sink_rows) .+ q_rows
+    shared_kv = sliding && q_input === k_input && q_input === v_input
+    input_proj = sliding && !shared_kv ? view(attn.input_proj, 1:last(gate_rows), :) : attn.input_proj
+    projected = input_proj * q_input
+    q = reshape(_inkling2_projection_rows(projected, q_rows), d, heads, tokens)
+    q = _inkling2_clip(q, c.qk_clip, attn.l2q)
+    rel = reshape(_inkling2_projection_rows(projected, rel_rows), c.relative_dim, heads, tokens)
+    rel = _inkling2_clip(rel, c.relative_clip, attn.l2rel)
     if !sliding && past + tokens > c.log_floor
         tau = model.device(Float32[1f0 + c.log_alpha * log(max(1f0, p / Float32(c.log_floor)))
             for p in past+1:past+tokens])
         q = q .* reshape(tau, 1, 1, :)
         rel = rel .* reshape(tau, 1, 1, :)
     end
-    k, k_tail = _inkling2_kv_projection(attn.k, attn.kconv, k_input,
+    if shared_kv
+        k_rows = last(gate_rows) .+ (1:d*kv_heads)
+        v_rows = last(k_rows) .+ (1:d*kv_heads)
+        k_states = _inkling2_projection_rows(projected, k_rows)
+        v_states = _inkling2_projection_rows(projected, v_rows)
+    else
+        k_states, v_states = attn.k * k_input, attn.v * v_input
+    end
+    k, k_tail = _inkling2_kv_convolve(k_states, attn.kconv, k_input,
         visit === nothing ? nothing : visit.k_tail, d, kv_heads)
-    v, v_tail = _inkling2_kv_projection(attn.v, attn.vconv, v_input,
+    v, v_tail = _inkling2_kv_convolve(v_states, attn.vconv, v_input,
         visit === nothing ? nothing : visit.v_tail, d, kv_heads)
-    k = permutedims(_inkling2_clip(k, c.qk_clip), (1,3,2))
-    v = permutedims(_inkling2_rms(v, c.eps), (1,3,2))
+    k = _inkling2_head_major(_inkling2_clip(k, c.qk_clip), d, kv_heads, tokens)
+    v = _inkling2_head_major(_inkling2_rms(v, c.eps), d, kv_heads, tokens)
     if visit !== nothing
         k = cat(visit.keys, k; dims=2)
         v = cat(visit.values, v; dims=2)
     end
     keys = size(k, 2)
-    extent = size(attn.rel_proj, 1)
     group = heads ÷ kv_heads
     # Fold the query heads sharing a KV head into the GEMM's token axis.
     # The KV cache stays grouped throughout attention.
-    q_grouped = reshape(permutedims(q, (1,3,2)), d, tokens*group, kv_heads)
-    dots = reshape(batched_mul(NNlib.batched_transpose(k), q_grouped), keys, tokens, heads) .*
-        inv(sqrt(Float32(d)))
-    rel = permutedims(rel, (1,3,2))
+    q_grouped = reshape(_inkling2_head_major(q, d, heads, tokens), d, tokens*group, kv_heads)
+    dots = reshape(batched_mul(NNlib.batched_transpose(k), q_grouped), keys, tokens, heads)
+    rel = _inkling2_head_major(rel, c.relative_dim, heads, tokens)
     bias = attn.rel_proj * reshape(rel, c.relative_dim, :)
-    # The query and key positions share an origin at the end of the cache.
-    to = model.device
-    kp = to(collect(1:keys))
-    qp = reshape(to(collect(keys-tokens+1:keys)), 1, tokens)
-    distance = qp .- kp
-    offsets = reshape(to(collect(0:extent:extent*(tokens*heads-1))), 1, tokens, heads)
-    index = clamp.(distance, 0, extent-1) .+ offsets .+ 1
-    bias = ifelse.((0 .<= distance) .& (distance .< extent), bias[index], 0f0)
-    allowed = 0 .<= distance
-    sliding && (allowed = allowed .& (distance .< c.window))
-    scores = ifelse.(allowed, dots .+ bias, -Inf32)
-
-    sink = reshape(permutedims(attn.sink * q_input), 1, tokens, heads)
-    maximum_score = max.(maximum(scores; dims=1), sink)
-    numerator = exp.(scores .- maximum_score)
-    probability = numerator ./ (sum(numerator; dims=1) .+ exp.(sink .- maximum_score))
+    sink = view(projected, sink_rows, :)
+    sink = reshape(tokens == 1 ? sink : permutedims(sink), 1, tokens, heads)
+    probability = _inkling2_attention_probabilities!(
+        dots, bias, sink, sliding ? c.window : 0, model.device, inv(sqrt(Float32(d))))
     grouped_prob = reshape(probability, keys, tokens*group, kv_heads)
-    out = permutedims(reshape(batched_mul(v, grouped_prob), d, tokens, heads), (1,3,2))
-    gate = _inkling2_sigmoid.(attn.gate * q_input)
+    out = reshape(batched_mul(v, grouped_prob), d, tokens, heads)
+    out = tokens == 1 ? out : permutedims(out, (1,3,2))
+    gate = _inkling2_sigmoid.(view(projected, gate_rows, :))
     if sliding && keys >= c.window
         range = (keys-c.window+2):keys
         k, v = k[:,range,:], v[:,range,:]
@@ -153,7 +183,9 @@ function _inkling2_dequantize(experts::_Inkling2MXFP8Experts, expert::Int, _shif
     return transpose(reshape(weight, 32blocks, rows))
 end
 
-function _inkling2_moe(model, layer, x, shifts)
+function _inkling2_resident_moe end
+
+function _inkling2_routes(model, layer, x)
     c = model.config.text
     scores = Array(_inkling2_sigmoid.(layer.router * x))
     bias = layer.router_bias
@@ -168,6 +200,12 @@ function _inkling2_moe(model, layer, x, shifts)
             push!(factors[expert], scores[expert,token] * normalization)
         end
     end
+    return columns, factors
+end
+
+function _inkling2_moe(model, layer, x, shifts)
+    c = model.config.text
+    columns, factors = _inkling2_routes(model, layer, x)
     out = fill!(similar(x), 0f0)
     for expert in eachindex(columns)
         isempty(columns[expert]) && continue
@@ -213,7 +251,12 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, shifts)
     if messages !== nothing
         inputs = ntuple(j -> _inkling2_gate(layer.controllers[j], inputs[j], messages[j], c.eps), 3)
     end
-    inputs = ntuple(j -> _inkling2_rms(inputs[j], c.eps, layer.norm[sliding ? 1 : j]), 3)
+    inputs = if sliding && messages === nothing
+        normalized = _inkling2_rms(inputs[1], c.eps, layer.norm[1])
+        (normalized, normalized, normalized)
+    else
+        ntuple(j -> _inkling2_rms(inputs[j], c.eps, layer.norm[sliding ? 1 : j]), 3)
+    end
     attn, updated = _inkling2_text_attention(model, layer.attn, sliding, inputs, visit, past)
     attn, attn_tail = _inkling2_convolve(attn, visit === nothing ? nothing : visit.attn_tail, layer.attn_conv)
     if i % c.block == 0
@@ -226,7 +269,14 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, shifts)
     if messages !== nothing
         hidden = _inkling2_gate(layer.controllers[4], hidden, messages[4], c.eps)
     end
-    hidden = _inkling2_moe(model, layer, _inkling2_rms(hidden, c.eps, layer.mlp_norm), shifts)
+    hidden = _inkling2_rms(hidden, c.eps, layer.mlp_norm)
+    hidden = if layer.gate_up isa _Inkling2ResidentExperts
+        _inkling2_resident_moe(model, layer, hidden)
+    elseif model.text.expert_backend === :reference
+        invoke(_inkling2_moe, Tuple{Any,Any,Any,Any}, model, layer, hidden, shifts)
+    else
+        _inkling2_moe(model, layer, hidden, shifts)
+    end
     hidden, mlp_tail = _inkling2_convolve(hidden, visit === nothing ? nothing : visit.mlp_tail, layer.mlp_conv)
     return residual .+ hidden, blocks, merge(updated, (; attn_tail, mlp_tail))
 end
@@ -290,7 +340,10 @@ function inkling2_forward!(cache::Inkling2MiniCache, ids::AbstractVector;
     return logits
 end
 
-function _inkling2_generate(model, ids; features=nothing, max_new_tokens=128, prefill_chunk=32,
+const _INKLING2_PREFILL_CHUNK = 512
+
+function _inkling2_generate(model, ids; features=nothing, max_new_tokens=128,
+        prefill_chunk=_INKLING2_PREFILL_CHUNK,
         temperature=0f0, top_k=nothing, top_p=nothing, rng=default_rng())
     count = _strict_host_int(max_new_tokens, "Inkling 2 max_new_tokens")
     chunk = _strict_host_int(prefill_chunk, "Inkling 2 prefill_chunk")

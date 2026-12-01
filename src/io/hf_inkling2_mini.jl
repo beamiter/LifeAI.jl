@@ -80,16 +80,27 @@ function load_hf_inkling2_mini_config(path::AbstractString)
     return Inkling2MiniConfig(text, vision, eos_id, image_id)
 end
 
-struct _Inkling2NVFP4Experts{A,S}
+struct _Inkling2NVFP4Experts{A,S,D}
     packed::A
     scales::A
     factors::S
+    device_factors::D
 end
+
+_Inkling2NVFP4Experts(packed, scales, factors) =
+    _Inkling2NVFP4Experts(packed, scales, factors, factors)
 
 struct _Inkling2MXFP8Experts{A}
     packed::A
     scales::A
 end
+
+struct _Inkling2ResidentExperts{A}
+    weight::A
+end
+
+_inkling2_resident_experts(experts) =
+    throw(ArgumentError("expert_backend=:bf16 requires CUDA-resident Inkling 2 weights"))
 
 struct Inkling2MiniModel{C,T,V,D}
     config::C
@@ -135,13 +146,13 @@ function _inkling2_load_experts(reader, prefix, output, input, experts, device)
     factors = amax ./ denominator
     isfinite(denominator) && denominator > 0 && all(x -> isfinite(x) && x >= 0, factors) ||
         throw(ArgumentError("invalid Inkling 2 NVFP4 outer scales in `$prefix`"))
-    return _Inkling2NVFP4Experts(packed, scales, factors)
+    return _Inkling2NVFP4Experts(packed, scales, factors, device(factors))
 end
 
 _inkling2_heads(c, sliding) = sliding ?
     (c.local_dim, c.local_heads, c.local_kv_heads) : (c.head_dim, c.heads, c.kv_heads)
 
-function _inkling2_load_layer(reader, take, c, i, device)
+function _inkling2_load_layer(reader, take, c, i, device, expert_backend)
     p = "model.llm.layers.$i"
     h, r, k = c.hidden, c.relative_dim, c.conv
     sliding = c.sliding[i+1]
@@ -154,11 +165,27 @@ function _inkling2_load_layer(reader, take, c, i, device)
         (static=conv("attn.$name", kvsize), dynamic=nothing) :
         (static=permutedims(weight("attn.$name.static_w", (k, kvsize))),
             dynamic=weight("attn.$name.weight_proj", (k * kv_heads, h)))
+    # These four projections share the query input in every pass. Sliding
+    # attention also shares its K/V input except when cross-pass messages apply.
+    query_projections = (
+        weight("attn.wq_du.weight", (qsize, h)),
+        weight("attn.wr_du.weight", (heads*r, h)),
+        weight("attn.attn_sink_proj.weight", (heads, h)),
+        weight("attn.gate_attn.weight", (qsize, h)),
+    )
+    k_proj = weight("attn.wk_dv.weight", (kvsize, h))
+    v_proj = weight("attn.wv_dv.weight", (kvsize, h))
+    if sliding
+        input_proj = vcat(query_projections..., k_proj, v_proj)
+        shared_rows = size(input_proj, 1) - 2kvsize
+        k_proj = view(input_proj, shared_rows+1:shared_rows+kvsize, :)
+        v_proj = view(input_proj, shared_rows+kvsize+1:size(input_proj,1), :)
+    else
+        input_proj = vcat(query_projections...)
+    end
     attn = (
-        q=weight("attn.wq_du.weight", (qsize, h)), k=weight("attn.wk_dv.weight", (kvsize, h)),
-        v=weight("attn.wv_dv.weight", (kvsize, h)), o=weight("attn.wo_ud.weight", (h, qsize)),
-        gate=weight("attn.gate_attn.weight", (qsize, h)), sink=weight("attn.attn_sink_proj.weight", (heads, h)),
-        l2q=permutedims(weight("attn.q_l2_clip.scale", (heads, d))), rel=weight("attn.wr_du.weight", (heads*r, h)),
+        input_proj=input_proj, k=k_proj, v=v_proj, o=weight("attn.wo_ud.weight", (h, qsize)),
+        l2q=permutedims(weight("attn.q_l2_clip.scale", (heads, d))),
         l2rel=permutedims(weight("attn.rel_l2_clip.scale", (heads, r))),
         rel_proj=permutedims(weight("attn.rel_logits_proj.proj", (r, extent))),
         kconv=kv_conv("k_sconv"), vconv=kv_conv("v_sconv"),
@@ -175,30 +202,43 @@ function _inkling2_load_layer(reader, take, c, i, device)
                 forget=weight("$prefix.forget_weight", (h, c.rank)),
                 gain=weight("$prefix.gain_weight", (h, c.rank)))
         end : nothing
+    function experts(name, output, input)
+        weight = _inkling2_load_experts(reader, "$p.mlp.experts.$name", output, input, c.experts, device)
+        return expert_backend === :bf16 ? _inkling2_resident_experts(weight) : weight
+    end
     return (
         attn=attn, norm=norm, queries=queries, controllers=controllers,
         attn_conv=conv("attn_sconv", h), mlp_conv=conv("mlp_sconv", h),
         mlp_norm=weight("mlp_norm.weight", (h,)),
         mlp_query=reshape(take("model.llm.attn_res.mlp_queries.$i", (h,)), h, 1),
         router=weight("mlp.gate.weight", (c.experts, h)), router_bias=weight("mlp.gate.bias", (c.experts,)),
-        gate_up=_inkling2_load_experts(reader, "$p.mlp.experts.w13_weight", 2c.intermediate, h, c.experts, device),
-        down=_inkling2_load_experts(reader, "$p.mlp.experts.w2_weight", h, c.intermediate, c.experts, device),
+        gate_up=experts("w13_weight", 2c.intermediate, h),
+        down=experts("w2_weight", h, c.intermediate),
     )
 end
 
 """
-    load_hf_inkling2_mini(path; device=identity, vision=true, on_layer=nothing)
+    load_hf_inkling2_mini(path; device=identity, vision=true, expert_backend=:packed, on_layer=nothing)
 
-Load the original Thinking Machines checkpoint. NVFP4 and MXFP8 expert
-weights stay packed on the chosen device. Inference uses Float32 arithmetic.
+Load the original Thinking Machines checkpoint. `:packed` keeps the NVFP4
+and MXFP8 experts compressed. On supported CUDA devices, single-token decode
+uses packed Float32 GEMV and prefill chunks of at least 16 tokens use BF16
+grouped GEMM with transient expansion of active experts. `:reference` selects
+the Float32 expert implementation that expands selected experts per forward.
+`:bf16` pre-expands CUDA experts to BF16 for grouped GEMMs and uses more VRAM.
 """
-function load_hf_inkling2_mini(path::AbstractString; device=identity, vision::Bool=true, on_layer=nothing)
+function load_hf_inkling2_mini(path::AbstractString; device=identity, vision::Bool=true,
+        expert_backend::Symbol=:packed, on_layer=nothing)
+    expert_backend in (:packed, :bf16, :reference) ||
+        throw(ArgumentError("Inkling 2 expert_backend must be :packed, :bf16 or :reference"))
     config = load_hf_inkling2_mini_config(path)
     c, v = config.text, config.vision
+    expert_backend === :bf16 && c.experts > 1024 &&
+        throw(ArgumentError("Inkling 2 BF16 expert routing supports at most 1,024 experts"))
     reader = open_safetensors_reader(path)
     take(name, shape) = device(_inkling2_tensor(reader, name, shape))
     layers = map(0:c.layers-1) do i
-        layer = _inkling2_load_layer(reader, take, c, i, device)
+        layer = _inkling2_load_layer(reader, take, c, i, device, expert_backend)
         on_layer === nothing || on_layer(i+1, c.layers)
         layer
     end
@@ -213,7 +253,7 @@ function load_hf_inkling2_mini(path::AbstractString; device=identity, vision::Bo
         embed_norm=take("model.llm.embed_norm.weight", (h,)),
         output=device(output[1:c.output_vocab,:]), norm=take("model.llm.norm.weight", (h,)),
         output_query=reshape(take("model.llm.attn_res.output_query", (h,)), h, 1),
-        messages=messages,
+        messages=messages, expert_backend=expert_backend,
     )
     vision_weights = vision ? _inkling2_load_vision(take, v, h) : nothing
     return Inkling2MiniModel(config, text, vision_weights, device)

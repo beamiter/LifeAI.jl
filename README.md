@@ -672,7 +672,7 @@ LIFEAI_XLA_BACKEND=cpu julia --project=. examples/minigpt.jl
 
 ## Inkling 2 Mini
 
-[Thinking Machines Lab 的官方 checkpoint](https://huggingface.co/thinkingmachines/Inkling-2-Mini) 可直接用于 `scripts/run_inkling2_mini.jl`。加载器保留官方 NVFP4 和 MXFP8 专家权重的压缩格式，按路由解包命中的专家并以 Float32 计算。24 组 decoder 权重执行 48 次层访问，每次访问各自维护 KV 和短卷积历史。
+官方 checkpoint 可直接用于 `scripts/run_inkling2_mini.jl`。24 组 decoder 权重执行 48 次层访问，每次访问各自维护 KV 和短卷积历史。默认 `packed` 后端在 CUDA 上使用 NVFP4/MXFP8 压缩权重直接解码，预填充时仅临时展开命中的专家供 BF16 分组 GEMM 使用。预填充默认每块 512 token。[官方权重](https://huggingface.co/thinkingmachines/Inkling-2-Mini)
 
 ```bash
 MODEL_DIR=/jfs/application/user/bgl/models/huggingface/thinkingmachines/Inkling-2-Mini
@@ -683,9 +683,13 @@ julia --project=. scripts/run_inkling2_mini.jl "$MODEL_DIR" \
   --prompt '这张图片的主色是什么？'
 ```
 
-可以重复传入 `--image`。CLI 以 JSON 返回 `text`、`token_ids` 和带协议标记的 `raw_text`。Julia 调用入口为 `load_hf_inkling2_mini`、`load_hf_inkling2_tokenizer` 和 `generate_inkling2`，token ID 从 1 开始。逐步推理可用 `Inkling2MiniCache` 与 `inkling2_forward!`，回归测试位于 [test/test_inkling2_mini.jl](test/test_inkling2_mini.jl)。
+可以重复传入 `--image`。使用 `--expert-backend bf16` 可让展开后的 BF16 专家常驻显存，`--expert-backend reference` 可运行 Float32 专家参考实现。CLI 以 JSON 返回 `text`、`token_ids` 和带协议标记的 `raw_text`。Julia 调用入口为 `load_hf_inkling2_mini`、`load_hf_inkling2_tokenizer` 和 `generate_inkling2`，token ID 从 1 开始。逐步推理可用 `Inkling2MiniCache` 与 `inkling2_forward!`，回归测试位于 [test/test_inkling2_mini.jl](test/test_inkling2_mini.jl)。
 
 在 DSW 的 RTX PRO 5000 Blackwell 上，官方权重通过 SHA-256 校验。真实文本和图像问题分别生成 `Paris` 和 `Red`，EOS 前的 36 和 41 枚贪心生成 token 与 Transformers 5.24.1 BF16 逐枚一致。缓存续写与整段重算的最大 logits 差分别为 `2.00e-5` 和 `4.01e-5`。小型 checkpoint 的 25 项回归通过。
+
+[优化前的同卡基准数据](benchmark_results/inkling2_mini/summary.json)记录了 RTX PRO 5000 72GB 上 32、128、512-token 文本输入的三次测量。Julia Float32 解码为 3.95–4.16 tok/s，Transformers 5.24.1 BF16 为 9.78–10.59 tok/s。512-token 一次预填充分别为 2.510 秒和 0.232 秒。加载后常驻显存分别为 22.15 GiB 和 49.71 GiB。复现入口为 `scripts/benchmark_inkling2_mini.jl` 和 `scripts/benchmark_inkling2_mini.py`。
+
+CUDA 优化后，默认 `packed` 在三组短请求上达到 20.87–26.73 tok/s。512-token 预填充从 2.510 秒降至 0.425 秒，同卡 Transformers BF16 为 0.232 秒。一次预填充加 32 次缓存解码的总前向耗时比 Transformers 缩短 44%–56%。常驻 `bf16` 在 32、128 token 的预填充分别耗时 0.082、0.123 秒，512 token 为 0.374 秒。两种优化后端均复现了文本与图像烟测的完整贪心 token 序列。[逐次测量与对照](benchmark_results/inkling2_mini/optimization.json)
 
 当前实现面向单请求推理，支持分块 prefill。全局注意力保留完整 KV 历史，长上下文显存占用随序列增长。性能验证范围为短请求，官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 

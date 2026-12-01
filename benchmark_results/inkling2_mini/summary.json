@@ -1,0 +1,298 @@
+{
+  "model": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "lifeai_commit": "3c77d718c6ebca61d734fbe0a3ba34607ac7251b",
+  "run_date": "2026-12-01",
+  "references": {
+    "model_card": "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+    "transformers_model": "https://huggingface.co/docs/transformers/model_doc/inkling2_loop",
+    "published_rtx_pro_6000_serving": "https://huggingface.co/blog/inkling-2-mini-inference-hillclimb#results"
+  },
+  "hardware": {
+    "gpu": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "driver": "580.126.09",
+    "total_vram": "73415 MiB",
+    "initial_vram_used": "4 MiB",
+    "initial_temperature_c": 26,
+    "initial_utilization": "0 %",
+    "cpu": "AMD EPYC (32 logical CPUs visible)"
+  },
+  "protocol": {
+    "batch": 1,
+    "prompt_lengths": [
+      32,
+      128,
+      512
+    ],
+    "decode_steps": 32,
+    "timed_runs_per_length": 3,
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "forward": "One cached prefill with final-position logits, then serial single-token cached forwards using the same predetermined continuation in both engines.",
+    "warmup": "One request per measured configuration. Timings are medians of CUDA-synchronized wall time.",
+    "timing_boundary": "Model forward and cache operations. Tokenization, greedy argmax, loading, and GPU monitor queries are excluded.",
+    "memory": "Per-process NVML resident memory after load and allocator reclaim, plus all-device peak sampled every 250 ms during the whole run including load and warmup. Peaks include cached reservation.",
+    "speculative_decoding": false,
+    "warmup_included": false,
+    "input_staging": "Transformers input IDs were pre-staged on CUDA; Julia receives host token IDs and performs its internal transfers inside the forward."
+  },
+  "julia": {
+    "backend": "LifeAI.jl Float32",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "load_s": 53.891829457,
+    "loaded_vram_mib": 22678,
+    "cases": [
+      {
+        "prompt_tokens": 32,
+        "decode_steps": 32,
+        "full": [
+          {
+            "prefill_s": 0.979058544,
+            "decode_s": 7.471289605,
+            "first_id": 149917,
+            "last_id": 150929
+          },
+          {
+            "prefill_s": 1.752873564,
+            "decode_s": 7.849787974,
+            "first_id": 149917,
+            "last_id": 150929
+          },
+          {
+            "prefill_s": 1.0607615,
+            "decode_s": 7.975547107,
+            "first_id": 149917,
+            "last_id": 150929
+          }
+        ],
+        "chunk32_prefill_s": [
+          0.979058544,
+          1.752873564,
+          1.0607615
+        ],
+        "median_prefill_s": 1.0607615,
+        "median_chunk32_prefill_s": 1.0607615,
+        "median_decode_s": 7.849787974,
+        "prefill_tokens_s": 30.167007381018262,
+        "decode_tokens_s": 4.076543227153412
+      },
+      {
+        "prompt_tokens": 128,
+        "decode_steps": 32,
+        "full": [
+          {
+            "prefill_s": 1.642603666,
+            "decode_s": 10.229728734,
+            "first_id": 151515,
+            "last_id": 152447
+          },
+          {
+            "prefill_s": 2.603231865,
+            "decode_s": 7.697304178,
+            "first_id": 151515,
+            "last_id": 152447
+          },
+          {
+            "prefill_s": 1.601174541,
+            "decode_s": 7.61529013,
+            "first_id": 151515,
+            "last_id": 152447
+          }
+        ],
+        "chunk32_prefill_s": [
+          5.879160954,
+          5.472640005,
+          4.780413541
+        ],
+        "median_prefill_s": 1.642603666,
+        "median_chunk32_prefill_s": 5.472640005,
+        "median_decode_s": 7.697304178,
+        "prefill_tokens_s": 77.92506655710824,
+        "decode_tokens_s": 4.157299654528477
+      },
+      {
+        "prompt_tokens": 512,
+        "decode_steps": 32,
+        "full": [
+          {
+            "prefill_s": 2.509928297,
+            "decode_s": 8.142818295,
+            "first_id": 11,
+            "last_id": 149878
+          },
+          {
+            "prefill_s": 2.912409962,
+            "decode_s": 8.106173266,
+            "first_id": 11,
+            "last_id": 149878
+          },
+          {
+            "prefill_s": 2.478005934,
+            "decode_s": 7.828454519,
+            "first_id": 11,
+            "last_id": 149878
+          }
+        ],
+        "chunk32_prefill_s": [
+          18.388945406,
+          18.825375151,
+          18.226520066
+        ],
+        "median_prefill_s": 2.509928297,
+        "median_chunk32_prefill_s": 18.388945406,
+        "median_decode_s": 8.106173266,
+        "prefill_tokens_s": 203.98989111042323,
+        "decode_tokens_s": 3.947608686606625
+      }
+    ],
+    "expert_weights": "Packed NVFP4/MXFP8 on GPU, dequantized to Float32 on demand for selected experts.",
+    "nvml_sampling": {
+      "max_device_used_mib": 65963,
+      "samples": 1216
+    }
+  },
+  "transformers": {
+    "backend": "Transformers BF16 eager",
+    "transformers": "5.24.1",
+    "torch": "2.14.1+cu130",
+    "load_s": 10.47140563299763,
+    "loaded_vram_mib": 50900,
+    "experts_implementation": "grouped_mm",
+    "attention_implementation": "eager",
+    "torch_peak_allocated_mib": 50720.47412109375,
+    "torch_peak_reserved_mib": 50836.0,
+    "cases": [
+      {
+        "prompt_tokens": 32,
+        "decode_steps": 32,
+        "full": [
+          {
+            "prefill_s": 0.14668989599158522,
+            "decode_s": 3.0060483810084406,
+            "first_id": 149917,
+            "last_id": 150929
+          },
+          {
+            "prefill_s": 0.14436325700080488,
+            "decode_s": 3.0304868270031875,
+            "first_id": 149917,
+            "last_id": 150929
+          },
+          {
+            "prefill_s": 0.14549407099548262,
+            "decode_s": 3.020476892008446,
+            "first_id": 149917,
+            "last_id": 150929
+          }
+        ],
+        "median_prefill_s": 0.14549407099548262,
+        "median_decode_s": 3.020476892008446,
+        "prefill_tokens_s": 219.9402338600695,
+        "decode_tokens_s": 10.594353522341239
+      },
+      {
+        "prompt_tokens": 128,
+        "decode_steps": 32,
+        "full": [
+          {
+            "prefill_s": 0.17904799000825733,
+            "decode_s": 3.04144842599635,
+            "first_id": 151515,
+            "last_id": 152447
+          },
+          {
+            "prefill_s": 0.18052686500595883,
+            "decode_s": 3.1745437040081015,
+            "first_id": 151515,
+            "last_id": 152447
+          },
+          {
+            "prefill_s": 0.18503802100894973,
+            "decode_s": 3.1261327829997754,
+            "first_id": 151515,
+            "last_id": 152447
+          }
+        ],
+        "median_prefill_s": 0.18052686500595883,
+        "median_decode_s": 3.1261327829997754,
+        "prefill_tokens_s": 709.0357437701861,
+        "decode_tokens_s": 10.236289441708688
+      },
+      {
+        "prompt_tokens": 512,
+        "decode_steps": 32,
+        "full": [
+          {
+            "prefill_s": 0.2320688159961719,
+            "decode_s": 3.2711449740017997,
+            "first_id": 11,
+            "last_id": 149878
+          },
+          {
+            "prefill_s": 0.23244886798784137,
+            "decode_s": 3.3032494060025783,
+            "first_id": 11,
+            "last_id": 149878
+          },
+          {
+            "prefill_s": 0.23153600400837604,
+            "decode_s": 2.999646098993253,
+            "first_id": 11,
+            "last_id": 149878
+          }
+        ],
+        "median_prefill_s": 0.2320688159961719,
+        "median_decode_s": 3.2711449740017997,
+        "prefill_tokens_s": 2206.242134697002,
+        "decode_tokens_s": 9.782507426093185
+      }
+    ],
+    "expert_weights": "Released mixed weights expanded to BF16 when loaded.",
+    "short_convolution": "PyTorch fallback (causal_conv1d extension absent).",
+    "nvml_sampling": {
+      "max_device_used_mib": 53789,
+      "samples": 198
+    }
+  },
+  "ratios": [
+    {
+      "prompt_tokens": 32,
+      "transformers_over_julia_full_prefill": 7.29075413686744,
+      "transformers_over_julia_chunk32_prefill": 7.29075413686744,
+      "transformers_over_julia_decode": 2.5988571522493373,
+      "first_argmax_matches": 3,
+      "last_argmax_matches": 3
+    },
+    {
+      "prompt_tokens": 128,
+      "transformers_over_julia_full_prefill": 9.09894306282769,
+      "transformers_over_julia_chunk32_prefill": 30.314823252591015,
+      "transformers_over_julia_decode": 2.4622447964650496,
+      "first_argmax_matches": 3,
+      "last_argmax_matches": 3
+    },
+    {
+      "prompt_tokens": 512,
+      "transformers_over_julia_full_prefill": 10.815448367011113,
+      "transformers_over_julia_chunk32_prefill": 79.23919173312512,
+      "transformers_over_julia_decode": 2.478084380370095,
+      "first_argmax_matches": 3,
+      "last_argmax_matches": 3
+    }
+  ],
+  "quantized_serving_reference": {
+    "same_device_status": "SGLang dependency installation timed out before model startup on DSW. vLLM nightly wheel index was inaccessible from DSW.",
+    "published_gpu": "RTX PRO 6000 96 GB",
+    "published_non_speculative_single_user_decode_tokens_s": {
+      "SGLang": [
+        134,
+        139
+      ],
+      "vLLM": 157.0
+    },
+    "source": "https://huggingface.co/blog/inkling-2-mini-inference-hillclimb#results"
+  }
+}
