@@ -65,3 +65,49 @@ tests cover geometry, gradients, replay and both training loops.
 ```bash
 julia --project=. test/supermimic/runtests.jl
 ```
+
+## Reactant and Torch GPU benchmark
+
+The benchmark uses the same G1 fixture for both runtimes, batch size 64,
+FP32 with TF32 disabled, and 30 bodies for MaxCoord. It measures synchronized
+model calls after five warmups, with 25 samples per phase.
+
+On the RTX PRO 5000 Blackwell, median model latency was as follows.
+
+| Path | Runtime | Dynamics forward | 7-step loss and parameter backward | Actor with goals |
+| --- | --- | ---: | ---: | ---: |
+| GenCoord | Reactant with Enzyme | 0.106 ms | 1.167 ms | 0.137 ms |
+| GenCoord | Upstream PyTorch with torch.compile | 0.115 ms | 3.094 ms | 0.155 ms |
+| MaxCoord | Reactant with Enzyme | 0.125 ms | 2.119 ms | 0.154 ms |
+| MaxCoord | Upstream PyTorch with torch.compile | 0.169 ms | 3.587 ms | 0.178 ms |
+
+LifeAI uses tanh GELU. The upstream timings use exact GELU. With tanh GELU in
+the upstream dynamics MLP, the backward medians were 3.874 ms for GenCoord
+and 4.259 ms for MaxCoord. The first backward result, including compilation
+for that phase, took 19.92 s and 19.39 s with Reactant and 26.17 s and 72.44 s
+with upstream Torch. Reactant parameter gradients agreed with the same
+LifeAI weights under Zygote to relative L2 error below 4e-7.
+
+Export the shared fixture from the 60 Hz HandsUp clip linked above. Use a
+local checkout of the upstream revision and its Python environment for the
+Torch command. Set the paths for the G1 model, MuJoCo library, motion archive
+and upstream checkout before running these commands.
+
+```bash
+FIXTURE=/path/to/benchmark/fixture
+julia --project=. benchmarks/supermimic/export_fixture.jl \
+  "$G1_XML" "$MUJOCO_LIBRARY" "$MOTION_NPZ" "$FIXTURE"
+
+NVIDIA_TF32_OVERRIDE=0 OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1 \
+  julia --project=. -O1 benchmarks/supermimic/benchmark_reactant.jl \
+  gpu both "$FIXTURE" "$G1_XML" "$MUJOCO_LIBRARY" reactant-gpu.json
+
+python benchmarks/supermimic/benchmark_torch.py \
+  --upstream "$UPSTREAM" --fixture "$FIXTURE" --device cuda \
+  --compile --warmup 5 --samples 25 --backward-samples 25 \
+  --output torch-compiled-cuda.json
+```
+
+Add `--gelu tanh --phase wm` for the activation control. The benchmark
+times fixed-shape model computation. Simulation, replay and optimizer
+updates run outside these timed phases.

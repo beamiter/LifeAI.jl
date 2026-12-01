@@ -43,3 +43,31 @@ using Zygote
         integrate_state(task, maximal, d), maximal, action, action)))
     @test all(isfinite, Zygote.gradient(reward_loss, delta)[1])
 end
+
+@testset "SuperMimic maximal body and batch axis ordering" begin
+    skeleton = DifferentiableSkeleton(; parents=[0, 1, 2],
+        body_positions=Float32[0 0.4 0; 0 0 0.3; 0 0 0],
+        body_quaternions=Float32[1 1 1; 0 0 0; 0 0 0; 0 0 0],
+        joint_bodies=[2, 3], joint_positions=zeros(Float32, 3, 2),
+        joint_axes=Float32[0 1; 0 0; 1 0], tracked_bodies=[1, 3])
+    task = MaxCoordTask(GenCoordTask(2; skeleton))
+    rng = MersenneTwister(973)
+    batch = randn(rng, Float32, state_dim(task), 5)
+    delta = 0.1f0 .* randn(rng, Float32, delta_dim(task), 5)
+    # Every column has independent poses and twists, so axis transpositions
+    # cannot hide behind repeated reference frames.
+    singles = [batch[:, column:column] for column in axes(batch, 2)]
+    @test state_features(task, batch) ≈ hcat(state_features.(Ref(task), singles)...)
+    next = integrate_state(task, batch, delta)
+    independent = hcat([integrate_state(task, singles[column], delta[:, column:column])
+                        for column in axes(batch, 2)]...)
+    @test next ≈ independent
+    errors = [dynamics_error(task, next[:, column:column], batch[:, column:column])
+              for column in axes(batch, 2)]
+    @test dynamics_error(task, next, batch) ≈ sum(errors) / length(errors)
+    action = zeros(Float32, task.joints, size(batch, 2))
+    unchanged = first(tracking_reward(task, batch, batch, action, action))
+    reference = copy(batch)
+    reference[4:6, :] .+= 10f0  # Body 2 is outside the tracking subset.
+    @test first(tracking_reward(task, batch, reference, action, action)) ≈ unchanged
+end

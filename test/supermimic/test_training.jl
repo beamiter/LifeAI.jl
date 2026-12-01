@@ -44,6 +44,36 @@ function _supermimic_finite_metrics(metrics)
     return true
 end
 
+@testset "SuperMimic packs rollout losses without changing their weighting" begin
+    skeleton = DifferentiableSkeleton(; parents=[0, 1],
+        body_positions=zeros(Float32, 3, 2),
+        body_quaternions=Float32[1 1; 0 0; 0 0; 0 0], joint_bodies=[2],
+        joint_positions=zeros(Float32, 3, 1), joint_axes=reshape(Float32[0, 1, 0], 3, 1))
+    gen = GenCoordTask(1; skeleton)
+    for (task, scalar_quaternions) in ((gen, 4:4), (MaxCoordTask(gen), 7:4:14))
+        rng = MersenneTwister(10)
+        data = 0.1f0 .* randn(rng, Float32, state_dim(task), 3, 4)
+        data[scalar_quaternions, :, :] .+= 1f0
+        # A view exercises the batched GenCoord method without needing CUDA.
+        states = view(data, :, :, :)
+        deltas = randn(rng, Float32, delta_dim(task), 3, 3)
+        advance(x, t, factor) = integrate_state(task, x, factor .* deltas[:, :, t])
+        packed(factor) = dynamics_rollout_loss(task, states) do x, t, _
+            advance(x, t, factor)
+        end
+        function sequential(factor)
+            x, loss = states[:, :, 1], 0f0
+            for t in 1:3
+                x = advance(x, t, factor)
+                loss += dynamics_error(task, x, states[:, :, t + 1])
+            end
+            return loss / 3
+        end
+        @test packed(0.25f0) ≈ sequential(0.25f0) rtol=1f-6
+        @test only(Zygote.gradient(packed, 0.25f0)) ≈ only(Zygote.gradient(sequential, 0.25f0)) rtol=1f-5
+    end
+end
+
 @testset "SuperMimic measured collection, training and policy reload" begin
     task = GenCoordTask(2; dt=0.02f0, decimation=2)
     clip = zeros(Float32, state_dim(task), 64)

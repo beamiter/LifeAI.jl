@@ -136,21 +136,68 @@ function Trainer(task, library::MotionLibrary; config=TrainingConfig(),
 end
 
 function predict_state(trainer, state, action, context, parameters=trainer.dynamics.parameters)
+    return predict_state(trainer, state, action, context, parameters, state_features(trainer.task, state))
+end
+
+function predict_state(trainer, state, action, context, parameters, sensor, predictor=predict)
     task = trainer.task
-    features = normalize_features(trainer.dynamics_state_moments, state_features(task, state))
+    features = normalize_features(trainer.dynamics_state_moments, sensor)
     target = normalize_features(trainer.dynamics_action_moments, processed_action(task, action))
-    delta = predict(trainer.dynamics.model, vcat(features, target, context), parameters, trainer.dynamics.state)
+    delta = predictor(trainer.dynamics.model, vcat(features, target, context), parameters, trainer.dynamics.state)
     return integrate_state(task, state, delta)
 end
 
-function world_model_loss(trainer, batch, parameters=trainer.dynamics.parameters)
-    x = batch.states[:, :, 1]
-    loss = 0f0
-    for t in axes(batch.actions, 3)
-        x = predict_state(trainer, x, batch.actions[:, :, t], batch.context[:, :, t], parameters)
-        loss += dynamics_error(trainer.task, x, batch.states[:, :, t + 1])
+# Score the complete autoregressive rollout as one batch. Each transition is
+# still weighted equally, and the recurrence is unchanged.
+function dynamics_rollout_loss(step, task, states)
+    x = states[:, :, 1]
+    steps = size(states, 3) - 1
+    predictions = Zygote.Buffer(Vector{typeof(x)}(undef, steps))
+    for t in 1:steps
+        x = step(x, t, state_features(task, x))
+        predictions[t] = x
     end
-    return loss / size(batch.actions, 3)
+    target = reshape(view(states, :, :, 2:steps+1), size(states, 1), :)
+    return dynamics_error(task, hcat(copy(predictions)...), target)
+end
+
+# GenCoord's CPU loss is small enough that scoring each step costs less
+# than packing the states and splitting their adjoints in the pullback.
+function dynamics_rollout_loss(step, task::GenCoordTask, states::Array{T,3}) where {T}
+    x = states[:, :, 1]
+    steps = size(states, 3) - 1
+    loss = zero(T)
+    for t in 1:steps
+        x = step(x, t, state_features(task, x))
+        loss += dynamics_error(task, x, view(states, :, :, t + 1))
+    end
+    return loss / steps
+end
+
+function dynamics_rollout_loss(step, task::MaxCoordTask, states)
+    x = states[:, :, 1]
+    features = state_features(task, x)
+    steps = size(states, 3) - 1
+    predictions = Zygote.Buffer(Vector{typeof(x)}(undef, steps))
+    predicted_features = Zygote.Buffer(Vector{typeof(features)}(undef, steps))
+    for t in 1:steps
+        x = step(x, t, features)
+        features = state_features(task, x)
+        predictions[t] = x
+        predicted_features[t] = features
+    end
+    target, target_features = Zygote.ignore() do
+        targets = reshape(view(states, :, :, 2:steps+1), size(states, 1), :)
+        targets, state_features(task, targets)
+    end
+    return _maxcoord_feature_error(task, hcat(copy(predictions)...), target,
+        hcat(copy(predicted_features)...), target_features)
+end
+
+function world_model_loss(trainer, batch, parameters=trainer.dynamics.parameters)
+    return dynamics_rollout_loss(trainer.task, batch.states) do state, t, features
+        @views predict_state(trainer, state, batch.actions[:, :, t], batch.context[:, :, t], parameters, features)
+    end
 end
 
 function fit_world_model!(trainer)
@@ -182,11 +229,12 @@ function imagine(trainer, starts, parameters, trace)
             trace.observations[:, :, t] .= critic_input
         end
         if t == cfg.horizon + 1
-            bootstrap = min.(predict(trainer.critic, critic_input), value_limit)
+            critic = trainer.critic
+            bootstrap = min.(predict_frozen(critic.model, critic_input, critic.parameters, critic.state), value_limit)
             return mean(returns .+ discount .* survival .* bootstrap)
         end
         action = predict_action(trainer.policy, sensor, goals.actor, parameters)
-        x = predict_state(trainer, x, action, starts.context)
+        x = predict_state(trainer, x, action, starts.context, trainer.dynamics.parameters, sensor, predict_frozen)
         # The upstream runner scores the post-step robot against the active command,
         # then advances the reference clock.
         reference = Zygote.ignore() do
@@ -308,7 +356,7 @@ function collect!(trainer::Trainer, collector::Collector, steps::Int; random_act
         batch = model_state(task, generalized)
         targets = motion_window(library.clips, collector.clip, collector.frame, cfg.goal_frames, cfg.goal_stride)
         features = state_features(task, batch)
-        goals = policy_goal(task, batch, targets).actor
+        goals = actor_goal(task, batch, targets)
         action = if random_actions
             randn(trainer.rng, Float32, action_dim(task), length(collector.envs)) .* 0.5f0
         else

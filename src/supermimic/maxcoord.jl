@@ -43,7 +43,8 @@ generalized_task(task::MaxCoordTask) = task.generalized
 representation_name(::MaxCoordTask) = :maxcoord
 
 function _sm_stack_bodies(array)
-    return reduce(vcat, [array[:, :, i] for i in axes(array, 3)])
+    coordinates, batch, bodies = size(array)
+    return reshape(permutedims(array, (1, 3, 2)), coordinates * bodies, batch)
 end
 
 function model_state(task::MaxCoordTask, state)
@@ -52,124 +53,173 @@ function model_state(task::MaxCoordTask, state)
                 _sm_stack_bodies(b.linear_velocity), _sm_stack_bodies(b.angular_velocity))
 end
 
-function _sm_max_parts(task, state)
-    b = task.bodies
-    return (position=Tuple(state[3i-2:3i, :] for i in 1:b),
-            quaternion=Tuple(_sm_unitquat(state[3b+4i-3:3b+4i, :]) for i in 1:b),
-            velocity=Tuple(state[7b+3i-2:7b+3i, :] for i in 1:b),
-            angular=Tuple(state[10b+3i-2:10b+3i, :] for i in 1:b))
+# Keep coordinate, body and batch axes separate so each quaternion operation
+# processes the whole skeleton in one array broadcast.
+function _sm_max_tensor_parts(task, state)
+    b, batch = task.bodies, size(state, 2)
+    quaternion = _sm_unitquat(reshape(view(state, 3b+1:7b, :), 4, b * batch))
+    return (position=reshape(view(state, 1:3b, :), 3, b, batch),
+            quaternion=reshape(quaternion, 4, b, batch),
+            velocity=reshape(view(state, 7b+1:10b, :), 3, b, batch),
+            angular=reshape(view(state, 10b+1:13b, :), 3, b, batch))
 end
 
-function _sm_local_bodies(task, state)
-    s = _sm_max_parts(task, state)
-    qi = _sm_conj(s.quaternion[1])
-    return (position=map(p -> _sm_rotate(qi, p .- s.position[1]), s.position),
-            quaternion=map(q -> _sm_qmul(qi, q), s.quaternion),
-            velocity=map(v -> _sm_rotate(qi, v), s.velocity),
-            angular=map(w -> _sm_rotate(qi, w), s.angular),
-            height=s.position[1][3:3, :], gravity=_sm_gravity(s.quaternion[1]))
+_sm_max_root(x) = view(x, :, 1:1, :)
+_sm_max_flat(x) = reshape(x, size(x, 1) * size(x, 2), size(x, 3))
+
+function _sm_max_local_tensors(task, state)
+    world = _sm_max_tensor_parts(task, state)
+    rootq = _sm_max_root(world.quaternion)
+    inverse = _sm_conj(rootq)
+    return (position=_sm_rotate(inverse, world.position .- _sm_max_root(world.position)),
+            quaternion=_sm_qmul(inverse, world.quaternion),
+            velocity=_sm_rotate(inverse, world.velocity),
+            angular=_sm_rotate(inverse, world.angular), world=world)
 end
 
 function state_features(task::MaxCoordTask, state)
-    s = _sm_local_bodies(task, state)
-    return vcat(s.position..., map(_sm_rot6, s.quaternion)...,
-                s.velocity..., s.angular..., s.height, s.gravity)
+    s = _sm_max_local_tensors(task, state)
+    rootp = reshape(_sm_max_root(s.world.position), 3, :)
+    rootq = reshape(_sm_max_root(s.world.quaternion), 4, :)
+    return vcat(_sm_max_flat(s.position), _sm_max_flat(_sm_rot6(s.quaternion)),
+                _sm_max_flat(s.velocity), _sm_max_flat(s.angular),
+                view(rootp, 3:3, :), _sm_gravity(rootq))
 end
 
 function integrate_state(task::MaxCoordTask, state, delta)
-    s = _sm_max_parts(task, state)
+    s = _sm_max_tensor_parts(task, state)
+    bodies, batch = task.bodies, size(state, 2)
     c = Float32(task.decimation + 1) / Float32(2task.decimation)
-    rootq = s.quaternion[1]
-    changes = map(1:task.bodies) do body
-        dv = _sm_rotate(rootq, delta[3body-2:3body, :])
-        dw = _sm_rotate(rootq, delta[3task.bodies+3body-2:3task.bodies+3body, :])
-        (p=s.position[body] .+ task.dt .* (s.velocity[body] .+ c .* dv),
-         q=_sm_integrate_quat(s.quaternion[body], s.angular[body] .+ c .* dw, task.dt),
-         v=s.velocity[body] .+ dv, w=s.angular[body] .+ dw)
-    end
-    return vcat([x.p for x in changes]..., [x.q for x in changes]...,
-                [x.v for x in changes]..., [x.w for x in changes]...)
+    rootq = _sm_max_root(s.quaternion)
+    dv = _sm_rotate(rootq, reshape(view(delta, 1:3bodies, :), 3, bodies, batch))
+    dw = _sm_rotate(rootq, reshape(view(delta, 3bodies+1:6bodies, :), 3, bodies, batch))
+    position = _sm_advance_position(s.position, s.velocity, dv, task.dt, c)
+    quaternion = _sm_integrate_quat(s.quaternion, _sm_pose_velocity(s.angular, dw, c), task.dt)
+    return vcat(_sm_max_flat(position), _sm_max_flat(quaternion),
+                _sm_max_flat(s.velocity .+ dv), _sm_max_flat(s.angular .+ dw))
 end
 
 """Analytic hinge positions/velocities from relative body rotations/twists."""
 function generalized_state(task::MaxCoordTask, state)
-    s = _sm_max_parts(task, state)
+    s = _sm_max_tensor_parts(task, state)
     tree = task.generalized.skeleton
-    joints = map(1:task.joints) do joint
-        body = tree.joint_bodies[joint]
-        parent = tree.parents[body]
-        rest = tree.body_quaternions[:, body:body] .+ zero.(s.quaternion[1])
-        parentq = s.quaternion[parent]
-        relative = _sm_qmul(_sm_conj(_sm_qmul(parentq, rest)), s.quaternion[body])
-        # q and -q encode the same rotation. The principal branch is suitable
-        # for G1 hinge ranges, all of which lie inside [-pi, pi].
-        signq = ifelse.(relative[1:1, :] .< 0, -1f0, 1f0)
-        axis = tree.joint_axes[:, joint:joint]
-        sine = sum(relative[2:4, :] .* axis; dims=1) .* signq
-        cosine = relative[1:1, :] .* signq
-        position = 2 .* atan.(sine, cosine)
-        axisworld = _sm_rotate(_sm_qmul(parentq, rest), axis .+ zero.(s.position[1]))
-        velocity = sum((s.angular[body] .- s.angular[parent]) .* axisworld; dims=1)
-        (position=position, velocity=velocity)
-    end
-    return vcat(s.position[1], s.quaternion[1], [j.position for j in joints]...,
-                s.velocity[1], s.angular[1], [j.velocity for j in joints]...)
+    bodies = tree.joint_bodies
+    parents = tree.parents[bodies]
+    rest = reshape(tree.body_quaternions[:, bodies], 4, task.joints, 1)
+    axes = reshape(tree.joint_axes, 3, task.joints, 1)
+    parent_rotation = _sm_qmul(view(s.quaternion, :, parents, :), rest)
+    relative = _sm_qmul(_sm_conj(parent_rotation), view(s.quaternion, :, bodies, :))
+    signq = ifelse.(view(relative, 1:1, :, :) .< 0, -1f0, 1f0)
+    sine = sum(view(relative, 2:4, :, :) .* axes; dims=1) .* signq
+    cosine = view(relative, 1:1, :, :) .* signq
+    position = 2 .* atan.(sine, cosine)
+    axisworld = _sm_rotate(parent_rotation, axes)
+    relative_angular = view(s.angular, :, bodies, :) .- view(s.angular, :, parents, :)
+    velocity = sum(relative_angular .* axisworld; dims=1)
+    return vcat(reshape(_sm_max_root(s.position), 3, :),
+                reshape(_sm_max_root(s.quaternion), 4, :),
+                reshape(position, task.joints, :),
+                reshape(_sm_max_root(s.velocity), 3, :),
+                reshape(_sm_max_root(s.angular), 3, :),
+                reshape(velocity, task.joints, :))
 end
 
 function dynamics_error(task::MaxCoordTask, predicted, target)
-    p, t = _sm_local_bodies(task, predicted), _sm_local_bodies(task, target)
-    pw, tw = _sm_max_parts(task, predicted), _sm_max_parts(task, target)
-    rootpos = sum(abs2, pw.position[1] .- tw.position[1]) / 0.01f0^2
-    rootrot = sum(_sm_rotation_error(pw.quaternion[1], tw.quaternion[1])) / 0.02f0^2
-    error = sum(map(2:task.bodies) do body
-        sum(abs2, p.position[body] .- t.position[body]) / 0.05f0^2 +
-        sum(abs2, _sm_rot6(p.quaternion[body]) .- _sm_rot6(t.quaternion[body])) / 0.1f0^2 +
-        sum(abs2, p.velocity[body] .- t.velocity[body]) +
-        sum(abs2, p.angular[body] .- t.angular[body]) / 3.14f0^2
-    end)
-    return (rootpos + rootrot + error) /
-           (size(predicted, 2) * (12 + 15(task.bodies - 1)))
+    p, t = _sm_max_local_tensors(task, predicted), _sm_max_local_tensors(task, target)
+    pr, tr = _sm_max_root(p.world.quaternion), _sm_max_root(t.world.quaternion)
+    rootpos = sum(abs2, _sm_max_root(p.world.position) .- _sm_max_root(t.world.position); dims=1) ./ 0.01f0^2
+    rootrot = 4 .* max.(0, 1 .- sum(pr .* tr; dims=1).^2) ./ 0.02f0^2
+    bodypos = sum(abs2, view(p.position, :, 2:task.bodies, :) .- view(t.position, :, 2:task.bodies, :); dims=1) ./ 0.05f0^2
+    bodyrot = sum(abs2, _sm_rot6(view(p.quaternion, :, 2:task.bodies, :)) .-
+                       _sm_rot6(view(t.quaternion, :, 2:task.bodies, :)); dims=1) ./ 0.1f0^2
+    bodyvel = sum(abs2, view(p.velocity, :, 2:task.bodies, :) .- view(t.velocity, :, 2:task.bodies, :); dims=1)
+    bodyavel = sum(abs2, view(p.angular, :, 2:task.bodies, :) .- view(t.angular, :, 2:task.bodies, :); dims=1) ./ 3.14f0^2
+    # A single device reduction also avoids one host synchronization per body.
+    terms = cat(rootpos .+ rootrot, bodypos .+ bodyrot .+ bodyvel .+ bodyavel; dims=2)
+    return sum(terms) / (size(predicted, 2) * (12 + 15(task.bodies - 1)))
+end
+
+# State features already contain the local body coordinates, in position,
+# rot6, linear velocity and angular velocity blocks. Score their non-root
+# channels directly during the rollout that fed these features to the MLP.
+@views function _maxcoord_feature_error(task, predicted, target, p_features, t_features)
+    b = task.bodies
+    rootpos = sum(abs2, predicted[1:3, :] .- target[1:3, :]; dims=1) ./ 0.01f0^2
+    p_root = _sm_unitquat(predicted[3b+1:3b+4, :])
+    t_root = _sm_unitquat(target[3b+1:3b+4, :])
+    rootrot = _sm_rotation_error(p_root, t_root) ./ 0.02f0^2
+    pos = 4:3b
+    rot = 3b+7:9b
+    vel = 9b+4:12b
+    angular = 12b+4:15b
+    bodypos = sum(abs2, p_features[pos, :] .- t_features[pos, :]; dims=1) ./ 0.05f0^2
+    bodyrot = sum(abs2, p_features[rot, :] .- t_features[rot, :]; dims=1) ./ 0.1f0^2
+    bodyvel = sum(abs2, p_features[vel, :] .- t_features[vel, :]; dims=1)
+    bodyavel = sum(abs2, p_features[angular, :] .- t_features[angular, :]; dims=1) ./ 3.14f0^2
+    return sum(rootpos .+ rootrot .+ bodypos .+ bodyrot .+ bodyvel .+ bodyavel) /
+        (size(predicted, 2) * (12 + 15(b - 1)))
 end
 
 function policy_goal(task::MaxCoordTask, state, references)
     # Reference clips retain measured generalized coordinates. Only the current
     # root pose is needed to express their anchor window, avoiding needless IK
     # in the policy input's differentiable path.
-    current = _sm_max_parts(task, state)
-    filler = zero.(references[8:end, :, 1])
-    generalized = vcat(current.position[1], current.quaternion[1], filler)
-    return policy_goal(task.generalized, generalized, references)
+    bodies = task.bodies
+    root_position = view(state, 1:3, :)
+    root_quaternion = _sm_unitquat(view(state, 3bodies+1:3bodies+4, :))
+    return _sm_goal_from_root(task.generalized, root_position, root_quaternion, references)
+end
+
+function actor_goal(task::MaxCoordTask, state, references)
+    bodies = task.bodies
+    root_position = view(state, 1:3, :)
+    root_quaternion = _sm_unitquat(view(state, 3bodies+1:3bodies+4, :))
+    return _sm_goal_from_root(task.generalized, root_position, root_quaternion, references, Val(false))
 end
 
 function tracking_reward(task::MaxCoordTask, next_state, reference, action, previous_action)
-    s, r = _sm_max_parts(task, next_state), _sm_max_parts(task, reference)
-    heading = _sm_yaw(_sm_qmul(s.quaternion[1], _sm_conj(r.quaternion[1])))
-    anchor = vcat(s.position[1][1:2, :], r.position[1][3:3, :])
-    terms = map(task.tracked_bodies) do body
-        position = anchor .+ _sm_rotate(heading, r.position[body] .- r.position[1])
-        quaternion = _sm_qmul(heading, r.quaternion[body])
-        velocity = _sm_rotate(heading, r.velocity[body])
-        angular = _sm_rotate(heading, r.angular[body])
-        (sum(abs2, s.position[body] .- position; dims=1),
-         _sm_angle_error(s.quaternion[body], quaternion),
-         sum(abs2, s.velocity[body] .- velocity; dims=1),
-         sum(abs2, s.angular[body] .- angular; dims=1))
-    end
-    errors = ntuple(i -> reduce(+, [t[i] for t in terms]) ./ length(terms), 4)
-    rootpos = sum(abs2, s.position[1] .- r.position[1]; dims=1)
-    rootrot = _sm_angle_error(s.quaternion[1], r.quaternion[1])
+    s, r = _sm_max_tensor_parts(task, next_state), _sm_max_tensor_parts(task, reference)
+    batch = size(next_state, 2)
+    root_position = reshape(_sm_max_root(s.position), 3, batch)
+    root_quaternion = reshape(_sm_max_root(s.quaternion), 4, batch)
+    target_position = reshape(_sm_max_root(r.position), 3, batch)
+    target_quaternion = reshape(_sm_max_root(r.quaternion), 4, batch)
+    heading = _sm_yaw(_sm_qmul(root_quaternion, _sm_conj(target_quaternion)))
+    anchor = vcat(view(root_position, 1:2, :), view(target_position, 3:3, :))
+    heading_tensor = reshape(heading, 4, 1, batch)
+    tracked = task.tracked_bodies
+    predicted_position = view(s.position, :, tracked, :)
+    predicted_quaternion = view(s.quaternion, :, tracked, :)
+    predicted_velocity = view(s.velocity, :, tracked, :)
+    predicted_angular = view(s.angular, :, tracked, :)
+    target_position_tensor = reshape(anchor, 3, 1, batch) .+
+        _sm_rotate(heading_tensor, view(r.position, :, tracked, :) .- _sm_max_root(r.position))
+    target_quaternion_tensor = _sm_qmul(heading_tensor, view(r.quaternion, :, tracked, :))
+    target_velocity = _sm_rotate(heading_tensor, view(r.velocity, :, tracked, :))
+    target_angular = _sm_rotate(heading_tensor, view(r.angular, :, tracked, :))
+    relative_rotation = _sm_qmul(_sm_conj(predicted_quaternion), target_quaternion_tensor)
+    sine = sqrt.(sum(abs2, view(relative_rotation, 2:4, :, :); dims=1) .+ eps(eltype(next_state))^2)
+    rotation_error = (2 .* atan.(sine, abs.(view(relative_rotation, 1:1, :, :)))).^2
+    position_error = sum(abs2, predicted_position .- target_position_tensor; dims=1)
+    velocity_error = sum(abs2, predicted_velocity .- target_velocity; dims=1)
+    angular_error = sum(abs2, predicted_angular .- target_angular; dims=1)
+    average_error(x) = reshape(sum(x; dims=2), 1, batch) ./ length(tracked)
+    rootpos = sum(abs2, root_position .- target_position; dims=1)
+    rootrot = _sm_angle_error(root_quaternion, target_quaternion)
     positive = 0.5f0 .* exp.(.-rootpos ./ 0.3f0^2) .+
                0.5f0 .* exp.(.-rootrot ./ 0.4f0^2) .+
-               exp.(.-errors[1] ./ 0.3f0^2) .+ exp.(.-errors[2] ./ 0.4f0^2) .+
-               exp.(.-errors[3]) .+ exp.(.-errors[4] ./ 3.14f0^2)
-    joint = _sm_parts(task.generalized, generalized_state(task, next_state)).joint
+               exp.(.-average_error(position_error) ./ 0.3f0^2) .+
+               exp.(.-average_error(rotation_error) ./ 0.4f0^2) .+
+               exp.(.-average_error(velocity_error)) .+
+               exp.(.-average_error(angular_error) ./ 3.14f0^2)
+    joint = view(generalized_state(task, next_state), 8:7+task.joints, :)
     g = task.generalized
     limits = sum(max.(g.joint_lower .- joint, 0) .+ max.(joint .- g.joint_upper, 0); dims=1)
     rate = sum(abs2, action .- previous_action; dims=1)
     reward = task.dt .* (positive .- 0.1f0 .* rate .- 2f0 .* limits)
-    height = abs.(s.position[1][3:3, :] .- r.position[1][3:3, :]) ./ g.height_threshold
-    tilt = abs.(_sm_gravity(s.quaternion[1])[3:3, :] .-
-                _sm_gravity(r.quaternion[1])[3:3, :]) ./ g.orientation_threshold
+    height = abs.(view(root_position, 3:3, :) .- view(target_position, 3:3, :)) ./ g.height_threshold
+    tilt = abs.(view(_sm_gravity(root_quaternion), 3:3, :) .-
+                view(_sm_gravity(target_quaternion), 3:3, :)) ./ g.orientation_threshold
     termination = 1 ./ (1 .+ exp.(.-(max.(height, tilt) .- 1) ./ g.termination_softness))
     return reward, termination
 end
