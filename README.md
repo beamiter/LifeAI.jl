@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+已接入 [Inkling 2 Mini](#inkling-2-mini)，支持加载官方 NVFP4 和 MXFP8 权重并在 Julia 中完成文本和图像到文本推理。
+
 G1 全身动作跟踪已接入 [SuperMimic Julia 版](notes/supermimic.md)，包含 GenCoord 和 MaxCoord 的 MuJoCo 采集、世界模型训练、想象中的 actor–critic 更新与策略回放。
 
 已完成 [Ricursive Ripple-65B Preview 完整接入与实测](notes/ripple.md)：全部 65B 原始权重核验、完整 Float32 数学参考对齐、32.76GiB INT4 运行包、显存预算加载和原生 packed INT4 CUDA 解码。1,057-token 参考最大 logits 误差为 `3.51e-4`；当前共享 GPU、12GiB 权重常驻配置下，96-token decode 实测 `0.727 token/s`，数学、Python 函数、中文及默认 CLI smoke 通过。
@@ -667,6 +669,25 @@ LIFEAI_XLA_BACKEND=cpu julia --project=. examples/minigpt.jl
 ```
 
 该脚本使用三个固定 seed 汇总短程 validation 结果，并将 cold compile、warm-up 与 steady-state 性能分开记录。实验用于验证组件可归因性和后端兼容性，不代表真实模型质量排名。
+
+## Inkling 2 Mini
+
+[Thinking Machines Lab 的官方 checkpoint](https://huggingface.co/thinkingmachines/Inkling-2-Mini) 可直接用于 `scripts/run_inkling2_mini.jl`。加载器保留官方 NVFP4 和 MXFP8 专家权重的压缩格式，按路由解包命中的专家并以 Float32 计算。24 组 decoder 权重执行 48 次层访问，每次访问各自维护 KV 和短卷积历史。
+
+```bash
+MODEL_DIR=/jfs/application/user/bgl/models/huggingface/thinkingmachines/Inkling-2-Mini
+julia --project=. scripts/run_inkling2_mini.jl "$MODEL_DIR" \
+  --device cuda --reasoning-effort none --prompt '用一句话解释分组查询注意力。'
+julia --project=. scripts/run_inkling2_mini.jl "$MODEL_DIR" \
+  --device cuda --image /path/to/image.png --reasoning-effort none \
+  --prompt '这张图片的主色是什么？'
+```
+
+可以重复传入 `--image`。CLI 以 JSON 返回 `text`、`token_ids` 和带协议标记的 `raw_text`。Julia 调用入口为 `load_hf_inkling2_mini`、`load_hf_inkling2_tokenizer` 和 `generate_inkling2`，token ID 从 1 开始。逐步推理可用 `Inkling2MiniCache` 与 `inkling2_forward!`，回归测试位于 [test/test_inkling2_mini.jl](test/test_inkling2_mini.jl)。
+
+在 DSW 的 RTX PRO 5000 Blackwell 上，官方权重通过 SHA-256 校验。真实文本和图像问题分别生成 `Paris` 和 `Red`，EOS 前的 36 和 41 枚贪心生成 token 与 Transformers 5.24.1 BF16 逐枚一致。缓存续写与整段重算的最大 logits 差分别为 `2.00e-5` 和 `4.01e-5`。小型 checkpoint 的 25 项回归通过。
+
+当前实现面向单请求推理，支持分块 prefill。全局注意力保留完整 KV 历史，长上下文显存占用随序列增长。性能验证范围为短请求，官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 
 ## Flint：原生推理与权重量化
 

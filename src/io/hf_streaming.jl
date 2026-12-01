@@ -203,6 +203,7 @@ end
 
 Read one tensor from disk with its semantic shape. `target_dtype=BFloat16`
 preserves native BF16 storage for compact accelerator parameter trees.
+Use `target_dtype=UInt8` to read the exact bytes of U8 and F8_E4M3 tensors.
 """
 function read_safetensors_tensor(
     reader::HFSafetensorsReader,
@@ -210,10 +211,22 @@ function read_safetensors_tensor(
     target_dtype::Type=Float32,
     raw_buffer::Union{Nothing,Vector{UInt8}}=nothing,
 )
-    target_dtype in (Float32, BFloat16) || throw(ArgumentError(
-        "streamed safetensors loading only supports Float32 or BFloat16",
+    target_dtype in (Float32, BFloat16, UInt8) || throw(ArgumentError(
+        "streamed safetensors loading only supports Float32, BFloat16 or UInt8",
     ))
     location = _reader_location(reader, name)
+    if target_dtype === UInt8
+        location.dtype in ("U8", "F8_E4M3") ||
+            throw(ArgumentError("tensor `$name` does not have byte storage"))
+    end
+    raw = _read_safetensors_storage(location, name, raw_buffer)
+    if target_dtype === UInt8
+        return _semantic_array(raw_buffer === nothing ? raw : copy(raw), location.shape)
+    end
+    return _decode_safetensors_values(raw, location.dtype, location.shape; target_dtype)
+end
+
+function _read_safetensors_storage(location::_SafetensorsTensorLocation, name, raw_buffer=nothing)
     return open(location.path, "r") do io
         seek(io, location.data_base + location.data_start)
         byte_count = location.data_stop - location.data_start
@@ -229,12 +242,7 @@ function read_safetensors_tensor(
         end
         length(raw) == byte_count ||
             throw(ArgumentError("truncated data for safetensors tensor `$name`"))
-        _decode_safetensors_values(
-            raw,
-            location.dtype,
-            location.shape;
-            target_dtype,
-        )
+        raw
     end
 end
 

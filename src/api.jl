@@ -47,6 +47,11 @@ export TextDocument, load_text_documents, split_documents, build_document_datase
 export DATASET_ARTIFACT_VERSION, save_dataset_artifact, load_dataset_artifact
 
 # Models and HuggingFace interoperability
+export Inkling2MiniConfig, Inkling2MiniModel, Inkling2MiniCache
+export load_hf_inkling2_mini_config, load_hf_inkling2_mini
+export load_hf_inkling2_tokenizer, apply_inkling2_chat_template
+export inkling2_forward!, inkling2_image_features, reset_inkling2_cache!
+export generate_inkling2
 export FlintConfig, load_hf_flint_config, flint_expected_tensor_shapes
 export RippleConfig, load_hf_ripple_config, ripple_expected_tensor_shapes
 export load_hf_ripple_model, verify_ripple_checkpoint

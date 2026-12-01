@@ -20,10 +20,14 @@ vocab_size(tokenizer::HFFlintTokenizer) = length(tokenizer.id_to_token)
 _flint_regex(pattern) = Regex(replace(String(pattern), r"(?<!\\)\\u([0-9A-Fa-f]{4})" =>
     text -> string(Char(parse(UInt32, text[3:end]; base=16)))))
 
-function load_hf_flint_tokenizer(path::AbstractString)
+load_hf_flint_tokenizer(path::AbstractString) = _load_hf_byte_bpe_tokenizer(path)
+
+function _load_hf_byte_bpe_tokenizer(path::AbstractString; ignore_merges::Bool=false, bos_token=nothing)
     object = _hf_json(read(joinpath(path, "tokenizer.json"), String), "Flint tokenizer.json")
     get(object, "normalizer", nothing) === nothing || throw(ArgumentError("Flint tokenizer normalizer is unsupported"))
-    get(object, "post_processor", nothing) === nothing || throw(ArgumentError("Flint tokenizer post_processor is unsupported"))
+    post = get(object, "post_processor", nothing)
+    (post === nothing || (ignore_merges && get(post, "type", nothing) == "ByteLevel")) ||
+        throw(ArgumentError("unsupported byte BPE tokenizer post_processor"))
     get(object, "padding", nothing) === nothing || throw(ArgumentError("Flint tokenizer padding is unsupported"))
     get(object, "truncation", nothing) === nothing || throw(ArgumentError("Flint tokenizer truncation is unsupported"))
     model = object["model"]
@@ -31,9 +35,10 @@ function load_hf_flint_tokenizer(path::AbstractString)
     for key in ("dropout", "unk_token", "continuing_subword_prefix", "end_of_word_suffix")
         get(model, key, nothing) in (nothing, "") || throw(ArgumentError("unsupported Flint BPE $key"))
     end
-    for key in ("fuse_unk", "byte_fallback", "ignore_merges")
+    for key in ("fuse_unk", "byte_fallback")
         get(model, key, false) === false || throw(ArgumentError("unsupported Flint BPE $key"))
     end
+    get(model, "ignore_merges", false) === ignore_merges || throw(ArgumentError("unexpected byte BPE ignore_merges setting"))
     alphabet = hf_byte_unicode_alphabet().char_to_byte
     vocabulary = Dict{String,Int}()
     for (token, raw_id) in pairs(model["vocab"])
@@ -88,7 +93,7 @@ function load_hf_flint_tokenizer(path::AbstractString)
     config = _hf_json(read(joinpath(path, "tokenizer_config.json"), String), "Flint tokenizer_config.json")
     get(config, "add_bos_token", false) === false && get(config, "add_eos_token", false) === false ||
         throw(ArgumentError("Flint tokenizer must not automatically add BOS/EOS"))
-    bos = vocabulary[String(config["bos_token"])]
+    bos = vocabulary[bos_token === nothing ? String(config["bos_token"]) : bos_token]
     eos = vocabulary[String(config["eos_token"])]
     generation_file = joinpath(path, "generation_config.json")
     generation = isfile(generation_file) ? _hf_json(read(generation_file, String), "Flint generation config") : nothing
@@ -120,8 +125,10 @@ function _flint_split(pattern::Regex, text::String)
     return pieces
 end
 
-function _flint_bpe(tokenizer::HFFlintTokenizer, piece::String)
-    symbols = string.(collect(_hf_byte_symbols(piece)))
+function _flint_bpe(tokenizer::HFFlintTokenizer, piece::String; ignore_merges::Bool=false)
+    encoded = _hf_byte_symbols(piece)
+    ignore_merges && haskey(tokenizer.vocabulary, encoded) && return [encoded]
+    symbols = string.(collect(encoded))
     while length(symbols) > 1
         best_rank = typemax(Int)
         best = nothing
@@ -149,28 +156,31 @@ function _flint_bpe(tokenizer::HFFlintTokenizer, piece::String)
     return symbols
 end
 
-function _flint_encode_text!(ids, tokenizer, text)
+function _flint_encode_text!(ids, tokenizer, text; ignore_merges::Bool=false)
     pieces = [String(text)]
     for pattern in tokenizer.patterns
         pieces = reduce(vcat, (_flint_split(pattern, piece) for piece in pieces); init=String[])
     end
-    for piece in pieces, token in _flint_bpe(tokenizer, piece)
+    for piece in pieces, token in _flint_bpe(tokenizer, piece; ignore_merges)
         push!(ids, tokenizer.vocabulary[token])
     end
     return ids
 end
 
-function encode(tokenizer::HFFlintTokenizer, input::AbstractString; add_special_tokens::Bool=false)
+encode(tokenizer::HFFlintTokenizer, input::AbstractString; add_special_tokens::Bool=false) =
+    _encode_hf_byte_bpe(tokenizer, input)
+
+function _encode_hf_byte_bpe(tokenizer::HFFlintTokenizer, input::AbstractString; ignore_merges::Bool=false)
     text = String(input)
     ids = Int[]
     cursor = firstindex(text)
     while cursor <= ncodeunits(text)
         token, range = _hf_next_added_match(text, cursor, tokenizer.added_tokens)
         if range === nothing
-            _flint_encode_text!(ids, tokenizer, SubString(text, cursor))
+            _flint_encode_text!(ids, tokenizer, SubString(text, cursor); ignore_merges)
             break
         end
-        first(range) > cursor && _flint_encode_text!(ids, tokenizer, SubString(text, cursor, prevind(text, first(range))))
+        first(range) > cursor && _flint_encode_text!(ids, tokenizer, SubString(text, cursor, prevind(text, first(range))); ignore_merges)
         push!(ids, token.id)
         cursor = nextind(text, last(range))
     end

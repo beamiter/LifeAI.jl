@@ -5,7 +5,7 @@ using Random: Xoshiro
 using SHA: sha256
 
 const _SAFETENSORS_MAX_HEADER_BYTES = 100_000_000
-const _SAFETENSORS_DTYPES = Dict("BF16" => 2, "F32" => 4)
+const _SAFETENSORS_DTYPES = Dict("BF16" => 2, "F32" => 4, "U8" => 1, "F8_E4M3" => 1)
 
 function _qwen3_parameter_count_int(count::BigInt, label::AbstractString)
     0 <= count <= typemax(Int) || throw(ArgumentError(
