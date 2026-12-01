@@ -1150,6 +1150,86 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
 
     # Independent dense oracle at the BF16 precision boundaries. Full-model
     # Float32 comparison can diverge when a BF16 change moves a top-k route.
+    function inkling2_test_cuda_decode_values(extension)
+        @testset "Packed decode values match the arithmetic reference" begin
+            fp4_codes = reshape(CUDA.cu(collect(UInt8, 0:15)), :, 1)
+            scale_codes = reshape(CUDA.cu(collect(UInt8, 0:255)), 1, :)
+            fp4_reference = Array(LifeAI._nvfp4_decode_e2m1.(fp4_codes) .*
+                LifeAI._nvfp4_decode_e4m3.(scale_codes))
+            fp4_binary = Array(extension._inkling2_cuda_decode_e2m1.(fp4_codes) .*
+                extension._inkling2_cuda_decode_e4m3.(scale_codes))
+            @test reinterpret(UInt32, vec(fp4_binary)) == reinterpret(UInt32, vec(fp4_reference))
+
+            fp8_codes = reshape(CUDA.cu(collect(UInt8, 0:255)), :, 1)
+            fp8_reference = vec(Array(LifeAI._inkling2_mxfp8_value.(fp8_codes, scale_codes)))
+            fp8_binary = vec(Array(extension._inkling2_cuda_decode_mxfp8.(fp8_codes, scale_codes)))
+            nan_mask = isnan.(fp8_reference)
+            @test isnan.(fp8_binary) == nan_mask
+            @test reinterpret(UInt32, fp8_binary)[.!nan_mask] ==
+                reinterpret(UInt32, fp8_reference)[.!nan_mask]
+        end
+    end
+
+    function inkling2_test_projected_attention()
+        @testset "Attention projection layout and epilogues" begin
+            rng = Xoshiro(537)
+            bits(x) = reinterpret(UInt32, vec(Array(x)))
+            for (d, r, heads, kv_heads, tokens) in (
+                    (4, 3, 3, 1, 1),
+                    (4, 3, 3, 1, 2),
+                    (17, 5, 4, 2, 37),
+                    (128, 16, 24, 8, 128),
+                    (128, 16, 24, 8, 512),
+                )
+                qrows = 1:d*heads
+                relrows = d*heads .+ (1:r*heads)
+                gate_rows = (last(relrows)+heads) .+ qrows
+                projection = randn(rng, Float32, last(gate_rows)+2d*kv_heads, tokens)
+                projection[1,1] = -0f0
+                device_projection = CUDA.cu(projection)
+                weights = (; l2q=randn(rng, Float32, d, heads), l2rel=randn(rng, Float32, r, heads))
+                device_weights = (; l2q=CUDA.cu(weights.l2q), l2rel=CUDA.cu(weights.l2rel))
+                c = (; relative_dim=r, qk_clip=0.75f0, relative_clip=1f4)
+                for tau in (nothing, Float32[1f0 + 0.1f0 * log(max(1f0, p/8192f0))
+                        for p in 8190:8189+tokens])
+                    device_tau = tau === nothing ? nothing : CUDA.cu(tau)
+                    projected = LifeAI._inkling2_projected_q_rel(device_projection, device_weights, c,
+                        d, heads, device_tau)
+                    legacy = invoke(LifeAI._inkling2_projected_q_rel, Tuple{Any,Any,Any,Any,Any,Any},
+                        device_projection, device_weights, c, d, heads, device_tau)
+                    @test bits(projected[1]) == bits(legacy[1])
+                    @test bits(projected[2]) == bits(legacy[2])
+                    @test size(projected[1]) == (d, tokens, heads)
+                    @test size(projected[2]) == (r, tokens, heads)
+                    for (part, width, rows, weight, threshold) in (
+                            (projected[1], d, qrows, weights.l2q, c.qk_clip),
+                            (projected[2], r, relrows, weights.l2rel, c.relative_clip),
+                        )
+                        expected = Array{Float32}(undef, width, tokens, heads)
+                        for head in 1:heads, token in 1:tokens
+                            offset = first(rows) + (head-1)*width - 1
+                            values = projection[offset+1:offset+width, token] .* weight[:,head]
+                            factor = min(1f0, threshold/(sqrt(sum(abs2, values))+1f-6))
+                            expected[:,token,head] .= (values .* factor) .*
+                                (tau === nothing ? 1f0 : tau[token])
+                        end
+                        @test Array(part) ≈ expected rtol=2f-6 atol=2f-7
+                    end
+                end
+                context = randn(rng, Float32, d, tokens*(heads÷kv_heads), kv_heads)
+                context[1] = -0f0
+                gpu_context = CUDA.cu(context)
+                output = LifeAI._inkling2_projected_attention_output(gpu_context, device_projection,
+                    gate_rows, d, heads)
+                legacy_out = invoke(LifeAI._inkling2_projected_attention_output, Tuple{Any,Any,Any,Any,Any},
+                    gpu_context, device_projection, gate_rows, d, heads)
+                @test bits(output) == bits(legacy_out)
+                @test size(output) == (d*heads, tokens)
+                @test bits(device_projection) == reinterpret(UInt32, vec(projection))
+            end
+        end
+    end
+
     function inkling2_test_bf16_moe(model, layer, x)
         c = model.config.text
         shifts = reshape(UInt8[0, 4], 2, 1, 1, 1)
@@ -1179,7 +1259,9 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
         extension = Base.get_extension(LifeAI, :LifeAICUDAExt)
         inkling2_test_mix_workspace(extension)
         inkling2_test_attention_workspace(extension)
+        inkling2_test_projected_attention()
         inkling2_test_stage_active(extension)
+        inkling2_test_cuda_decode_values(extension)
         inkling2_test_staging_workspace(extension)
         inkling2_test_retained_oom_retry(extension)
         mktempdir() do path

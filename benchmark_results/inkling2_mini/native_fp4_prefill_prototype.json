@@ -1,0 +1,565 @@
+{
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "base_commit": "751bc589a661d55ca5947a53e269cb77f3351553",
+  "environment": {
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "sm_count": 110,
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "julia_threads": 1,
+    "cuda_nonblocking_synchronization": false
+  },
+  "working_experts_blob": "e0ed2ab9af7b4200fc7b20ff3bda069ae13d295d",
+  "protocol": {
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "benchmark_driver_sha256": "40296a0f375a4b4cb55adcf8d00d8e9ca76509b6e49aea72e883014e985dd8e9",
+    "ffi_bridge_sha256": "6045829311a99d41f1456d9f71074bafbf1f6e4a537a0aca7c08ccd3f6359386",
+    "native_binaries_manifest_sha256": "440cdda9e86dd00fccacaedffd4acc4395992e553bf402fbef4fc8826092774b",
+    "native_binaries_provenance": "Inkling 2 Mini SM120 native FP4 inference library bundle\nOriginal DSW runtime <SGLANG_RUNTIME_ROOT>\nRecorded fixed benchmark benchmark-sglang/fixed-native-4242aeb-20261202/settings.json\n\nlibtvm_ffi.so\n  apache-tvm-ffi 0.1.11, upstream https://github.com/apache/tvm-ffi\nlibcudart.so.13\n  nvidia-cuda-runtime 13.0.96, CUDA 13.0\ngemm_sm120.so\n  flashinfer-jit-cache-sm120f 0.7.5.post1+cu130\n  Release https://github.com/flashinfer-ai/flashinfer/releases/tag/v0.7.5.post1\n  Wheel SHA-256 b22be3d11706a38745446fe6cdb699ac0428f72dbf2f384e7d63f5ddbffd2a75\nsgl_kernel_jit_inkling2_routed_quant_sm120_{1152,2304}.so\n  SGLang commit 4242aeb87ac0f1a5e9174f148995e18281016e41\n  Source https://github.com/sgl-project/sglang/tree/4242aeb87ac0f1a5e9174f148995e18281016e41\n  Kernel sglang/kernels/jit/csrc/inkling2/routed_quant_sm120.cuh\n  JIT compiler nvidia-cuda-nvcc 13.0.88, target sm120f\n\nThe digest manifest records hashes from the original runtime before copy.\nHost dependencies are libcuda.so.1 and the OS C/C++ runtime libraries.\nThe DSW driver used for the recorded native benchmark was 580.126.09.\n",
+    "flashinfer_reference": "https://github.com/flashinfer-ai/flashinfer/blob/v0.7.5.post1/include/flashinfer/gemm/group_gemm_nvfp4_groupwise_sm120.cuh",
+    "sglang_source_commit": "4242aeb87ac0f1a5e9174f148995e18281016e41",
+    "baseline": "Working LifeAI packed backend with BF16 staged grouped GEMM. Layer microbenchmark reuses compact staging and routed scratch; there is no cross-visit retention in the isolated layer.",
+    "native": "Scratch Julia prototype calls TVM FFI in-process on the active CUDA stream with no Python runtime. It runs native W4A4 on all 44 NVFP4 visits, with input quantization and capped SwiGLU requantization from the pinned SGLang kernels and native grouped GEMMs from FlashInfer. MXFP8 visits and single-token decode call the current LifeAI path.",
+    "timing": "Same warmed process and fixed IDs, batch one. Each variant has four alternating samples per GC condition. Each timed sample starts with a fresh cache and synchronizes at both ends. One-time native weight scale swizzle is excluded and measured separately.",
+    "quality": "A real layer input is replayed across the two MoE paths. Full-model checks compare final-position logits after prefill and again after 16 forced packed decode steps. Each variant also reproduces its own prefill fingerprint on every timed sample.",
+    "status": "Experimental DSW replay isolated from package dispatch. Multithreaded runs with nonblocking synchronization exited during the transition to 512 tokens. The final comparison uses one Julia thread and blocking CUDA synchronization in both variants.",
+    "dsw_raw_run": "<BENCHMARK_ROOT>/prefill-native-fp4.qEyKssKT"
+  },
+  "native_scale_preparation_s": 0.608421512,
+  "blocking_preferences_sha256": "7722fd4065460af6397a808accd38771658db6c6d995a8f9bac12328f9116ed5",
+  "bringup_log_sha256": {
+    "bringup-01-binding.log": "b4d68f1f2753d576a836621ecd699e1c8badead894838099bbb2d17feedb446a",
+    "bringup-02-loader.log": "701064a6001442bf166e4afc2f2bcdb4167e4d8318eb6be5801ffc0c5fb0f6dd",
+    "bringup-03-worker.log": "2d37e4ebe5fe45e52157e2fd79bf91a8759445faa9243966bd31e111f66510e8"
+  },
+  "real_layer_replay": {
+    "layer_zero_based": 6,
+    "prompt_tokens": 512,
+    "quality": {
+      "dimensions": [
+        2304,
+        512
+      ],
+      "relative_l2": 0.10259162095132807,
+      "cosine": 0.9947321970598305,
+      "max_abs": 0.2788130044937134,
+      "rms": 0.025098193907114572,
+      "reference_sha256": "bdfc070c237b5ad93c97a65563d16f877df78a5b6d0b020d3dce4c93633808f1",
+      "native_sha256": "62ad184a8782a748000d46ebddc24be781a255296ee093bd9d0d429d22fd22be"
+    },
+    "timings": [
+      {
+        "native": false,
+        "elapsed": 0.00377257,
+        "gc_s": 0.0
+      },
+      {
+        "native": true,
+        "elapsed": 0.000700262,
+        "gc_s": 0.0
+      },
+      {
+        "native": true,
+        "elapsed": 0.000609042,
+        "gc_s": 0.0
+      },
+      {
+        "native": false,
+        "elapsed": 0.00357787,
+        "gc_s": 0.0
+      },
+      {
+        "native": true,
+        "elapsed": 0.000611242,
+        "gc_s": 0.0
+      },
+      {
+        "native": false,
+        "elapsed": 0.00357286,
+        "gc_s": 0.0
+      },
+      {
+        "native": false,
+        "elapsed": 0.00357507,
+        "gc_s": 0.0
+      },
+      {
+        "native": true,
+        "elapsed": 0.000605891,
+        "gc_s": 0.0
+      },
+      {
+        "native": false,
+        "elapsed": 0.00358342,
+        "gc_s": 0.0
+      },
+      {
+        "native": true,
+        "elapsed": 0.000602572,
+        "gc_s": 0.0
+      },
+      {
+        "native": true,
+        "elapsed": 0.000595952,
+        "gc_s": 0.0
+      },
+      {
+        "native": false,
+        "elapsed": 0.00356864,
+        "gc_s": 0.0
+      }
+    ],
+    "median_wall_s": {
+      "baseline": 0.00357647,
+      "native": 0.0006074665
+    }
+  },
+  "cases": [
+    {
+      "prompt_tokens": 128,
+      "numerics": {
+        "prefill": {
+          "dimensions": [
+            200058,
+            1
+          ],
+          "relative_l2": 0.09123722621245384,
+          "cosine": 0.996138716729982,
+          "max_abs": 1.6508893370628357,
+          "rms": 0.4540141983870724,
+          "reference_sha256": "d25c497b5db35e1908bd0dcd56eacc75e01c52c7b3f90f573255a42ee27d1098",
+          "native_sha256": "2e4e2e891b3b21aad3453f35fbdbd8450aedfa4e480df4991702d833313402e8",
+          "reference_top10": [
+            151515,
+            172521,
+            220,
+            150683,
+            149980,
+            150027,
+            160984,
+            179176,
+            152408,
+            150006
+          ],
+          "native_top10": [
+            151515,
+            172521,
+            150683,
+            220,
+            150027,
+            179176,
+            149980,
+            160984,
+            150170,
+            150006
+          ],
+          "top1_matches": true,
+          "overlap_top10": 9,
+          "max_logit_reference": 26.277372360229492,
+          "max_logit_native": 26.652122497558594
+        },
+        "decode16": {
+          "dimensions": [
+            200058,
+            1
+          ],
+          "relative_l2": 0.07323749403114581,
+          "cosine": 0.9983502966927156,
+          "max_abs": 1.8690499663352966,
+          "rms": 0.515949263384438,
+          "reference_sha256": "8c54085002ae71458baae82db01be67132a437610f7ed3b3ec3b9f6422191eb3",
+          "native_sha256": "77448c151ce4142c7f798fe8c4c4b836293d950425615e624c585ee750b65072",
+          "reference_top10": [
+            151800,
+            149888,
+            150175,
+            220,
+            152387,
+            152308,
+            181774,
+            183244,
+            150929,
+            179072
+          ],
+          "native_top10": [
+            151800,
+            149888,
+            150175,
+            220,
+            152387,
+            150929,
+            152308,
+            149876,
+            181774,
+            150063
+          ],
+          "top1_matches": true,
+          "overlap_top10": 8,
+          "max_logit_reference": 26.418771743774414,
+          "max_logit_native": 26.483152389526367
+        }
+      },
+      "timings": [
+        {
+          "native": false,
+          "clean": true,
+          "elapsed": 0.181517557,
+          "gc_s": 0.0,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": true,
+          "elapsed": 0.067579229,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": true,
+          "clean": true,
+          "elapsed": 0.067773,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": true,
+          "elapsed": 0.182088409,
+          "gc_s": 0.0,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": true,
+          "elapsed": 0.06785536,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": true,
+          "elapsed": 0.180646296,
+          "gc_s": 0.0,
+          "path_calls": 0
+        },
+        {
+          "native": false,
+          "clean": true,
+          "elapsed": 0.180494715,
+          "gc_s": 0.0,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": true,
+          "elapsed": 0.067527679,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": true,
+          "clean": false,
+          "elapsed": 0.068679342,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": false,
+          "elapsed": 0.18230085,
+          "gc_s": 0.0,
+          "path_calls": 0
+        },
+        {
+          "native": false,
+          "clean": false,
+          "elapsed": 0.180682065,
+          "gc_s": 0.0,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": false,
+          "elapsed": 0.098394766,
+          "gc_s": 0.010028738,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": false,
+          "elapsed": 0.182140029,
+          "gc_s": 0.0,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": false,
+          "elapsed": 0.067153748,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": true,
+          "clean": false,
+          "elapsed": 0.066895177,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": false,
+          "elapsed": 0.179804923,
+          "gc_s": 0.0,
+          "path_calls": 0
+        }
+      ],
+      "summary": {
+        "default_gc": {
+          "baseline": {
+            "median_prefill_s": 0.181411047,
+            "median_julia_gc_s": 0.0
+          },
+          "native": {
+            "median_prefill_s": 0.067916545,
+            "median_julia_gc_s": 0.0
+          }
+        },
+        "gc_before_prefill": {
+          "baseline": {
+            "median_prefill_s": 0.1810819265,
+            "median_julia_gc_s": 0.0
+          },
+          "native": {
+            "median_prefill_s": 0.0676761145,
+            "median_julia_gc_s": 0.0
+          }
+        }
+      }
+    },
+    {
+      "prompt_tokens": 512,
+      "numerics": {
+        "prefill": {
+          "dimensions": [
+            200058,
+            1
+          ],
+          "relative_l2": 0.12057108689861419,
+          "cosine": 0.9929763016432362,
+          "max_abs": 1.8521819114685059,
+          "rms": 0.383949460929166,
+          "reference_sha256": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+          "native_sha256": "de1956b09f43541699b45c4f7b7944e56b4ad3821fd5cbb8934ce4bacdbeefcd",
+          "reference_top10": [
+            11,
+            149880,
+            198,
+            68014,
+            13,
+            220,
+            145038,
+            196988,
+            149878,
+            26
+          ],
+          "native_top10": [
+            11,
+            149880,
+            198,
+            68014,
+            220,
+            13,
+            149878,
+            196988,
+            145038,
+            26
+          ],
+          "top1_matches": true,
+          "overlap_top10": 10,
+          "max_logit_reference": 29.394054412841797,
+          "max_logit_native": 29.26325798034668
+        },
+        "decode16": {
+          "dimensions": [
+            200058,
+            1
+          ],
+          "relative_l2": 0.10850662003082648,
+          "cosine": 0.9961869552166362,
+          "max_abs": 1.749011516571045,
+          "rms": 0.49197997623416717,
+          "reference_sha256": "ce757fa9e1bb9e093e6b365f1e86669efb4cff9f2faf1ab3c3a59a049fa64a0a",
+          "native_sha256": "b4a6a3716144ebf2c0e151f91868ca637c2a01f968b9e853e4782d09c4112e8e",
+          "reference_top10": [
+            158074,
+            192291,
+            151977,
+            162723,
+            161959,
+            150299,
+            159360,
+            158664,
+            220,
+            84258
+          ],
+          "native_top10": [
+            158074,
+            192291,
+            162723,
+            151977,
+            150299,
+            159360,
+            161959,
+            158664,
+            220,
+            176762
+          ],
+          "top1_matches": true,
+          "overlap_top10": 9,
+          "max_logit_reference": 27.06264305114746,
+          "max_logit_native": 27.1462345123291
+        }
+      },
+      "timings": [
+        {
+          "native": false,
+          "clean": true,
+          "elapsed": 0.227906168,
+          "gc_s": 0.005628196,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": true,
+          "elapsed": 0.126971745,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": true,
+          "clean": true,
+          "elapsed": 0.126521714,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": true,
+          "elapsed": 0.225853892,
+          "gc_s": 0.004719773,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": true,
+          "elapsed": 0.126679584,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": true,
+          "elapsed": 0.22892265,
+          "gc_s": 0.006655088,
+          "path_calls": 0
+        },
+        {
+          "native": false,
+          "clean": true,
+          "elapsed": 0.229809023,
+          "gc_s": 0.008710325,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": true,
+          "elapsed": 0.126684385,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": true,
+          "clean": false,
+          "elapsed": 0.133847594,
+          "gc_s": 0.003155489,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": false,
+          "elapsed": 0.23940203,
+          "gc_s": 0.006406387,
+          "path_calls": 0
+        },
+        {
+          "native": false,
+          "clean": false,
+          "elapsed": 0.235215498,
+          "gc_s": 0.007097211,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": false,
+          "elapsed": 0.133645223,
+          "gc_s": 0.003027328,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": false,
+          "elapsed": 0.231916638,
+          "gc_s": 0.006384567,
+          "path_calls": 0
+        },
+        {
+          "native": true,
+          "clean": false,
+          "elapsed": 0.134578627,
+          "gc_s": 0.003227659,
+          "path_calls": 44
+        },
+        {
+          "native": true,
+          "clean": false,
+          "elapsed": 0.126661464,
+          "gc_s": 0.0,
+          "path_calls": 44
+        },
+        {
+          "native": false,
+          "clean": false,
+          "elapsed": 0.245241895,
+          "gc_s": 0.008390845,
+          "path_calls": 0
+        }
+      ],
+      "summary": {
+        "default_gc": {
+          "baseline": {
+            "median_prefill_s": 0.237308764,
+            "median_julia_gc_s": 0.006751799
+          },
+          "native": {
+            "median_prefill_s": 0.1337464085,
+            "median_julia_gc_s": 0.0030914085
+          }
+        },
+        "gc_before_prefill": {
+          "baseline": {
+            "median_prefill_s": 0.22841440899999998,
+            "median_julia_gc_s": 0.006141642
+          },
+          "native": {
+            "median_prefill_s": 0.1266819845,
+            "median_julia_gc_s": 0.0
+          }
+        }
+      }
+    }
+  ]
+}

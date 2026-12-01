@@ -24,6 +24,15 @@ benchmark_results/inkling2_mini/*
 !benchmark_results/inkling2_mini/prefill_routed_workspace.json
 !benchmark_results/inkling2_mini/prefill_submission_workspace.json
 !benchmark_results/inkling2_mini/prefill_retained_lifetime.json
+!benchmark_results/inkling2_mini/prefill_retention_budget_sweep.json
+!benchmark_results/inkling2_mini/packed_decode_values.json
+!benchmark_results/inkling2_mini/sglang_sm120_eager.json
+!benchmark_results/inkling2_mini/prefill_cupti.json
+!benchmark_results/inkling2_mini/native_fp4_prefill_prototype.json
+!benchmark_results/inkling2_mini/native_mixed_prefill.json
+!benchmark_results/inkling2_mini/native_device_routing.json
+!benchmark_results/inkling2_mini/wide_attention_projection.json
+!benchmark_results/inkling2_mini/fused_attention_projection.json
 !benchmark_results/flint_decode_optimized/
 benchmark_results/flint_decode_optimized/*
 !benchmark_results/flint_decode_optimized/summary.json

@@ -175,6 +175,28 @@ function _inkling2_append_sliding_kv(k, v, visit, capacity)
     return storage, start:tail+tokens
 end
 
+function _inkling2_projected_q_rel(projected, attn, c, d, heads, tau)
+    tokens = size(projected, 2)
+    r = c.relative_dim
+    q = reshape(_inkling2_projection_rows(projected, 1:d*heads), d, heads, tokens)
+    q = _inkling2_clip(q, c.qk_clip, attn.l2q)
+    rel = reshape(_inkling2_projection_rows(projected, d*heads .+ (1:r*heads)), r, heads, tokens)
+    rel = _inkling2_clip(rel, c.relative_clip, attn.l2rel)
+    if tau !== nothing
+        q = q .* reshape(tau, 1, 1, :)
+        rel = rel .* reshape(tau, 1, 1, :)
+    end
+    return _inkling2_head_major(q, d, heads, tokens), _inkling2_head_major(rel, r, heads, tokens)
+end
+
+function _inkling2_projected_attention_output(context, projected, gate_rows, d, heads)
+    tokens = size(projected, 2)
+    out = reshape(context, d, tokens, heads)
+    out = tokens == 1 ? out : permutedims(out, (1,3,2))
+    gate = _inkling2_sigmoid.(view(projected, gate_rows, :))
+    return reshape(out, d*heads, tokens) .* gate
+end
+
 function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, limit, workspace=nothing)
     c = model.config.text
     q_input, k_input, v_input = inputs
@@ -187,16 +209,13 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, lim
     shared_kv = sliding && q_input === k_input && q_input === v_input
     input_proj = sliding && !shared_kv ? view(attn.input_proj, 1:last(gate_rows), :) : attn.input_proj
     projected = input_proj * q_input
-    q = reshape(_inkling2_projection_rows(projected, q_rows), d, heads, tokens)
-    q = _inkling2_clip(q, c.qk_clip, attn.l2q)
-    rel = reshape(_inkling2_projection_rows(projected, rel_rows), c.relative_dim, heads, tokens)
-    rel = _inkling2_clip(rel, c.relative_clip, attn.l2rel)
-    if !sliding && past + tokens > c.log_floor
-        tau = model.device(Float32[1f0 + c.log_alpha * log(max(1f0, p / Float32(c.log_floor)))
+    tau = if !sliding && past + tokens > c.log_floor
+        model.device(Float32[1f0 + c.log_alpha * log(max(1f0, p / Float32(c.log_floor)))
             for p in past+1:past+tokens])
-        q = q .* reshape(tau, 1, 1, :)
-        rel = rel .* reshape(tau, 1, 1, :)
+    else
+        nothing
     end
+    q, rel = _inkling2_projected_q_rel(projected, attn, c, d, heads, tau)
     if shared_kv
         k_rows = last(gate_rows) .+ (1:d*kv_heads)
         v_rows = last(k_rows) .+ (1:d*kv_heads)
@@ -223,16 +242,13 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, lim
     group = heads ÷ kv_heads
     # Fold the query heads sharing a KV head into the GEMM's token axis.
     # The KV cache stays grouped throughout attention.
-    q_grouped = reshape(_inkling2_head_major(q, d, heads, tokens), d, tokens*group, kv_heads)
-    rel = _inkling2_head_major(rel, c.relative_dim, heads, tokens)
+    q_grouped = reshape(q, d, tokens*group, kv_heads)
     sink = view(projected, sink_rows, :)
     sink = reshape(tokens == 1 ? sink : permutedims(sink), 1, tokens, heads)
     context = _inkling2_attention_context(k, v, q_grouped, attn.rel_proj,
         reshape(rel, c.relative_dim, :), sink, tokens, heads, sliding ? c.window : 0,
         model.device, inv(sqrt(Float32(d))), workspace)
-    out = reshape(context, d, tokens, heads)
-    out = tokens == 1 ? out : permutedims(out, (1,3,2))
-    gate = _inkling2_sigmoid.(view(projected, gate_rows, :))
+    out = _inkling2_projected_attention_output(context, projected, gate_rows, d, heads)
     if sliding && keys >= c.window
         tail = last(kv_range)
         kv_range = (tail - c.window + 2):tail
@@ -246,7 +262,7 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, lim
             k, v = _inkling2_kv_views(kv_storage, kv_range)
         end
     end
-    return attn.o * (reshape(out, d*heads, tokens) .* gate),
+    return attn.o * out,
         (keys=k, values=v, kv_storage=kv_storage, kv_range=kv_range, k_tail=k_tail, v_tail=v_tail)
 end
 

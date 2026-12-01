@@ -717,6 +717,26 @@ Packed 专家预填充在每次分组 GEMM 中批量上传地址表，并复用�
 
 循环专家的 BF16 权重在各自最后一次分组乘法提交后排入同一 CUDA 流释放。512-token 固定专家预算下，进入后续层时仍保留的权重从 19.62 变为 0.00 GiB，独立 NVML 采样的整卡峰值从 49.68 变为 47.83 GiB。默认 GC 下，512-token 预填充中位数从 0.355 变为 0.361 秒，8,192-token 分块预填充从 4.937 变为 4.885 秒。8,192-token 独立采样的整卡峰值从 54.33 变为 58.21 GiB。预填充和解码端点 logits 逐位一致。[专家权重驻留基准](benchmark_results/inkling2_mini/prefill_retained_lifetime.json)
 
+8,192-token 后续块的专家权重预算扫描中，12 GiB 上限使整卡显存峰值从 58.18 下降到 49.24 GiB，默认 GC 下的预填充中位数从 4.581 增加到 4.883 秒。各档预填充和解码端点 logits 逐位一致。默认继续采用自适应预算。[专家权重预算扫描](benchmark_results/inkling2_mini/prefill_retention_budget_sweep.json)
+
+单 token packed CUDA 解码复用预填充的 E2M1/E4M3 Float32 位解码。512-token 上下文后固定 32 步解码的吞吐从 30.24 升至 31.93 tok/s。32、512 和 8,192-token 上下文的逐步 logits 均逐位一致。[Packed 解码基准](benchmark_results/inkling2_mini/packed_decode_values.json)
+
+同卡真实权重对照采用 SGLang 原生 NVFP4/MXFP8 与 FA4 eager。512-token 固定输入下，Julia 和 SGLang 的预填充中位数分别为 462.54 和 56.54 ms，随后固定 32 步的解码吞吐分别为 32.35 和 36.57 tok/s。[同卡 SGLang 基准](benchmark_results/inkling2_mini/sglang_sm120_eager.json)
+
+512-token 受控 CUPTI 采样中，专家权重展开和 BF16 分组矩阵乘法分别占 57.8 和 72.9 ms。同一输入的不带 profiler 的预填充中位数为 232.3 ms。[预填充 CUPTI 分解](benchmark_results/inkling2_mini/prefill_cupti.json)
+
+原生 NVFP4、MXFP8、GPU 路由和拆分精度数据来自独立实验脚本。LifeAI.jl 的推理接口目前提供 `:packed`、`:bf16` 和 `:reference` 专家后端。
+
+SM120 原生 NVFP4 预填充原型由 Julia 直接调用 FlashInfer/SGLang 内核。512-token 受控预填充中位数从 228.41 降至 126.68 ms。512-token 的预填充和后续固定 16 步解码端点 top-1 一致，预填充 Float32 logits 的相对 L2 误差为 12.06%。[原生 FP4 原型基准](benchmark_results/inkling2_mini/native_fp4_prefill_prototype.json)
+
+原生 MXFP8 补齐剩余四层，512-token 受控预填充从 126.98 降到 114.21 ms，端点 logits 相对于混合 FP4/BF16 基线的 L2 误差为 2.29%。全局 TF32 达到 87.95 ms，预填充 logits 相对于 FP4 原型的 L2 误差为 37.0%。跨两块和 37-token 尾块的对照已记录。[原生混合精度基准](benchmark_results/inkling2_mini/native_mixed_prefill.json)
+
+在同一原型中，GPU 与 CPU 生成的路由元数据通过 56 项逐位核对。512-token 受控预填充从 114.01 变为 112.35 ms，三个输入的分块端点和后续固定 16 步解码逐位一致。[GPU 路由基准](benchmark_results/inkling2_mini/native_device_routing.json)
+
+受控 512-token 投影对照中，GPU 路由 FP32 基线为 112.03 ms，单次 GEMM 的 BF16 三分量方案为 99.58 ms，FP16 双分量方案为 95.94 ms。两种方案的端点 logits 相对 L2 分别为 20.215% 和 30.315%。[拆分激活投影基准](benchmark_results/inkling2_mini/wide_attention_projection.json)
+
+CUDA 注意力在写入 head 布局时完成 Q/relative 裁剪，并将输出布局转换与 sigmoid 门控合并。512-token 受控预填充中，packed 路径为 231.35→226.07 ms，混合原生原型为 112.86→107.97 ms。真实权重逐位对照覆盖 8,192 位置缩放边界。[注意力投影融合基准](benchmark_results/inkling2_mini/fused_attention_projection.json)
+
 官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 
 ## Flint：原生推理与权重量化

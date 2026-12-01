@@ -176,15 +176,20 @@ end
 @inline _inkling2_norm_factor(::Val{:clip}, sum_squares, rows, threshold) =
     min(1f0, threshold / (sqrt(sum_squares) + 1f-6))
 
-@inline function _inkling2_normalize_column!(output, output_offset, input, input_offset, weight, parameter, mode)
-    rows = size(input, 1)
+@inline _inkling2_apply_token_scale(value, ::Nothing) = value
+@inline _inkling2_apply_token_scale(value, scale) = value * scale
+
+@inline function _inkling2_normalize_column!(
+        output, output_offset, input, input_offset, weight, parameter, mode,
+        rows=size(input, 1), weight_offset=input_offset, token_scale=nothing,
+    )
     thread = CUDA.threadIdx().x
     stride = CUDA.blockDim().x
     sum_squares = 0f0
     row = thread
     while row <= rows
         index = input_offset + row
-        @inbounds value = _inkling2_norm_input(mode, input[index], weight, index)
+        @inbounds value = _inkling2_norm_input(mode, input[index], weight, weight_offset+row)
         sum_squares += value * value
         row += stride
     end
@@ -193,8 +198,9 @@ end
     row = thread
     while row <= rows
         index = input_offset + row
-        @inbounds value = _inkling2_norm_input(mode, input[index], weight, index)
-        @inbounds output[output_offset+row] = _inkling2_norm_output(mode, value, factor, weight, index)
+        @inbounds value = _inkling2_norm_input(mode, input[index], weight, weight_offset+row)
+        normalized = _inkling2_norm_output(mode, value, factor, weight, weight_offset+row)
+        @inbounds output[output_offset+row] = _inkling2_apply_token_scale(normalized, token_scale)
         row += stride
     end
     return
@@ -330,6 +336,67 @@ LifeAI._inkling2_rms(input::CUDA.CuArray{Float32}, eps, weight::_Inkling2Normali
 
 LifeAI._inkling2_clip(input::CUDA.CuArray{Float32}, threshold, weight::_Inkling2NormalizationWeight=1f0) =
     _inkling2_normalize(input, weight, threshold, Val(:clip))
+
+@inline _inkling2_projection_scale(::Nothing, token) = nothing
+@inline _inkling2_projection_scale(tau, token) = @inbounds tau[token]
+
+function _inkling2_projected_clip_kernel!(output, projected, first_row, weight, threshold, tau)
+    rows, tokens, heads = size(output)
+    column = CUDA.blockIdx().x - 1
+    head, token = divrem(column, tokens)
+    input_offset = token * size(projected, 1) + first_row + head * rows
+    weight_offset = (token * heads + head) * rows
+    _inkling2_normalize_column!(output, column * rows, projected, input_offset, weight, threshold,
+        Val(:clip), rows, weight_offset, _inkling2_projection_scale(tau, token+1))
+    return
+end
+
+function _inkling2_projected_clip(projected, first_row, rows, heads, weight, threshold, tau)
+    tokens = size(projected, 2)
+    output = similar(projected, rows, tokens, heads)
+    CUDA.@cuda threads=_inkling2_reduction_threads(rows) blocks=(tokens * heads) _inkling2_projected_clip_kernel!(
+        output, projected, first_row, weight, Float32(threshold), tau)
+    return output
+end
+
+function LifeAI._inkling2_projected_q_rel(projected::CUDA.CuMatrix{Float32}, attn, c, d, heads, tau)
+    tokens = size(projected, 2)
+    if tokens <= 1 || !(attn.l2q isa _Inkling2NormalizationWeight &&
+            attn.l2rel isa _Inkling2NormalizationWeight &&
+            (tau === nothing || (tau isa CUDA.CuVector{Float32} && length(tau) == tokens)))
+        return invoke(LifeAI._inkling2_projected_q_rel, Tuple{Any,Any,Any,Any,Any,Any},
+            projected, attn, c, d, heads, tau)
+    end
+    q = _inkling2_projected_clip(projected, 0, d, heads, attn.l2q, c.qk_clip, tau)
+    rel = _inkling2_projected_clip(projected, d * heads, c.relative_dim, heads, attn.l2rel, c.relative_clip, tau)
+    return q, rel
+end
+
+function _inkling2_attention_output_kernel!(out, context, projected, gate_offset, d, tokens)
+    index = (CUDA.blockIdx().x - 1) * CUDA.blockDim().x + CUDA.threadIdx().x
+    if index <= length(out)
+        token, feature = divrem(index - 1, size(out, 1))
+        head, row = divrem(feature, d)
+        @inbounds gate = LifeAI._inkling2_sigmoid(projected[gate_offset+feature+1, token+1])
+        @inbounds out[index] = context[(head*tokens+token)*d+row+1] * gate
+    end
+    return
+end
+
+function LifeAI._inkling2_projected_attention_output(
+        context::CUDA.CuArray{Float32,3}, projected::CUDA.CuMatrix{Float32},
+        gate_rows::UnitRange{Int}, d, heads,
+    )
+    tokens = size(projected, 2)
+    if tokens <= 1
+        return invoke(LifeAI._inkling2_projected_attention_output, Tuple{Any,Any,Any,Any,Any},
+            context, projected, gate_rows, d, heads)
+    end
+    out = similar(projected, d * heads, tokens)
+    CUDA.@cuda threads=256 blocks=cld(length(out), 256) _inkling2_attention_output_kernel!(
+        out, context, projected, first(gate_rows)-1, d, tokens)
+    return out
+end
 
 @inline function _inkling2_conv_value(x, history, row, position, taps)
     if position > 0

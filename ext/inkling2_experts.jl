@@ -86,16 +86,16 @@ end
         high = input[2i, column]
         block = (i-1) ÷ Int32(8) + Int32(1)
         code = packed[i, row, expert]
-        scale = LifeAI._nvfp4_decode_e4m3(scales[block, row, expert])
-        w_low = (LifeAI._nvfp4_decode_e2m1(code & 0x0f) * scale) * factor
-        w_high = (LifeAI._nvfp4_decode_e2m1(code >> 4) * scale) * factor
+        scale = _inkling2_cuda_decode_e4m3(scales[block, row, expert])
+        w_low = (_inkling2_cuda_decode_e2m1(code & 0x0f) * scale) * factor
+        w_high = (_inkling2_cuda_decode_e2m1(code >> 4) * scale) * factor
         gate = muladd(low, w_low, gate)
         gate = muladd(high, w_high, gate)
         if Gated
             code_up = packed[i, row+1, expert]
-            scale_up = LifeAI._nvfp4_decode_e4m3(scales[block, row+1, expert])
-            u_low = (LifeAI._nvfp4_decode_e2m1(code_up & 0x0f) * scale_up) * factor
-            u_high = (LifeAI._nvfp4_decode_e2m1(code_up >> 4) * scale_up) * factor
+            scale_up = _inkling2_cuda_decode_e4m3(scales[block, row+1, expert])
+            u_low = (_inkling2_cuda_decode_e2m1(code_up & 0x0f) * scale_up) * factor
+            u_high = (_inkling2_cuda_decode_e2m1(code_up >> 4) * scale_up) * factor
             up = muladd(low, u_low, up)
             up = muladd(high, u_high, up)
         end
@@ -112,10 +112,10 @@ end
     @inbounds while i <= size(packed, 1)
         x = input[i, column]
         block = (i-1) ÷ Int32(32) + Int32(1)
-        w = LifeAI._inkling2_mxfp8_value(packed[i, row, expert], scales[block, row, expert])
+        w = _inkling2_cuda_decode_mxfp8(packed[i, row, expert], scales[block, row, expert])
         gate = muladd(x, w, gate)
         if Gated
-            u = LifeAI._inkling2_mxfp8_value(packed[i, row+1, expert], scales[block, row+1, expert])
+            u = _inkling2_cuda_decode_mxfp8(packed[i, row+1, expert], scales[block, row+1, expert])
             up = muladd(x, u, up)
         end
         i += Int32(32)
@@ -471,7 +471,7 @@ end
 # E2M1 and the serialized unsigned E4M3 magnitude are exact binary
 # fractions. Construct Float32 bits directly before doing the same scale
 # multiplications and BF16 rounding as the reference.
-@inline function _inkling2_stage_e2m1(code)
+@inline function _inkling2_cuda_decode_e2m1(code)
     bits = UInt32(code)
     exponent = (bits >> 1) & UInt32(3)
     fraction = bits & UInt32(1)
@@ -480,7 +480,7 @@ end
     return reinterpret(Float32, magnitude | ((bits & UInt32(8)) << 28))
 end
 
-@inline function _inkling2_stage_e4m3(code)
+@inline function _inkling2_cuda_decode_e4m3(code)
     bits = UInt32(code)
     exponent = bits >> 3
     fraction = bits & UInt32(7)
@@ -488,12 +488,15 @@ end
         reinterpret(Float32, ((exponent + UInt32(120)) << 23) | (fraction << 20))
 end
 
-@inline function _inkling2_stage_mxfp8(code, scale)
+@inline function _inkling2_cuda_decode_mxfp8(code, scale)
     magnitude = code & 0x7f
     magnitude == 0x7f && return NaN32
-    value = _inkling2_stage_e4m3(magnitude) * scale
+    value = _inkling2_cuda_decode_e4m3(magnitude) * scale
     return iszero(code & 0x80) ? value : -value
 end
+
+@inline _inkling2_cuda_decode_mxfp8(code, scale::UInt8) =
+    _inkling2_cuda_decode_mxfp8(code, exp2(Float32(scale) - 127f0))
 
 @inline function _inkling2_stage_pair(low, high)
     a = UInt32(reinterpret(UInt16, BFloat16(low)))
@@ -522,12 +525,12 @@ function _inkling2_stage_active_kernel!(staged, packed, scales, factors, active,
             scale_code = scales[scale_base + ((offset - 1) >> 4) + 1]
             exponent = UInt32(scale_code)
             scale = reinterpret(Float32, iszero(exponent) ? UInt32(0x00400000) : exponent << 23)
-            low = _inkling2_stage_mxfp8(UInt8(code & 0xff), scale)
-            high = _inkling2_stage_mxfp8(UInt8(code >> 8), scale)
+            low = _inkling2_cuda_decode_mxfp8(UInt8(code & 0xff), scale)
+            high = _inkling2_cuda_decode_mxfp8(UInt8(code >> 8), scale)
         else
-            scale = _inkling2_stage_e4m3(scales[scale_base + ((offset - 1) >> 3) + 1])
-            low = (_inkling2_stage_e2m1(code & 0x0f) * scale) * factor
-            high = (_inkling2_stage_e2m1(code >> 4) * scale) * factor
+            scale = _inkling2_cuda_decode_e4m3(scales[scale_base + ((offset - 1) >> 3) + 1])
+            low = (_inkling2_cuda_decode_e2m1(code & 0x0f) * scale) * factor
+            high = (_inkling2_cuda_decode_e2m1(code >> 4) * scale) * factor
         end
         output_pairs[destination + offset] = _inkling2_stage_pair(low, high)
         offset += stride
@@ -540,8 +543,8 @@ const _Inkling2BFloat16x8 = NTuple{4,VecElement{UInt32}}
 @inline function _inkling2_stage_four_pairs(word, scale, factor)
     return ntuple(Val(4)) do index
         byte = (word >> ((index - 1) * 8)) & UInt32(0xff)
-        low = (_inkling2_stage_e2m1(byte & UInt32(0x0f)) * scale) * factor
-        high = (_inkling2_stage_e2m1(byte >> 4) * scale) * factor
+        low = (_inkling2_cuda_decode_e2m1(byte & UInt32(0x0f)) * scale) * factor
+        high = (_inkling2_cuda_decode_e2m1(byte >> 4) * scale) * factor
         VecElement(_inkling2_stage_pair(low, high))
     end
 end
@@ -560,7 +563,7 @@ function _inkling2_stage_nvfp4_kernel!(staged, packed, scales, factors, active, 
     stride = CUDA.blockDim().x * CUDA.gridDim().x
     @inbounds while offset <= items
         word = words[source + offset]
-        scale = _inkling2_stage_e4m3(scales[source + offset])
+        scale = _inkling2_cuda_decode_e4m3(scales[source + offset])
         # The two stores cover one scale block in the original nibble order.
         vector = 2 * (destination + offset)
         unsafe_store!(vectors, _inkling2_stage_four_pairs(word % UInt32, scale, factor), vector - 1, Val(16))

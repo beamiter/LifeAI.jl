@@ -1,0 +1,222 @@
+{
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "base_commit": "751bc589a661d55ca5947a53e269cb77f3351553",
+  "sources": {
+    "ext/inkling2_experts.jl": "e0ed2ab9af7b4200fc7b20ff3bda069ae13d295d",
+    "ext/inkling2_resident.jl": "cbf28bde7a38ea7cde3ce58a98ff21dc7c9f31d6",
+    "ext/inkling2_attention.jl": "bbf72b0a068484bc74b57ee3c2374b1dfbd83edd",
+    "src/models/inkling2_mini.jl": "9084ba3f9f6c8c571323d551636462c0bf52f429"
+  },
+  "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+  "julia": "1.12.6",
+  "cuda_jl": "6.2.1",
+  "protocol": {
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "profile_driver_sha256": "069ca049f9e57403a4f72c156a9580c25600dee1783651863b64f39c9f7bdb8a",
+    "profiling_reference": "https://cuda.juliagpu.org/v6.2/development/profiling/",
+    "timing": "Real checkpoint, canonical fixed IDs, fresh single-request cache. Five unprofiled warmed forwards followed by one CUPTI trace per input and GC condition. The clean condition calls full GC before timing. The default condition uses natural GC.",
+    "trace": "Crop CUPTI activity between the context synchronization markers installed by CUDA.jl. Kernel totals group demangled kernel names on the single stream; the trace wall time is a separate diagnostic. Logit fingerprints agree within each context with both GC settings and the unprofiled forwards."
+  },
+  "cases": [
+    {
+      "prompt_tokens": 32,
+      "gc_before_prefill": true,
+      "measurements": [
+        {
+          "elapsed": 0.12864667,
+          "gc_s": 0.0
+        },
+        {
+          "elapsed": 0.129025801,
+          "gc_s": 0.0
+        },
+        {
+          "elapsed": 0.128505459,
+          "gc_s": 0.0
+        },
+        {
+          "elapsed": 0.129620393,
+          "gc_s": 0.0
+        },
+        {
+          "elapsed": 0.128786181,
+          "gc_s": 0.0
+        }
+      ],
+      "host_events": 123852,
+      "gpu_events": 6546,
+      "logit_sha256": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+      "untimed_trace_file_sha256": "09d4610624818f769697bf87cb604c212308ec67cb925019459def4257b806ec",
+      "unprofiled_wall_median_s": 0.128786181,
+      "unprofiled_julia_gc_median_s": 0.0,
+      "trace_wall_s": 0.1406106948852539,
+      "trace_kernel_busy_union_s": 0.11157941818237305,
+      "kernel_sums_s": {
+        "other": 0.02159404754638672,
+        "nvfp4_weight_expansion": 0.047927141189575195,
+        "bf16_grouped_expert_gemm": 0.03745007514953613,
+        "mxfp8_weight_expansion": 0.004608154296875
+      },
+      "kernel_launch_counts": {
+        "other": 3700,
+        "nvfp4_weight_expansion": 88,
+        "bf16_grouped_expert_gemm": 96,
+        "mxfp8_weight_expansion": 8
+      },
+      "trace_stream_ids": [
+        13
+      ]
+    },
+    {
+      "prompt_tokens": 32,
+      "gc_before_prefill": false,
+      "measurements": [
+        {
+          "elapsed": 0.133635665,
+          "gc_s": 0.0
+        },
+        {
+          "elapsed": 0.131017228,
+          "gc_s": 0.0
+        },
+        {
+          "elapsed": 0.1287944,
+          "gc_s": 0.0
+        },
+        {
+          "elapsed": 0.12856768,
+          "gc_s": 0.0
+        },
+        {
+          "elapsed": 0.12846,
+          "gc_s": 0.0
+        }
+      ],
+      "host_events": 123900,
+      "gpu_events": 6546,
+      "logit_sha256": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+      "untimed_trace_file_sha256": "f3a59322298ce43ef750c5bceeebf01a42b684c746e53a607243022a770e2f25",
+      "unprofiled_wall_median_s": 0.1287944,
+      "unprofiled_julia_gc_median_s": 0.0,
+      "trace_wall_s": 0.13344907760620117,
+      "trace_kernel_busy_union_s": 0.11145734786987305,
+      "kernel_sums_s": {
+        "other": 0.021593570709228516,
+        "nvfp4_weight_expansion": 0.047954559326171875,
+        "bf16_grouped_expert_gemm": 0.03728795051574707,
+        "mxfp8_weight_expansion": 0.004621267318725586
+      },
+      "kernel_launch_counts": {
+        "other": 3700,
+        "nvfp4_weight_expansion": 88,
+        "bf16_grouped_expert_gemm": 96,
+        "mxfp8_weight_expansion": 8
+      },
+      "trace_stream_ids": [
+        13
+      ]
+    },
+    {
+      "prompt_tokens": 512,
+      "gc_before_prefill": true,
+      "measurements": [
+        {
+          "elapsed": 0.23478507,
+          "gc_s": 0.00639122
+        },
+        {
+          "elapsed": 0.232275302,
+          "gc_s": 0.00655066
+        },
+        {
+          "elapsed": 0.230580597,
+          "gc_s": 0.006124929
+        },
+        {
+          "elapsed": 0.2317642,
+          "gc_s": 0.007531333
+        },
+        {
+          "elapsed": 0.237728319,
+          "gc_s": 0.010297441
+        }
+      ],
+      "host_events": 162928,
+      "gpu_events": 6484,
+      "logit_sha256": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+      "untimed_trace_file_sha256": "1ee172dbc9b4130a1396fa5e3f4c70f81edda69aac79ea6b957219c363035084",
+      "unprofiled_wall_median_s": 0.232275302,
+      "unprofiled_julia_gc_median_s": 0.00655066,
+      "trace_wall_s": 0.24399685859680176,
+      "trace_kernel_busy_union_s": 0.21485447883605957,
+      "kernel_sums_s": {
+        "other": 0.08414888381958008,
+        "nvfp4_weight_expansion": 0.048069000244140625,
+        "bf16_grouped_expert_gemm": 0.07289004325866699,
+        "mxfp8_weight_expansion": 0.009746551513671875
+      },
+      "kernel_launch_counts": {
+        "other": 3686,
+        "nvfp4_weight_expansion": 88,
+        "bf16_grouped_expert_gemm": 96,
+        "mxfp8_weight_expansion": 8
+      },
+      "trace_stream_ids": [
+        13
+      ]
+    },
+    {
+      "prompt_tokens": 512,
+      "gc_before_prefill": false,
+      "measurements": [
+        {
+          "elapsed": 0.309301461,
+          "gc_s": 0.069179465
+        },
+        {
+          "elapsed": 0.262540556,
+          "gc_s": 0.026580143
+        },
+        {
+          "elapsed": 0.274499153,
+          "gc_s": 0.032503012
+        },
+        {
+          "elapsed": 0.269051656,
+          "gc_s": 0.028351978
+        },
+        {
+          "elapsed": 0.29570949,
+          "gc_s": 0.054271308
+        }
+      ],
+      "host_events": 166222,
+      "gpu_events": 6484,
+      "logit_sha256": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+      "untimed_trace_file_sha256": "fb8889d19a76638170f4605ab707019c900d5320d85a5da2fb0ac8f9b0a60681",
+      "unprofiled_wall_median_s": 0.274499153,
+      "unprofiled_julia_gc_median_s": 0.032503012,
+      "trace_wall_s": 0.27731752395629883,
+      "trace_kernel_busy_union_s": 0.21862506866455078,
+      "kernel_sums_s": {
+        "other": 0.0841515064239502,
+        "nvfp4_weight_expansion": 0.05191850662231445,
+        "bf16_grouped_expert_gemm": 0.07281661033630371,
+        "mxfp8_weight_expansion": 0.009738445281982422
+      },
+      "kernel_launch_counts": {
+        "other": 3686,
+        "nvfp4_weight_expansion": 88,
+        "bf16_grouped_expert_gemm": 96,
+        "mxfp8_weight_expansion": 8
+      },
+      "trace_stream_ids": [
+        13
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1395 @@
+{
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "base_commit": "751bc589a661d55ca5947a53e269cb77f3351553",
+  "working_blobs": {
+    "src/models/inkling2_mini.jl": "a04b4b0cff8a0580ed55b466dd4e1a03690021c2",
+    "ext/inkling2_attention.jl": "b0c4812700b67d62a5d80df64706de0ef33f1225",
+    "ext/inkling2_experts.jl": "e0ed2ab9af7b4200fc7b20ff3bda069ae13d295d",
+    "ext/inkling2_resident.jl": "cbf28bde7a38ea7cde3ce58a98ff21dc7c9f31d6",
+    "test/test_inkling2_mini.jl": "5b4fb71a57575f38fcff2a4744d63aab79d52fca"
+  },
+  "environment": {
+    "gpu": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "cublas": "12.9.1"
+  },
+  "protocol": {
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "experiment_driver_sha256": "1d71405f70e9653abed49eb3a976732e39872287eb78a23888d2c828d9dbe195",
+    "timing": "Warm single process on the same device, same weights, same IDs, and one Julia thread with blocking CUDA synchronization. Compare four modes separately on both backends. Four ordered interleaved trials per variant and GC setting. A fresh cache for each run. GPU allocation totals are deltas of CUDA.jl allocation counters.",
+    "candidate": "Q and relative projection rows are clipped with their original reduction tree while being copied directly into head-major layout. The optional token scale is applied after clipping. Output context is copied into dense token columns and multiplied by its pre-existing projected sigmoid gate in one kernel.",
+    "baseline": "Call the generic Q/relative and output-gate helpers, which use the CUDA normalization and the existing indexed slice, broadcast and permutation path. Dense GEMMs, expert dispatch and accumulation order are identical within each backend.",
+    "parity": "GPU mode on/off compares SHA-256 over raw Float32 arrays. All positions at 32 and 128 tokens, chunk endpoints at 512 and 1061, all 16 forced decode steps. The packed 8227-token case includes an uneven chunk beginning at position 8191 to straddle the log floor.",
+    "profiling": "CUPTI device kernel counts and demangled named groups for 512 tokens on the native mixed GPU-route backend. Profiling is separate from timed samples.",
+    "tests": "The standard four-thread LifeAI CPU/CUDA Inkling suite, with 75 direct attention epilogue checks including exact existing CUDA behavior, CPU oracle, grouped layouts and source immutability.",
+    "raw_run": "<BENCHMARK_ROOT>/prefill-attention-layout.6htTZd3Q"
+  },
+  "cpu_cuda_checks_passed": 2584,
+  "direct_new_checks": 75,
+  "timing_512": [
+    {
+      "backend": "packed",
+      "prefill_fingerprint": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+      "variants": {
+        "unfused": {
+          "gc_before_prefill": {
+            "median_runtime_s": 0.2313485125,
+            "median_cuda_allocated_bytes": 33349340243.0,
+            "median_cuda_allocations": 4837.0,
+            "median_julia_gc_s": 0.009472275499999998,
+            "samples": [
+              {
+                "native": false,
+                "mode": 0,
+                "clean": true,
+                "runtime_s": 0.226017083,
+                "allocated_bytes": 33349340243,
+                "allocations": 4837,
+                "gc_s": 0.003293748,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 0,
+                "clean": true,
+                "runtime_s": 0.231411998,
+                "allocated_bytes": 33349340243,
+                "allocations": 4837,
+                "gc_s": 0.009189204,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 0,
+                "clean": true,
+                "runtime_s": 0.231285027,
+                "allocated_bytes": 33349340243,
+                "allocations": 4837,
+                "gc_s": 0.009882829,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 0,
+                "clean": true,
+                "runtime_s": 0.231546298,
+                "allocated_bytes": 33349340243,
+                "allocations": 4837,
+                "gc_s": 0.009755347,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              }
+            ]
+          },
+          "default_gc": {
+            "median_runtime_s": 0.2396561055,
+            "median_cuda_allocated_bytes": 30971169875.0,
+            "median_cuda_allocations": 4834.5,
+            "median_julia_gc_s": 0.01055649,
+            "samples": [
+              {
+                "native": false,
+                "mode": 0,
+                "clean": false,
+                "runtime_s": 0.235882241,
+                "allocated_bytes": 31310908499,
+                "allocations": 4835,
+                "gc_s": 0.009170786,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 0,
+                "clean": false,
+                "runtime_s": 0.239937411,
+                "allocated_bytes": 31310908499,
+                "allocations": 4835,
+                "gc_s": 0.010610201,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 0,
+                "clean": false,
+                "runtime_s": 0.2393748,
+                "allocated_bytes": 30631431251,
+                "allocations": 4834,
+                "gc_s": 0.010721469,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 0,
+                "clean": false,
+                "runtime_s": 0.240205783,
+                "allocated_bytes": 29951954003,
+                "allocations": 4833,
+                "gc_s": 0.010502779,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              }
+            ]
+          }
+        },
+        "q_relative": {
+          "gc_before_prefill": {
+            "median_runtime_s": 0.22847699500000002,
+            "median_cuda_allocated_bytes": 32669862995.0,
+            "median_cuda_allocations": 4645.0,
+            "median_julia_gc_s": 0.009783687499999999,
+            "samples": [
+              {
+                "native": false,
+                "mode": 1,
+                "clean": true,
+                "runtime_s": 0.223356566,
+                "allocated_bytes": 32669862995,
+                "allocations": 4645,
+                "gc_s": 0.004565653,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 1,
+                "clean": true,
+                "runtime_s": 0.230283905,
+                "allocated_bytes": 32669862995,
+                "allocations": 4645,
+                "gc_s": 0.010379637,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 1,
+                "clean": true,
+                "runtime_s": 0.229672013,
+                "allocated_bytes": 32669862995,
+                "allocations": 4645,
+                "gc_s": 0.010218728,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 1,
+                "clean": true,
+                "runtime_s": 0.227281977,
+                "allocated_bytes": 32669862995,
+                "allocations": 4645,
+                "gc_s": 0.009348647,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              }
+            ]
+          },
+          "default_gc": {
+            "median_runtime_s": 0.234787762,
+            "median_cuda_allocated_bytes": 29951954003.0,
+            "median_cuda_allocations": 4642.0,
+            "median_julia_gc_s": 0.0101006935,
+            "samples": [
+              {
+                "native": false,
+                "mode": 1,
+                "clean": false,
+                "runtime_s": 0.231835239,
+                "allocated_bytes": 30631431251,
+                "allocations": 4643,
+                "gc_s": 0.009052176,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 1,
+                "clean": false,
+                "runtime_s": 0.233668244,
+                "allocated_bytes": 29951954003,
+                "allocations": 4642,
+                "gc_s": 0.009457199,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 1,
+                "clean": false,
+                "runtime_s": 0.23590728,
+                "allocated_bytes": 29951954003,
+                "allocations": 4642,
+                "gc_s": 0.010744188,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 1,
+                "clean": false,
+                "runtime_s": 0.238348107,
+                "allocated_bytes": 29272476755,
+                "allocations": 4641,
+                "gc_s": 0.011218941,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              }
+            ]
+          }
+        },
+        "output_gate": {
+          "gc_before_prefill": {
+            "median_runtime_s": 0.230265805,
+            "median_cuda_allocated_bytes": 32745360467.0,
+            "median_cuda_allocations": 4741.0,
+            "median_julia_gc_s": 0.0099926175,
+            "samples": [
+              {
+                "native": false,
+                "mode": 2,
+                "clean": true,
+                "runtime_s": 0.227875938,
+                "allocated_bytes": 32745360467,
+                "allocations": 4741,
+                "gc_s": 0.005676834,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 2,
+                "clean": true,
+                "runtime_s": 0.229271742,
+                "allocated_bytes": 32745360467,
+                "allocations": 4741,
+                "gc_s": 0.010103378,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 2,
+                "clean": true,
+                "runtime_s": 0.231259868,
+                "allocated_bytes": 32745360467,
+                "allocations": 4741,
+                "gc_s": 0.009881857,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 2,
+                "clean": true,
+                "runtime_s": 0.233066702,
+                "allocated_bytes": 32745360467,
+                "allocations": 4741,
+                "gc_s": 0.010449268,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              }
+            ]
+          },
+          "default_gc": {
+            "median_runtime_s": 0.2367682475,
+            "median_cuda_allocated_bytes": 30027451475.0,
+            "median_cuda_allocations": 4738.0,
+            "median_julia_gc_s": 0.0094183605,
+            "samples": [
+              {
+                "native": false,
+                "mode": 2,
+                "clean": false,
+                "runtime_s": 0.2357375,
+                "allocated_bytes": 30027451475,
+                "allocations": 4738,
+                "gc_s": 0.009154404,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 2,
+                "clean": false,
+                "runtime_s": 0.238769348,
+                "allocated_bytes": 30027451475,
+                "allocations": 4738,
+                "gc_s": 0.010393799,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 2,
+                "clean": false,
+                "runtime_s": 0.236461932,
+                "allocated_bytes": 30027451475,
+                "allocations": 4738,
+                "gc_s": 0.009505976,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 2,
+                "clean": false,
+                "runtime_s": 0.237074563,
+                "allocated_bytes": 30027451475,
+                "allocations": 4738,
+                "gc_s": 0.009330745,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              }
+            ]
+          }
+        },
+        "fused": {
+          "gc_before_prefill": {
+            "median_runtime_s": 0.2260664385,
+            "median_cuda_allocated_bytes": 32065883219.0,
+            "median_cuda_allocations": 4549.0,
+            "median_julia_gc_s": 0.0089194935,
+            "samples": [
+              {
+                "native": false,
+                "mode": 3,
+                "clean": true,
+                "runtime_s": 0.225562612,
+                "allocated_bytes": 32065883219,
+                "allocations": 4549,
+                "gc_s": 0.008344223,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 3,
+                "clean": true,
+                "runtime_s": 0.226570265,
+                "allocated_bytes": 32065883219,
+                "allocations": 4549,
+                "gc_s": 0.008711023,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 3,
+                "clean": true,
+                "runtime_s": 0.225316081,
+                "allocated_bytes": 32065883219,
+                "allocations": 4549,
+                "gc_s": 0.009127964,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 3,
+                "clean": true,
+                "runtime_s": 0.227464857,
+                "allocated_bytes": 32065883219,
+                "allocations": 4549,
+                "gc_s": 0.009534396,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              }
+            ]
+          },
+          "default_gc": {
+            "median_runtime_s": 0.23575416,
+            "median_cuda_allocated_bytes": 29008235603.0,
+            "median_cuda_allocations": 4545.5,
+            "median_julia_gc_s": 0.009708192000000001,
+            "samples": [
+              {
+                "native": false,
+                "mode": 3,
+                "clean": false,
+                "runtime_s": 0.231225717,
+                "allocated_bytes": 30027451475,
+                "allocations": 4547,
+                "gc_s": 0.009064555,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 3,
+                "clean": false,
+                "runtime_s": 0.233907205,
+                "allocated_bytes": 29347974227,
+                "allocations": 4546,
+                "gc_s": 0.009408456,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 3,
+                "clean": false,
+                "runtime_s": 0.238507008,
+                "allocated_bytes": 28668496979,
+                "allocations": 4545,
+                "gc_s": 0.010142218,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              },
+              {
+                "native": false,
+                "mode": 3,
+                "clean": false,
+                "runtime_s": 0.237601115,
+                "allocated_bytes": 28668496979,
+                "allocations": 4545,
+                "gc_s": 0.010007928,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 0,
+                "mxfp8_calls": 0,
+                "route_calls": 0
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "backend": "native_mixed_gpu_route",
+      "prefill_fingerprint": "22171df693fb46ff57d2b8770b9c3fb87383f8d7908a71bd982d858542d9695e",
+      "variants": {
+        "unfused": {
+          "gc_before_prefill": {
+            "median_runtime_s": 0.1128552705,
+            "median_cuda_allocated_bytes": 9991405139.0,
+            "median_cuda_allocations": 4806.0,
+            "median_julia_gc_s": 0.0,
+            "samples": [
+              {
+                "native": true,
+                "mode": 0,
+                "clean": true,
+                "runtime_s": 0.11281276,
+                "allocated_bytes": 9991405139,
+                "allocations": 4806,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 0,
+                "clean": true,
+                "runtime_s": 0.112764321,
+                "allocated_bytes": 9991405139,
+                "allocations": 4806,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 0,
+                "clean": true,
+                "runtime_s": 0.112948201,
+                "allocated_bytes": 9991405139,
+                "allocations": 4806,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 0,
+                "clean": true,
+                "runtime_s": 0.112897781,
+                "allocated_bytes": 9991405139,
+                "allocations": 4806,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              }
+            ]
+          },
+          "default_gc": {
+            "median_runtime_s": 0.1215506,
+            "median_cuda_allocated_bytes": 9991405139.0,
+            "median_cuda_allocations": 4806.0,
+            "median_julia_gc_s": 0.004302162,
+            "samples": [
+              {
+                "native": true,
+                "mode": 0,
+                "clean": false,
+                "runtime_s": 0.112328549,
+                "allocated_bytes": 9991405139,
+                "allocations": 4806,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 0,
+                "clean": false,
+                "runtime_s": 0.12330774,
+                "allocated_bytes": 9991405139,
+                "allocations": 4806,
+                "gc_s": 0.005237255,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 0,
+                "clean": false,
+                "runtime_s": 0.121324855,
+                "allocated_bytes": 9991405139,
+                "allocations": 4806,
+                "gc_s": 0.004311902,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 0,
+                "clean": false,
+                "runtime_s": 0.121776345,
+                "allocated_bytes": 9991405139,
+                "allocations": 4806,
+                "gc_s": 0.004292422,
+                "qrel_calls": 0,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              }
+            ]
+          }
+        },
+        "q_relative": {
+          "gc_before_prefill": {
+            "median_runtime_s": 0.1088116495,
+            "median_cuda_allocated_bytes": 9311927891.0,
+            "median_cuda_allocations": 4614.0,
+            "median_julia_gc_s": 0.0,
+            "samples": [
+              {
+                "native": true,
+                "mode": 1,
+                "clean": true,
+                "runtime_s": 0.10902158,
+                "allocated_bytes": 9311927891,
+                "allocations": 4614,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 1,
+                "clean": true,
+                "runtime_s": 0.10889445,
+                "allocated_bytes": 9311927891,
+                "allocations": 4614,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 1,
+                "clean": true,
+                "runtime_s": 0.10866205,
+                "allocated_bytes": 9311927891,
+                "allocations": 4614,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 1,
+                "clean": true,
+                "runtime_s": 0.108728849,
+                "allocated_bytes": 9311927891,
+                "allocations": 4614,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              }
+            ]
+          },
+          "default_gc": {
+            "median_runtime_s": 0.118356446,
+            "median_cuda_allocated_bytes": 9311927891.0,
+            "median_cuda_allocations": 4614.0,
+            "median_julia_gc_s": 0.0043096969999999995,
+            "samples": [
+              {
+                "native": true,
+                "mode": 1,
+                "clean": false,
+                "runtime_s": 0.120066721,
+                "allocated_bytes": 9311927891,
+                "allocations": 4614,
+                "gc_s": 0.004430642,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 1,
+                "clean": false,
+                "runtime_s": 0.118690897,
+                "allocated_bytes": 9311927891,
+                "allocations": 4614,
+                "gc_s": 0.004560893,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 1,
+                "clean": false,
+                "runtime_s": 0.10852489,
+                "allocated_bytes": 9311927891,
+                "allocations": 4614,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 1,
+                "clean": false,
+                "runtime_s": 0.118021995,
+                "allocated_bytes": 9311927891,
+                "allocations": 4614,
+                "gc_s": 0.004188752,
+                "qrel_calls": 48,
+                "out_calls": 0,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              }
+            ]
+          }
+        },
+        "output_gate": {
+          "gc_before_prefill": {
+            "median_runtime_s": 0.111692913,
+            "median_cuda_allocated_bytes": 9387425363.0,
+            "median_cuda_allocations": 4710.0,
+            "median_julia_gc_s": 0.0,
+            "samples": [
+              {
+                "native": true,
+                "mode": 2,
+                "clean": true,
+                "runtime_s": 0.111698848,
+                "allocated_bytes": 9387425363,
+                "allocations": 4710,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 2,
+                "clean": true,
+                "runtime_s": 0.111751198,
+                "allocated_bytes": 9387425363,
+                "allocations": 4710,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 2,
+                "clean": true,
+                "runtime_s": 0.111490597,
+                "allocated_bytes": 9387425363,
+                "allocations": 4710,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 2,
+                "clean": true,
+                "runtime_s": 0.111686978,
+                "allocated_bytes": 9387425363,
+                "allocations": 4710,
+                "gc_s": 0.0,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              }
+            ]
+          },
+          "default_gc": {
+            "median_runtime_s": 0.121243979,
+            "median_cuda_allocated_bytes": 9387425363.0,
+            "median_cuda_allocations": 4710.0,
+            "median_julia_gc_s": 0.0042919765,
+            "samples": [
+              {
+                "native": true,
+                "mode": 2,
+                "clean": false,
+                "runtime_s": 0.119966561,
+                "allocated_bytes": 9387425363,
+                "allocations": 4710,
+                "gc_s": 0.004200181,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 2,
+                "clean": false,
+                "runtime_s": 0.121940576,
+                "allocated_bytes": 9387425363,
+                "allocations": 4710,
+                "gc_s": 0.004002231,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 2,
+                "clean": false,
+                "runtime_s": 0.122669368,
+                "allocated_bytes": 9387425363,
+                "allocations": 4710,
+                "gc_s": 0.005026244,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 2,
+                "clean": false,
+                "runtime_s": 0.120547382,
+                "allocated_bytes": 9387425363,
+                "allocations": 4710,
+                "gc_s": 0.004383772,
+                "qrel_calls": 0,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              }
+            ]
+          }
+        },
+        "fused": {
+          "gc_before_prefill": {
+            "median_runtime_s": 0.1079663325,
+            "median_cuda_allocated_bytes": 8707948115.0,
+            "median_cuda_allocations": 4518.0,
+            "median_julia_gc_s": 0.0,
+            "samples": [
+              {
+                "native": true,
+                "mode": 3,
+                "clean": true,
+                "runtime_s": 0.108037608,
+                "allocated_bytes": 8707948115,
+                "allocations": 4518,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 3,
+                "clean": true,
+                "runtime_s": 0.107895057,
+                "allocated_bytes": 8707948115,
+                "allocations": 4518,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 3,
+                "clean": true,
+                "runtime_s": 0.108356708,
+                "allocated_bytes": 8707948115,
+                "allocations": 4518,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 3,
+                "clean": true,
+                "runtime_s": 0.107372466,
+                "allocated_bytes": 8707948115,
+                "allocations": 4518,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              }
+            ]
+          },
+          "default_gc": {
+            "median_runtime_s": 0.1127549715,
+            "median_cuda_allocated_bytes": 8707948115.0,
+            "median_cuda_allocations": 4518.0,
+            "median_julia_gc_s": 0.0027055225,
+            "samples": [
+              {
+                "native": true,
+                "mode": 3,
+                "clean": false,
+                "runtime_s": 0.118305117,
+                "allocated_bytes": 8707948115,
+                "allocations": 4518,
+                "gc_s": 0.005411045,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 3,
+                "clean": false,
+                "runtime_s": 0.107204826,
+                "allocated_bytes": 8707948115,
+                "allocations": 4518,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 3,
+                "clean": false,
+                "runtime_s": 0.118882628,
+                "allocated_bytes": 8707948115,
+                "allocations": 4518,
+                "gc_s": 0.006061357,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              },
+              {
+                "native": true,
+                "mode": 3,
+                "clean": false,
+                "runtime_s": 0.106932295,
+                "allocated_bytes": 8707948115,
+                "allocations": 4518,
+                "gc_s": 0.0,
+                "qrel_calls": 48,
+                "out_calls": 48,
+                "fp4_calls": 44,
+                "mxfp8_calls": 4,
+                "route_calls": 48
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "parity": [
+    {
+      "native": false,
+      "prompt_tokens": 32,
+      "all_positions": true,
+      "chunk_endpoints": [
+        "f121343065be4769f84ed004fff9fd66b859ed56b84d142d54c474c99d954bce"
+      ],
+      "forced_decode_fingerprints": [
+        "7f527d4d1176161c92253bf760040e9e3e33daa9cd0714bd97559c28920166bd",
+        "1399456e6434baf41e36b39015c21fe5e7a6c30dcb94672b0fb509f2df619e2e",
+        "a2545933768b8c7e7ad5e3e74541a0eb4702057dac3b9a0c830f56e4b8eb6f79",
+        "fbdd7af26f6dab7cd9adbd0d0fc29c52440d61caadd02c27a318b481cbb152e2",
+        "aee030a30cdd642ebd7c5faf5116d69606fa8f92192113c13d3bd9fcdda56e2f",
+        "116e58645592644c4457393c4c5f7d90bf595e7c76978f36bf00b492f5cb5b24",
+        "213f1fd8b037cb83a3f73f17251ff0971eea9c0692b5a23859d8ae11fc458518",
+        "7b8c067a71fbc86fa5e9c8b918a0a2a04a71980e5b1c09862a7a299f6da5396b",
+        "6da8f1fc1f2e25eeafa78f8afd9928b841009fa51b23c99c2aefd9246c146071",
+        "ad46a0cbd79667da5f03ce5566c6c7918cb7128aee00baa795d78163d243fab2",
+        "2fe639fd55ed5d59ce8feea18c455e1cb86a45d2ecd22850e400dec0dd81dc75",
+        "41197fa4212d194be9834bb8d65a9c0840fe38a940a957b82ddeb1a58c33b145",
+        "0064fa923d987fb96dc92dc550d8f2a2934a5e4deeda84556e881544f8e896b9",
+        "893e3a430d27bb1928f1c6866152b362117fe18e439d2826f8ed87545c35c88f",
+        "e26e33c003ee8d298735f415003932db13d3300075b89d5d4aba15e69b5d4a67",
+        "4d9ea5ef98c84dbddf6b2e81b47ba2f862c7bae6a65b71455ebf5e3c412f994a"
+      ]
+    },
+    {
+      "native": false,
+      "prompt_tokens": 128,
+      "all_positions": true,
+      "chunk_endpoints": [
+        "4043e89dffb6e03fa8d94dd70434abeaf3c8dd70eed6134c203d9845a7b10d16"
+      ],
+      "forced_decode_fingerprints": [
+        "eb609a58cb1ced92cb91040e61bddefd8c4d09e22564b2181c7a9ae79fdbc4e3",
+        "e55003dde2a68a90b1165f3f61a60dbb7c14a1d6dcec0956225f9d5db8a10d3e",
+        "3bc19dc093175d1b1f4bfe6af3b37d600a89663762b637609cda97fafa7a05a4",
+        "912a18507031cbd0d7eefe41d0c6c3c14bf783ecb659cc39c7b5b59c9d375da4",
+        "ad8620fb1640c753a14f457d7dc8ffcaf601757868f4ec97d726e53cb89f7ef7",
+        "94b3fbba5323bba3b788ab3b8c2eff239ac6b6e530ab35c5a9413e0cd77e8ff5",
+        "7fb535dd9f6b4ce77ffed01a2c905c68cc3514318e0a8dbc0d4770f63bbd5ed4",
+        "b7174034977b9930d01ae242ca96eeacdef010faae7fc4ce96fb84ecbe34b98a",
+        "039d2722b0495157c5848883431b2fa741c015afda5aa6789aee5a99b998aece",
+        "de4d51a5654618d38a4ca3c28a68a2b2a86366539967dd6319bc097f4d94a736",
+        "447d95540f1c03fd5ff015af000f583f71583d9cd9faf5dfbb924d04c15a7c5b",
+        "e2a9dbbbef61ac060519e29968a5e3399dda9a0af315d81cb73a0fc76cb420aa",
+        "8c28ce27e481af88b1753b8ae6419339b7fdf051bd3a568175781ef305954b0e",
+        "b3ddca72f45f8f754bebb3db8cac9b38bd6fce3a01a90ac9c80268e31017c849",
+        "27fe3c837556d1ee4b8b1510aa0700139c04131b64eecc7694b82f69fb238552",
+        "bb381838d0865e9e7daa75c783518919c5e87afd1453d350c51075c120372a71"
+      ]
+    },
+    {
+      "native": false,
+      "prompt_tokens": 512,
+      "all_positions": false,
+      "chunk_endpoints": [
+        "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141"
+      ],
+      "forced_decode_fingerprints": [
+        "9dd69a3ac3442a1a62653a2451cf5c266488531f4afb8d4a84ab84c650c5d605",
+        "c9e556e217c3ef1b6d71e86410ed0df5d47b98e5a0d5e72cc1c1008e82885150",
+        "f0851ad04abcde29fab6805dfaefbb78a34864449e84da610f1f3c81b6d36087",
+        "59f08dee7c693b831686d74c98dcd8ddcaf77cf9ba501b6484d35136cf0d595c",
+        "ef721759265d5decdae155aff5028ed320974971f8a184304dd6a9067200105c",
+        "958a36b0603a7dfc842d59b52f5f1052a6813bfac02b3769cd61875f342a400b",
+        "918796851f416e1c420d43b0965fe66631e15e1c897252fc6392da389afa399b",
+        "bedcd0438873219ecdb1379df53284b746e04a938416d9201a0b0847d21f53eb",
+        "33ea0f7fe23ba290775607667b2bb5514de734eb98a2e01ad181d0bb6cfbdceb",
+        "b5e37dcd94cb3ae9ca0d123a3dd197584379ff98178b63b026a9407152658717",
+        "299e3d548fdf520ece347c4a924ab236df8101b16410b0c75547af5469c649d9",
+        "acc8546618b20d95b9b880772fe8c40ee396ebef02c616f75f30ac809d4bf73d",
+        "d3c59f0676c2cb16a232db4a8b1f7f83a2f98d4e29dab7292b709c4235c4a926",
+        "70e2bb65f498282e7271327bd1dfca88a87292b2425b43af25974a76b5f702ab",
+        "6876dee62ac68aff404e3b30c6ce69303f9b8f0c2bcf1e27aeb10cabcffb744e",
+        "ce757fa9e1bb9e093e6b365f1e86669efb4cff9f2faf1ab3c3a59a049fa64a0a"
+      ]
+    },
+    {
+      "native": false,
+      "prompt_tokens": 1061,
+      "all_positions": false,
+      "chunk_endpoints": [
+        "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+        "6353cf2aadf4708463aef005e6bc18ce164a9b843af18543b7b02bbbc2430aea",
+        "0998ba49ecc0d2701ff98cced40d2c12bf8594d05633d43c1b2de73ee5fcfa76"
+      ],
+      "forced_decode_fingerprints": [
+        "52917114f375fd0494cb8ba2c4cbdda74247fa260958a0a33ff48b56113694b0",
+        "36d9ea780e08c4cfbb247ba8db9b4e02b457ae622530fc415a1c1595d391a6e9",
+        "097165c9dc68bbad9c63664a7d40c481ceeb852fdc7c8bb59583aad3f3172aa4",
+        "454f48599eba55b0ff05e9057af69f1f072a2c1d9285d39742e9b3af9ce5d965",
+        "f85781c1936210ea61ad64fd40803bf2c909a1975247dfb24a9b5b9bce2706f4",
+        "ed8e6bf81f663e5116f62c44c014d62235d8a3311accd3825d63e9fcac961576",
+        "2c7cd7a9d15fd8ac8bfb78e278e3d0c8af29d17153dd05ef354bed896f8aa1da",
+        "61a2564adfa38b9d9a072a0f6f65af8acff3d50313356ed568ee4a2a3392b1eb",
+        "18dd6485f4c2cb0cf92c8b6c2d5a0981c52667fb908c8c1fd5c6f0ede24f6c0f",
+        "1e905849285050b9833d6079e448393c909c1f5698a5778b5dcb1b42581b9fe1",
+        "c5b66e1decdf283e4ea80d560b8bba92203f4ea0bd1b5edd5f1c36c5072ad2bf",
+        "22ed44d592f25d1086d58343c6ec2e70fffe5c6a16f4c5c860d837f2a5d98673",
+        "89a86a2ab7588e976e9442bd26ef2da67dfe8d1d3fdddafcc2492901c35e319d",
+        "5fec54e1ef6f5668a9b7dcd0c6ecb53326805611e64d21b18b75b1541a5d2bff",
+        "84576a1eadf5a43a269c439add16807d628947d846a1f8616c2fc8538ffb7b52",
+        "be78fffe0acdf4c73637fd14c1cba734cc2b56cd1efa7247e692cafafe35ef68"
+      ]
+    },
+    {
+      "native": true,
+      "prompt_tokens": 32,
+      "all_positions": true,
+      "chunk_endpoints": [
+        "f121343065be4769f84ed004fff9fd66b859ed56b84d142d54c474c99d954bce"
+      ],
+      "forced_decode_fingerprints": [
+        "7f527d4d1176161c92253bf760040e9e3e33daa9cd0714bd97559c28920166bd",
+        "1399456e6434baf41e36b39015c21fe5e7a6c30dcb94672b0fb509f2df619e2e",
+        "a2545933768b8c7e7ad5e3e74541a0eb4702057dac3b9a0c830f56e4b8eb6f79",
+        "fbdd7af26f6dab7cd9adbd0d0fc29c52440d61caadd02c27a318b481cbb152e2",
+        "aee030a30cdd642ebd7c5faf5116d69606fa8f92192113c13d3bd9fcdda56e2f",
+        "116e58645592644c4457393c4c5f7d90bf595e7c76978f36bf00b492f5cb5b24",
+        "213f1fd8b037cb83a3f73f17251ff0971eea9c0692b5a23859d8ae11fc458518",
+        "7b8c067a71fbc86fa5e9c8b918a0a2a04a71980e5b1c09862a7a299f6da5396b",
+        "6da8f1fc1f2e25eeafa78f8afd9928b841009fa51b23c99c2aefd9246c146071",
+        "ad46a0cbd79667da5f03ce5566c6c7918cb7128aee00baa795d78163d243fab2",
+        "2fe639fd55ed5d59ce8feea18c455e1cb86a45d2ecd22850e400dec0dd81dc75",
+        "41197fa4212d194be9834bb8d65a9c0840fe38a940a957b82ddeb1a58c33b145",
+        "0064fa923d987fb96dc92dc550d8f2a2934a5e4deeda84556e881544f8e896b9",
+        "893e3a430d27bb1928f1c6866152b362117fe18e439d2826f8ed87545c35c88f",
+        "e26e33c003ee8d298735f415003932db13d3300075b89d5d4aba15e69b5d4a67",
+        "4d9ea5ef98c84dbddf6b2e81b47ba2f862c7bae6a65b71455ebf5e3c412f994a"
+      ]
+    },
+    {
+      "native": true,
+      "prompt_tokens": 128,
+      "all_positions": true,
+      "chunk_endpoints": [
+        "e3e7d711657303e78ecf18203b8ed33713ee65a9a70a2976efc7102cfbefdfed"
+      ],
+      "forced_decode_fingerprints": [
+        "89c81695c64905a9259faaf40e4bbb18d3904c9d79b5bb5041d9957bba9a9bbc",
+        "cd88b07375b8de8cf08f2c6bb4641a1011ac74a481a06905f2fab32617b337e4",
+        "44dc634554da5363b797d5b074bb435a6efce4cb39cf5d07c2baf11e735151e0",
+        "af72def48218d5da87bb0f85acd8cba3cd172c1ee1dbdd34d100eed0ef52ec81",
+        "0f824c40670994c1b48543c50cbe71bc4e20df873d35cf2e36cf59f2c315c842",
+        "b9d5bb826672743282ef7dcac86bc68ee42bff57f15379a84d3cee539d336633",
+        "e2e4ace5427b547e5c358be44e43e098eac3a1c95352da7622925a81639d2eeb",
+        "f0edbaaf6c92dff5692909312e9e14229b14fa018915ac02ef82a3a1dbecba80",
+        "7c9b29a63de2cb63942df846fd6db3d4bcf75f3bf20bb1557cf23aea292878a2",
+        "082a8f36569ae2bf670adb7db08d3d5293626f101f4e43752ba8f828f42cc975",
+        "15a548735f5ff385f2686b5ddf481947fd37d76c554df77e288d97f66f6ee29e",
+        "6587dabc8aa453fb674a1fde22f184d1c6329e4fcee6f65cbcfdaea3549e204f",
+        "952df688e85eb2f94e5eac68c767a619c2c012b98ae9c6a918039fb360aecf6a",
+        "70dc6e66e74c5a6bb80acbf5b769ce7a51726c049e665622ab46f43cd2885d87",
+        "74a1e5d5d9b8b0185c2ac191c17f0405e4a4702268e997deccf03d744411c588",
+        "5b1dc3b6b9d42aa432a04e489456ca69dc80cdf66f0c372c893a375346d0c4d7"
+      ]
+    },
+    {
+      "native": true,
+      "prompt_tokens": 512,
+      "all_positions": false,
+      "chunk_endpoints": [
+        "22171df693fb46ff57d2b8770b9c3fb87383f8d7908a71bd982d858542d9695e"
+      ],
+      "forced_decode_fingerprints": [
+        "4768162aaa3073bb2d7dc3fa7b518a35f8f5f5943adfc73c7eb9e072227a0372",
+        "b51fcd4719e03a55754f7131305f951802fdf8a4dfcb2fda8b9c67e693bbde46",
+        "8f135cc4d75bc746039411af9498f8898a9a80fbab3c7b7d0bcfeed880de19b5",
+        "d81e84ad3084a98108517f758deb05fd52ce27fcf72e75442028321c2a1d38f9",
+        "3331b5cfab21ed4a0ab3856b2ac7efcb6d472a0bc3e9f930c605ac98ab277b2c",
+        "b32bc1fec93c8477982199bfb01b929adf99103bf27cd41faa16cd92f7457bf4",
+        "51c85e68b13d5d6dbcddc5e9bb4a610a887a1d4d2600ceb195571c854573e767",
+        "b723cb796ce3697c6e70d1e10c7e963148d980545688ef1c3978d22dadc295e9",
+        "97a2ec163fcdc5020656c7038cff3f6fefa113619b5e7e5517b3ad1949b656af",
+        "4eb94fc5e8442b8047dd55392dcefe64550ab6df5f57d8b070001e1d7e71d2a0",
+        "205897b6b1fce79e289bc0ce4a28737b3c4b22e3641ae23a594cc3a3f60272da",
+        "5584912632b2b5bdcddf9edc881ee2d52748779eaa658015f4e8c04c75a06111",
+        "5e1b58c3853bd04bbc7a5a0d035eb272b1c67bee63750f556da44c3a31e6a694",
+        "93668bc357e93d06682901d329b39a2b6ae9b05ce597532d062237c62ed4912e",
+        "cd04837ef907e662d0b0864cee902af6f863d8c20ac97f199cf400911f4e6540",
+        "81a95069e82b70b180a95f717b3b2f68427859b187f2fac4e19dc24a107a0627"
+      ]
+    },
+    {
+      "native": true,
+      "prompt_tokens": 1061,
+      "all_positions": false,
+      "chunk_endpoints": [
+        "22171df693fb46ff57d2b8770b9c3fb87383f8d7908a71bd982d858542d9695e",
+        "d4c8341317a1164083898a7f315103ea5dd73e8dcc98be317b77b2e6a6caae90",
+        "b1ab9611e04bb11aab671ed179e24590ce582092dc9aaa9813cd23ffff51f95d"
+      ],
+      "forced_decode_fingerprints": [
+        "bd92e6a8e734ecb7254d8dfbc2906e106c241560282528025963e6090ec50ecc",
+        "3e12ede1b279be0af0c5d434c6514f64ce7ebf3c44bb9e022fa5f72164065093",
+        "f8bb113110107dbea2bd643240a41cb6e08b12b01aa8de0990dc32f8d32c393b",
+        "2394d9e7e542b89a11430465c7f5df183a2bd8cdc626083110a3f0792e4cfc1a",
+        "3e678b7253d2f597aca7e5a3c9df93a55f8bc4f4974f8ad10f835c118c4e1378",
+        "ef2acfc8ec28e63a304d9fe69a4bc66a85f7dfeb7c5dfe3b2fdae071b51fb3bf",
+        "fd97c6d1d15617bcf90e60a80d838754d0653649ed44bca7e364d18f0b511d05",
+        "aa814aeb1a84a1cdd176167cedec202bbd87efadd965b17f3dfde780f9b4912f",
+        "8805f6409ba556c6ac936122323d507efe75304b15d5069b3a2a4d1493f35754",
+        "1fe46601fe4636fcaa39aab7e442b3cf3ce923c912788cc3212455495e81f6c1",
+        "31e2187f4337f73dfe5a2da2e0e337511fa36b514b166398e01923a3a4caddbe",
+        "37d0be123645b2be34035d9b8960f0cd81197117c41fa1b530b27f0ccf5b908f",
+        "b1466827ada3a683bbf1617751b8391d7ca7b1e97b84e3366c7b019b88b5775f",
+        "49c60f2e309e8a02b42a1a2695982472aa04fa1943e186d7d3a485e988751625",
+        "d5100f6bcffa4481684a2c4044b44a5475a5c474bad7aef65c43b8858ff77e97",
+        "05bdfb0326acdfbed8a696f211ae52bba3c1d3b52e19af0407a13df8d9a7db5b"
+      ]
+    },
+    {
+      "native": false,
+      "prompt_tokens": 8227,
+      "all_positions": false,
+      "chunk_endpoints": [
+        "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+        "6353cf2aadf4708463aef005e6bc18ce164a9b843af18543b7b02bbbc2430aea",
+        "292eee5869f222e9e5d89d8178dd157ecdd1251fa03ef12e17ff501ee1223249",
+        "58d72d37f1cc9e93a71eb2c121d8e6e8eb8f0ad1cd251d75bbf5e4024ba83a96",
+        "10aa699a72db18a5c1e47c0844152cb1e585103f34bb6720e061e2bbe869c2fe",
+        "f83b7f4ccb9787a7cead8b7a6eeaea991967a21e40771928d94e49ec49ac966d",
+        "e5c754a49afee2d83a7b9538e6367e8f25cc50465a8c2c393f1b156eae582dea",
+        "49786a63189d5e7e01890626c8077937625ca2d387141b50b9f4174f1e389412",
+        "c0dd4c2543f9e542c999bf09e1bdd281ba97b5c14df9354331c5d2cc05b36f59",
+        "8741b6bb93ff07548cf398b08f0cb9551a6a5987b633945a35a500459b4a5ac1",
+        "89d139020067af49d67d3bd2394e961dc5c1d9b77ce53c43ddf9b534d0b7a12f",
+        "5dd166af90a8ae10c6f8fc3c1825e1bc55e1684231dc214559f8a9fd2fc81b01",
+        "475fa8d0b9f220568bc4314619452ba439662b39c8c64c34b7f94050b86335c5",
+        "0c842a6f75acd5989f2ac8d85632bc5eaf79a35121e9462194dc2f12afe70c1d",
+        "72e5b273a1ceb61a83bfa54bfe24bce67c37a746170efef140d53db9f3ab493f",
+        "3c616cafa02dc01025ac5369d7af67f1f6fe51b65c1f0bf108508dc98adbd61a",
+        "47de8aa1e25bb90914e52df9a163264252bdb60d0344bf8dd5a6b035277e6744"
+      ],
+      "forced_decode_fingerprints": [
+        "3dbb248b9c9c3ead4b545f7bb83b27b968faf6eb0e666a96cc03fe1776b26620",
+        "e687a157fd4d163d483871dbaf9c39561b4a5389c331858f486c4d3932602d73",
+        "0f07eb2dd89be398a90a3d205a07fd4860eebb11022c12bbf4a73ef18f874607",
+        "42ce93b66717169ad84c90f7287f4775cc9b01c61b28f6d1a80efd013ae03a1c",
+        "8d8a34bf0f35b3b60021adcde8386aced066c42865e10ac0f17f12a045ece206",
+        "173639572f16c19ddee7fa950cd7263bafb862e0dc3abd9982533a946bb24dce",
+        "4c0bb8f1b88e4eb2dbbeba608fe5fcbdf3fe82eccc0fee986e5b49da1c5fe9ce",
+        "d9748f847585923cf20dbcfc7a82f5ea17228f345ee4606621cb3cf6646dffd0",
+        "71e816acf0689884f889a6b8bd301919f8fdac4398c9de2269d1fcb21dcdc7e1",
+        "bc80724e784419a329c18a2895ca27359970c4cc98d7dd0f2b3809c6be74c019",
+        "e94719bbf830d7acc89ae131075c28af961586655b6b1502bd232ebf4362f324",
+        "a267cac6636fbf4c210978fad0a75fe55b27d620282d98a1fdd96bfdb764ab2c",
+        "3724e198aeec61101f87597ee05106a563bb956eb92dbc1b8e7036cb2af3eeb8",
+        "b360d7b212928218f69939c9e9e636c855d1798d38283d29313223b6a673817f",
+        "a59905f15d26125fc6109a3ae19560875f47150e3421e13061d6a0c8b96c6867",
+        "60cf46429aef33df9f4c1189cfdcf525134e0093770b8f60896613f5f6316179"
+      ],
+      "log_floor": 8192,
+      "last_chunk_first_position": 8191
+    }
+  ],
+  "cupti_512": [
+    {
+      "mode": 0,
+      "launches": 4014,
+      "kernel_groups": {
+        "index_gather": {
+          "launches": 258,
+          "sum_s": 0.01022791862487793
+        },
+        "permutation": {
+          "launches": 272,
+          "sum_s": 0.0020318031311035156
+        },
+        "projected_clip": {
+          "launches": 0,
+          "sum_s": 0
+        },
+        "fused_gate": {
+          "launches": 0,
+          "sum_s": 0
+        }
+      },
+      "trace_wall_s": 0.1695237159729004
+    },
+    {
+      "mode": 3,
+      "launches": 3726,
+      "kernel_groups": {
+        "index_gather": {
+          "launches": 162,
+          "sum_s": 0.006742715835571289
+        },
+        "permutation": {
+          "launches": 128,
+          "sum_s": 0.0005640983581542969
+        },
+        "projected_clip": {
+          "launches": 96,
+          "sum_s": 0.0011730194091796875
+        },
+        "fused_gate": {
+          "launches": 48,
+          "sum_s": 0.0007238388061523438
+        }
+      },
+      "trace_wall_s": 0.11448311805725098
+    }
+  ],
+  "native_cuda_kernel_launches_eliminated": 288
+}

@@ -1,0 +1,984 @@
+{
+  "checkpoint": {
+    "id": "thinkingmachines/Inkling-2-Mini",
+    "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+    "checkpoint_sha256": "65e60f51aa1284d4fb022584908c315270334d991828bb774af60584523539d1"
+  },
+  "base_commit": "751bc589a661d55ca5947a53e269cb77f3351553",
+  "julia_experts_blob": "e0ed2ab9af7b4200fc7b20ff3bda069ae13d295d",
+  "julia_test_blob": "fff94ddfe0ab0e55ad6d23ff76b2d7a225543beb",
+  "protocol": {
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "julia_script_sha256": "7890974028c98f28cb074dad6f7a84120015ea3623747e7e129f15b4bef182c4",
+    "sglang_script_sha256": "b4eb8deba0272a336e5874aa23d0a0b675a905046d0aafa5511847589e00bf41",
+    "sglang_run_settings": {
+      "gpu": {
+        "name": "NVIDIA RTX PRO 5000 72GB Blackwell",
+        "driver_version": "580.126.09",
+        "memory.total [MiB]": "73415 MiB",
+        "memory.used [MiB]": "4 MiB",
+        "temperature.gpu": "26",
+        "utilization.gpu [%]": "0 %"
+      },
+      "python": "3.13.15",
+      "torch": "2.14.1+cu130",
+      "torch_cuda": "13.0",
+      "cuda_nvcc_package": "13.0.88",
+      "transformers": "5.19.0",
+      "flashinfer_python": "0.7.5.post1",
+      "sglang_source_commit": "4242aeb87ac0f1a5e9174f148995e18281016e41",
+      "checkpoint_revision": "fcd43a4241eb71e9f56f5f4d4bb125438cc613d9",
+      "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+      "runtime_activation_path": "<SGLANG_RUNTIME_ROOT>/activate-sglang.sh",
+      "runtime_environment_overrides": {
+        "FLASHINFER_WORKSPACE_BASE": "<SGLANG_RUNTIME_ROOT>/sglang-cache",
+        "CUDA_VISIBLE_DEVICES": "0",
+        "MAX_JOBS": "1",
+        "NVIDIA_TF32_OVERRIDE": "0"
+      },
+      "model_runner_quantization": "inkling2",
+      "kv_cache_dtype": "torch.bfloat16",
+      "runs": [
+        {
+          "prompt_tokens": 32,
+          "argv": [
+            "<SGLANG_RUNTIME_ROOT>/runtime-venv/bin/python",
+            "-u",
+            "<SGLANG_RUNTIME_ROOT>/fixed_inkling.py",
+            "--model-path",
+            "<MODEL_ROOT>/thinkingmachines/Inkling-2-Mini",
+            "--tp-size",
+            "1",
+            "--ep-size",
+            "1",
+            "--dtype",
+            "bfloat16",
+            "--attention-backend",
+            "fa4",
+            "--context-length",
+            "1024",
+            "--max-total-tokens",
+            "2048",
+            "--max-running-requests",
+            "1",
+            "--mem-fraction-static",
+            "0.60",
+            "--chunked-prefill-size",
+            "1024",
+            "--disable-radix-cache",
+            "--grammar-backend",
+            "xgrammar",
+            "--cuda-graph-config",
+            "{\"decode\":{\"backend\":\"disabled\"},\"prefill\":{\"backend\":\"disabled\"}}",
+            "--fixed-lengths",
+            "32",
+            "--fixed-fixture",
+            "<BENCHMARK_ROOT>/benchmark-dsw.8TnyqlE2/fixtures.json",
+            "--fixed-golden",
+            "<BENCHMARK_ROOT>/benchmark-dsw.8TnyqlE2/transformers.json",
+            "--fixed-result",
+            "<SGLANG_RUNTIME_ROOT>/results/benchmark.json",
+            "--result-filename",
+            "<SGLANG_RUNTIME_ROOT>/results/benchmark.jsonl"
+          ],
+          "flashinfer_prebuilt_jit_cache": null,
+          "raw_path": "eager-32/benchmark.json",
+          "exit_path": "eager-32/benchmark.exit"
+        },
+        {
+          "prompt_tokens": 512,
+          "argv": [
+            "<SGLANG_RUNTIME_ROOT>/runtime-venv/bin/python",
+            "-u",
+            "<SGLANG_RUNTIME_ROOT>/fixed_inkling.py",
+            "--model-path",
+            "<MODEL_ROOT>/thinkingmachines/Inkling-2-Mini",
+            "--tp-size",
+            "1",
+            "--ep-size",
+            "1",
+            "--dtype",
+            "bfloat16",
+            "--attention-backend",
+            "fa4",
+            "--context-length",
+            "1024",
+            "--max-total-tokens",
+            "2048",
+            "--max-running-requests",
+            "1",
+            "--mem-fraction-static",
+            "0.60",
+            "--chunked-prefill-size",
+            "1024",
+            "--disable-radix-cache",
+            "--grammar-backend",
+            "xgrammar",
+            "--cuda-graph-config",
+            "{\"decode\":{\"backend\":\"disabled\"},\"prefill\":{\"backend\":\"disabled\"}}",
+            "--fixed-lengths",
+            "512",
+            "--fixed-fixture",
+            "<BENCHMARK_ROOT>/benchmark-dsw.8TnyqlE2/fixtures.json",
+            "--fixed-golden",
+            "<BENCHMARK_ROOT>/benchmark-dsw.8TnyqlE2/transformers.json",
+            "--fixed-result",
+            "<SGLANG_RUNTIME_ROOT>/results/eager-512/benchmark.json",
+            "--result-filename",
+            "<SGLANG_RUNTIME_ROOT>/results/eager-512/benchmark.jsonl"
+          ],
+          "flashinfer_prebuilt_jit_cache": "0.7.5.post1+cu130",
+          "raw_path": "eager-512/benchmark.json",
+          "exit_path": "eager-512/benchmark.exit"
+        }
+      ],
+      "timing": {
+        "batch_size": 1,
+        "initial_smoke_decode_steps": 2,
+        "shape_warmup_decode_steps": 4,
+        "measured_decode_steps": 32,
+        "measured_repeats": 5,
+        "sampling": false,
+        "synchronization": "before and after each timed region, once for prefill and once for the full decode group",
+        "exclusions": [
+          "model load",
+          "JIT",
+          "warmups",
+          "tokenization",
+          "sampling",
+          "fingerprints",
+          "network"
+        ],
+        "fingerprint_copy": {
+          "eager-32": "both logits captured after decode",
+          "eager-512": "prefill copied before decode and decode copied after its group"
+        }
+      }
+    },
+    "model_card": "https://huggingface.co/thinkingmachines/Inkling-2-Mini",
+    "timing": "Both engines run separately on one RTX PRO 5000. Batch one. Fixed zero-based IDs are the same in both engines. One prefill, then 32 serial cached forwards with a fixed continuation. Five warmed CUDA-synchronized wall time trials per case. Model load, fingerprinting, tokenization, and token sampling are outside timing.",
+    "julia": "Packed weights, ordinary Julia GC for headline results. Includes transfers of input IDs from the host. The second mode runs a full GC before prefill, outside the timer.",
+    "sglang": "Native NVFP4/MXFP8 and FA4 in eager mode. Both prefill and decode CUDA graphs are disabled. The 32 and 512 token cases run in separate Python processes. Prefill stages token IDs internally and forced decode IDs are pre-staged on CUDA.",
+    "parity": "Fingerprint stability is checked within each backend. Cross-engine comparisons separately record endpoint top-1 equality and float32 fingerprint equality."
+  },
+  "comparisons": [
+    {
+      "prompt_tokens": 32,
+      "julia_to_sglang_prefill_time_ratio": 3.191802079177571,
+      "sglang_to_julia_decode_throughput_ratio": 1.1173354550207995,
+      "first_token_argmax_equal": true,
+      "last_token_argmax_equal": true,
+      "first_float32_fingerprint_equal": false,
+      "last_float32_fingerprint_equal": false
+    },
+    {
+      "prompt_tokens": 512,
+      "julia_to_sglang_prefill_time_ratio": 8.180196370035855,
+      "sglang_to_julia_decode_throughput_ratio": 1.13036152749473,
+      "first_token_argmax_equal": true,
+      "last_token_argmax_equal": true,
+      "first_float32_fingerprint_equal": false,
+      "last_float32_fingerprint_equal": false
+    }
+  ],
+  "julia": {
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "load_s": 45.153087555,
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+    "cases": [
+      {
+        "prompt_tokens": 32,
+        "decode_steps": 32,
+        "forced_zero_based_ids": [
+          150271,
+          150103,
+          150546,
+          68607,
+          154516,
+          150063,
+          149879,
+          150410,
+          11,
+          149876,
+          150683,
+          169136,
+          150190,
+          183263,
+          149880,
+          196128,
+          82,
+          150029,
+          150900,
+          152090,
+          13,
+          149917,
+          151515,
+          152408,
+          150154,
+          150457,
+          149899,
+          152088,
+          161371,
+          149880,
+          155911,
+          150114
+        ],
+        "gc_before_prefill": false,
+        "full": [
+          {
+            "prefill_s": 0.127491156,
+            "decode_s": 1.285644417,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.126562533,
+            "decode_s": 0.967564948,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.126502314,
+            "decode_s": 0.966513854,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.127018845,
+            "decode_s": 1.558877026,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.12551707,
+            "decode_s": 0.965979463,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          }
+        ],
+        "median_prefill_s": 0.126562533,
+        "median_decode_s": 0.967564948,
+        "prefill_tokens_s": 252.83944024729655,
+        "decode_tokens_s": 33.072715238543346
+      },
+      {
+        "prompt_tokens": 32,
+        "decode_steps": 32,
+        "forced_zero_based_ids": [
+          150271,
+          150103,
+          150546,
+          68607,
+          154516,
+          150063,
+          149879,
+          150410,
+          11,
+          149876,
+          150683,
+          169136,
+          150190,
+          183263,
+          149880,
+          196128,
+          82,
+          150029,
+          150900,
+          152090,
+          13,
+          149917,
+          151515,
+          152408,
+          150154,
+          150457,
+          149899,
+          152088,
+          161371,
+          149880,
+          155911,
+          150114
+        ],
+        "gc_before_prefill": true,
+        "full": [
+          {
+            "prefill_s": 0.127614207,
+            "decode_s": 0.971796371,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.129376112,
+            "decode_s": 0.983228836,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.127368226,
+            "decode_s": 0.970510267,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.127284566,
+            "decode_s": 0.968660061,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.128125599,
+            "decode_s": 0.967406737,
+            "prefill_fingerprint": {
+              "argmax": 149917,
+              "sha256_f32": "a461ef728adec2bca9ec15c1d5454f5577ab06e3e940d34dabbafbb3932a1d05",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 150929,
+              "sha256_f32": "b94705ec52618e30f01f2949fb436a72876222c45cec8681c68c5b4f0aa1f64f",
+              "vocab_size": 200058
+            }
+          }
+        ],
+        "median_prefill_s": 0.127614207,
+        "median_decode_s": 0.970510267,
+        "prefill_tokens_s": 250.75577987958658,
+        "decode_tokens_s": 32.97234567019784
+      },
+      {
+        "prompt_tokens": 512,
+        "decode_steps": 32,
+        "forced_zero_based_ids": [
+          11,
+          149880,
+          151800,
+          150929,
+          13,
+          198,
+          80380,
+          149878,
+          150317,
+          153655,
+          193784,
+          149876,
+          158897,
+          11,
+          149876,
+          172521,
+          158074,
+          149876,
+          152447,
+          149879,
+          149878,
+          154304,
+          151209,
+          149880,
+          192291,
+          149876,
+          150006,
+          151649,
+          13,
+          154736,
+          154304,
+          155867
+        ],
+        "gc_before_prefill": false,
+        "full": [
+          {
+            "prefill_s": 0.459373798,
+            "decode_s": 0.998946636,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.480904685,
+            "decode_s": 1.012524808,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.645942468,
+            "decode_s": 0.989154845,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.452199605,
+            "decode_s": 0.974954171,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.462541637,
+            "decode_s": 0.976363106,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          }
+        ],
+        "median_prefill_s": 0.462541637,
+        "median_decode_s": 0.989154845,
+        "prefill_tokens_s": 1106.9273748430132,
+        "decode_tokens_s": 32.350849982441325
+      },
+      {
+        "prompt_tokens": 512,
+        "decode_steps": 32,
+        "forced_zero_based_ids": [
+          11,
+          149880,
+          151800,
+          150929,
+          13,
+          198,
+          80380,
+          149878,
+          150317,
+          153655,
+          193784,
+          149876,
+          158897,
+          11,
+          149876,
+          172521,
+          158074,
+          149876,
+          152447,
+          149879,
+          149878,
+          154304,
+          151209,
+          149880,
+          192291,
+          149876,
+          150006,
+          151649,
+          13,
+          154736,
+          154304,
+          155867
+        ],
+        "gc_before_prefill": true,
+        "full": [
+          {
+            "prefill_s": 0.230686927,
+            "decode_s": 0.979937716,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.229057922,
+            "decode_s": 0.979421785,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.230434867,
+            "decode_s": 0.97797267,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.229676514,
+            "decode_s": 0.976929527,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          },
+          {
+            "prefill_s": 0.229671514,
+            "decode_s": 0.99731334,
+            "prefill_fingerprint": {
+              "argmax": 11,
+              "sha256_f32": "9265f37cfacd5e05f51c1714c68e1f8976cf67fa092ef05d5a8dea4236236141",
+              "vocab_size": 200058
+            },
+            "decode_fingerprint": {
+              "argmax": 149878,
+              "sha256_f32": "fe2e93224f94aed267e451f00a376e5840269b386a121374534328a437078c43",
+              "vocab_size": 200058
+            }
+          }
+        ],
+        "median_prefill_s": 0.229676514,
+        "median_decode_s": 0.979421785,
+        "prefill_tokens_s": 2229.2222704146407,
+        "decode_tokens_s": 32.672338404235106
+      }
+    ]
+  },
+  "sglang": [
+    {
+      "backend": "SGLang native NVFP4/MXFP8",
+      "sglang_source_commit": "4242aeb87ac0f1a5e9174f148995e18281016e41",
+      "torch": "2.14.1+cu130",
+      "transformers": "5.19.0",
+      "flashinfer": "0.7.5.post1",
+      "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+      "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+      "sampling_timed": false,
+      "torch_peak_allocated_bytes": 19529796608,
+      "torch_peak_reserved_bytes": 19706937344,
+      "cases": [
+        {
+          "prompt_tokens": 32,
+          "decode_steps": 32,
+          "forced_zero_based_ids": [
+            150271,
+            150103,
+            150546,
+            68607,
+            154516,
+            150063,
+            149879,
+            150410,
+            11,
+            149876,
+            150683,
+            169136,
+            150190,
+            183263,
+            149880,
+            196128,
+            82,
+            150029,
+            150900,
+            152090,
+            13,
+            149917,
+            151515,
+            152408,
+            150154,
+            150457,
+            149899,
+            152088,
+            161371,
+            149880,
+            155911,
+            150114
+          ],
+          "full": [
+            {
+              "prefill_s": 0.04368746801628731,
+              "decode_s": 0.8382091230014339,
+              "first_id": 149917,
+              "last_id": 150929,
+              "prefill_fingerprint": {
+                "argmax": 149917,
+                "sha256_f32": "f79be71456991dcd98458bab67a2db682eaa8f0a0cd1fec352cae3edbd232570",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 150929,
+                "sha256_f32": "96f2ff61d57e8e545296193f407955b924f3b50b2e84c95fd359f8dddc20ebad",
+                "vocab_size": 201024
+              }
+            },
+            {
+              "prefill_s": 0.04364884801907465,
+              "decode_s": 0.8644104950071778,
+              "first_id": 149917,
+              "last_id": 150929,
+              "prefill_fingerprint": {
+                "argmax": 149917,
+                "sha256_f32": "f79be71456991dcd98458bab67a2db682eaa8f0a0cd1fec352cae3edbd232570",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 150929,
+                "sha256_f32": "96f2ff61d57e8e545296193f407955b924f3b50b2e84c95fd359f8dddc20ebad",
+                "vocab_size": 201024
+              }
+            },
+            {
+              "prefill_s": 0.039652375009609386,
+              "decode_s": 0.8896092450013384,
+              "first_id": 149917,
+              "last_id": 150929,
+              "prefill_fingerprint": {
+                "argmax": 149917,
+                "sha256_f32": "f79be71456991dcd98458bab67a2db682eaa8f0a0cd1fec352cae3edbd232570",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 150929,
+                "sha256_f32": "96f2ff61d57e8e545296193f407955b924f3b50b2e84c95fd359f8dddc20ebad",
+                "vocab_size": 201024
+              }
+            },
+            {
+              "prefill_s": 0.03864803197211586,
+              "decode_s": 0.8766214440111071,
+              "first_id": 149917,
+              "last_id": 150929,
+              "prefill_fingerprint": {
+                "argmax": 149917,
+                "sha256_f32": "f79be71456991dcd98458bab67a2db682eaa8f0a0cd1fec352cae3edbd232570",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 150929,
+                "sha256_f32": "96f2ff61d57e8e545296193f407955b924f3b50b2e84c95fd359f8dddc20ebad",
+                "vocab_size": 201024
+              }
+            },
+            {
+              "prefill_s": 0.03893281298223883,
+              "decode_s": 0.8659574379853439,
+              "first_id": 149917,
+              "last_id": 150929,
+              "prefill_fingerprint": {
+                "argmax": 149917,
+                "sha256_f32": "f79be71456991dcd98458bab67a2db682eaa8f0a0cd1fec352cae3edbd232570",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 150929,
+                "sha256_f32": "96f2ff61d57e8e545296193f407955b924f3b50b2e84c95fd359f8dddc20ebad",
+                "vocab_size": 201024
+              }
+            }
+          ],
+          "median_prefill_s": 0.039652375009609386,
+          "median_decode_s": 0.8659574379853439,
+          "prefill_tokens_s": 807.0134510794144,
+          "decode_tokens_s": 36.95331732983116,
+          "same_repeat_fingerprints": true,
+          "golden": {
+            "golden_first_id": 149917,
+            "first_id_matches": true,
+            "golden_last_id": 150929,
+            "last_id_matches": true
+          }
+        }
+      ]
+    },
+    {
+      "backend": "SGLang native NVFP4/MXFP8",
+      "sglang_source_commit": "4242aeb87ac0f1a5e9174f148995e18281016e41",
+      "torch": "2.14.1+cu130",
+      "transformers": "5.19.0",
+      "flashinfer": "0.7.5.post1",
+      "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+      "fixture_sha256": "0accbb12ff00572752f9ec82fc3fb2eaf5cb21627c933c8c5d6e46e3527e007a",
+      "sampling_timed": false,
+      "argv": [
+        "--model-path",
+        "<MODEL_ROOT>/thinkingmachines/Inkling-2-Mini",
+        "--tp-size",
+        "1",
+        "--ep-size",
+        "1",
+        "--dtype",
+        "bfloat16",
+        "--attention-backend",
+        "fa4",
+        "--context-length",
+        "1024",
+        "--max-total-tokens",
+        "2048",
+        "--max-running-requests",
+        "1",
+        "--mem-fraction-static",
+        "0.60",
+        "--chunked-prefill-size",
+        "1024",
+        "--disable-radix-cache",
+        "--grammar-backend",
+        "xgrammar",
+        "--cuda-graph-config",
+        "{\"decode\":{\"backend\":\"disabled\"},\"prefill\":{\"backend\":\"disabled\"}}",
+        "--fixed-lengths",
+        "512",
+        "--fixed-fixture",
+        "<BENCHMARK_ROOT>/benchmark-dsw.8TnyqlE2/fixtures.json",
+        "--fixed-golden",
+        "<BENCHMARK_ROOT>/benchmark-dsw.8TnyqlE2/transformers.json",
+        "--fixed-result",
+        "<SGLANG_RUNTIME_ROOT>/results/eager-512/benchmark.json",
+        "--result-filename",
+        "<SGLANG_RUNTIME_ROOT>/results/eager-512/benchmark.jsonl"
+      ],
+      "warm_steps": 4,
+      "repeats": 5,
+      "torch_peak_allocated_bytes": 19733540352,
+      "torch_peak_reserved_bytes": 19935526912,
+      "cases": [
+        {
+          "prompt_tokens": 512,
+          "decode_steps": 32,
+          "forced_zero_based_ids": [
+            11,
+            149880,
+            151800,
+            150929,
+            13,
+            198,
+            80380,
+            149878,
+            150317,
+            153655,
+            193784,
+            149876,
+            158897,
+            11,
+            149876,
+            172521,
+            158074,
+            149876,
+            152447,
+            149879,
+            149878,
+            154304,
+            151209,
+            149880,
+            192291,
+            149876,
+            150006,
+            151649,
+            13,
+            154736,
+            154304,
+            155867
+          ],
+          "full": [
+            {
+              "prefill_s": 0.052899574977345765,
+              "decode_s": 0.8750783010036685,
+              "first_id": 11,
+              "last_id": 149878,
+              "prefill_fingerprint": {
+                "argmax": 11,
+                "sha256_f32": "03150031c6f910b050c3545b2fee7e6f8f54b121c82853b5fbedacfeb219be57",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 149878,
+                "sha256_f32": "c5fd76810003c02b0f6d3bf5be7a594e3a032e71700f80746ef60066bd382956",
+                "vocab_size": 201024
+              }
+            },
+            {
+              "prefill_s": 0.05654407499241643,
+              "decode_s": 0.8570197040098719,
+              "first_id": 11,
+              "last_id": 149878,
+              "prefill_fingerprint": {
+                "argmax": 11,
+                "sha256_f32": "03150031c6f910b050c3545b2fee7e6f8f54b121c82853b5fbedacfeb219be57",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 149878,
+                "sha256_f32": "c5fd76810003c02b0f6d3bf5be7a594e3a032e71700f80746ef60066bd382956",
+                "vocab_size": 201024
+              }
+            },
+            {
+              "prefill_s": 0.0571429870033171,
+              "decode_s": 0.8842875390255358,
+              "first_id": 11,
+              "last_id": 149878,
+              "prefill_fingerprint": {
+                "argmax": 11,
+                "sha256_f32": "03150031c6f910b050c3545b2fee7e6f8f54b121c82853b5fbedacfeb219be57",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 149878,
+                "sha256_f32": "c5fd76810003c02b0f6d3bf5be7a594e3a032e71700f80746ef60066bd382956",
+                "vocab_size": 201024
+              }
+            },
+            {
+              "prefill_s": 0.05479178100358695,
+              "decode_s": 0.8914882010139991,
+              "first_id": 11,
+              "last_id": 149878,
+              "prefill_fingerprint": {
+                "argmax": 11,
+                "sha256_f32": "03150031c6f910b050c3545b2fee7e6f8f54b121c82853b5fbedacfeb219be57",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 149878,
+                "sha256_f32": "c5fd76810003c02b0f6d3bf5be7a594e3a032e71700f80746ef60066bd382956",
+                "vocab_size": 201024
+              }
+            },
+            {
+              "prefill_s": 0.0636254179989919,
+              "decode_s": 0.8689133209991269,
+              "first_id": 11,
+              "last_id": 149878,
+              "prefill_fingerprint": {
+                "argmax": 11,
+                "sha256_f32": "03150031c6f910b050c3545b2fee7e6f8f54b121c82853b5fbedacfeb219be57",
+                "vocab_size": 201024
+              },
+              "decode_fingerprint": {
+                "argmax": 149878,
+                "sha256_f32": "c5fd76810003c02b0f6d3bf5be7a594e3a032e71700f80746ef60066bd382956",
+                "vocab_size": 201024
+              }
+            }
+          ],
+          "median_prefill_s": 0.05654407499241643,
+          "median_decode_s": 0.8750783010036685,
+          "prefill_tokens_s": 9054.883293584135,
+          "decode_tokens_s": 36.56815620190524,
+          "same_repeat_fingerprints": true,
+          "golden": {
+            "golden_first_id": 11,
+            "first_id_matches": true,
+            "golden_last_id": 149878,
+            "last_id_matches": true
+          }
+        }
+      ]
+    }
+  ]
+}
