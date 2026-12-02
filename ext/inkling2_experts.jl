@@ -271,16 +271,25 @@ mutable struct _Inkling2RoutedWorkspace{B}
     submission::Union{Nothing,_Inkling2MoeSubmission{B}}
 end
 
+mutable struct _Inkling2RequestExperts
+    model::LifeAI.Inkling2MiniModel
+    retention_budget::Int
+    retained_bytes::Int
+    retained::IdDict{Any,_Inkling2RetainedEntry}
+    oom_disabled::Bool
+end
+
 mutable struct _Inkling2PrefillWorkspace{B}
     buffer::CUDA.CuArray{BFloat16,1,B}
     retention_budget::Int
     retained_bytes::Int
     retained::IdDict{Any,_Inkling2RetainedEntry}
     routed::Union{Nothing,_Inkling2RoutedWorkspace{B}}
+    request::Union{Nothing,_Inkling2RequestExperts}
 end
 
 _Inkling2PrefillWorkspace(buffer, budget::Int=0) =
-    _Inkling2PrefillWorkspace(buffer, budget, 0, IdDict{Any,_Inkling2RetainedEntry}(), nothing)
+    _Inkling2PrefillWorkspace(buffer, budget, 0, IdDict{Any,_Inkling2RetainedEntry}(), nothing, nothing)
 
 _inkling2_routed_workspace!(::Nothing, x, c) = nothing
 
@@ -363,7 +372,7 @@ function _inkling2_release_routed_workspace!(workspace)
     return nothing
 end
 
-function _inkling2_retention_budget()
+function _inkling2_retention_headroom()
     info = CUDA.CUDACore.MemoryInfo()
     live = something(info.pool_used_bytes, info.total_bytes - info.free_bytes)
     available = info.free_bytes + something(info.pool_reserved_bytes, live) - live
@@ -371,8 +380,23 @@ function _inkling2_retention_budget()
     for cap in (limits.soft, limits.hard)
         cap > 0 && (available = min(available, Int(min(cap, UInt(info.total_bytes))) - live))
     end
-    # Leave room for attention, the compact staging buffer, and other work.
-    return clamp((available - (8 << 30)) ÷ 2, 0, 20 << 30)
+    return available
+end
+
+function _inkling2_retention_limit(available, retained, requested)
+    # The retained buffers are already charged as live memory. Add them back
+    # before splitting headroom between the cache and the rest of the decoder.
+    target = clamp((available + retained - (8 << 30)) ÷ 2, 0, 20 << 30)
+    return min(requested, max(retained, target))
+end
+
+_inkling2_retention_budget() = _inkling2_retention_limit(_inkling2_retention_headroom(), 0, 20 << 30)
+
+function _inkling2_refresh_request_budget!(request, requested)
+    request.oom_disabled && return nothing
+    request.retention_budget = _inkling2_retention_limit(
+        _inkling2_retention_headroom(), request.retained_bytes, requested)
+    return nothing
 end
 
 function _inkling2_plan_retained_uses!(workspace, model)
@@ -385,7 +409,7 @@ function _inkling2_plan_retained_uses!(workspace, model)
                 (workspace.retained[experts] = _Inkling2RetainedEntry(0, nothing))
         end
     end
-    CUDA.CUDACore.stream_ordered(CUDA.device()) || return nothing
+    workspace.request === nothing && CUDA.CUDACore.stream_ordered(CUDA.device()) || return nothing
     # Count every use of a core projection, including tied prefix or suffix
     # layers and the case where a layer uses the same handle twice.
     for (index, layer) in enumerate(model.text.layers)
@@ -399,15 +423,52 @@ function _inkling2_plan_retained_uses!(workspace, model)
     return nothing
 end
 
+_inkling2_prefill_workspace_supported(model, tokens) =
+    model.text.expert_backend in (:packed, :native) && tokens >= 16 &&
+    model.config.text.experts <= 1024 && _inkling2_grouped_supported()
+
 function LifeAI._inkling2_prefill_workspace(model, x::CUDA.CuMatrix{Float32})
-    c = model.config.text
     tokens = size(x, 2)
-    model.text.expert_backend === :packed && tokens >= 16 &&
-        c.experts <= 1024 && _inkling2_grouped_supported() || return nothing
-    budget = c.passes > 1 && 256 <= tokens <= LifeAI._INKLING2_PREFILL_CHUNK ?
+    _inkling2_prefill_workspace_supported(model, tokens) || return nothing
+    budget = model.config.text.passes > 1 && 256 <= tokens <= LifeAI._INKLING2_PREFILL_CHUNK ?
         _inkling2_retention_budget() : 0
     workspace = _Inkling2PrefillWorkspace(similar(x, BFloat16, 0), budget)
     budget > 0 && _inkling2_plan_retained_uses!(workspace, model)
+    return workspace
+end
+
+function LifeAI._inkling2_forward_prefill_workspace(cache::LifeAI.Inkling2MiniCache,
+        x::CUDA.CuMatrix{Float32})
+    model = cache.model
+    if model.text.expert_backend === :native && _inkling2_native_tokens(size(x,2))
+        cache.prefill_experts === nothing || LifeAI._inkling2_clear_prefill_experts!(cache)
+        return _inkling2_native_workspace(model, x)
+    end
+    requested = cache.prefill_expert_cache_bytes
+    request = cache.prefill_experts
+    if requested <= 0
+        request === nothing || LifeAI._inkling2_clear_prefill_experts!(cache)
+        return LifeAI._inkling2_prefill_workspace(model, x)
+    end
+    if request !== nothing && (request.model !== model || request.retained_bytes > requested)
+        LifeAI._inkling2_clear_prefill_experts!(cache)
+        request = nothing
+    end
+    tokens = size(x, 2)
+    _inkling2_prefill_workspace_supported(model, tokens) || return nothing
+    if tokens > LifeAI._INKLING2_PREFILL_CHUNK || model.config.text.passes <= 1
+        return LifeAI._inkling2_prefill_workspace(model, x)
+    end
+    if request === nothing
+        request = _Inkling2RequestExperts(model, 0, 0, IdDict{Any,_Inkling2RetainedEntry}(), false)
+        cache.prefill_experts = request
+    end
+    _inkling2_refresh_request_budget!(request, requested)
+    workspace = _Inkling2PrefillWorkspace(similar(x, BFloat16, 0), request.retention_budget,
+        request.retained_bytes, request.retained, nothing, request)
+    if workspace.retention_budget > 0 && isempty(workspace.retained)
+        _inkling2_plan_retained_uses!(workspace, model)
+    end
     return workspace
 end
 
@@ -418,6 +479,19 @@ function _inkling2_drop_retained!(workspace)
     empty!(workspace.retained)
     workspace.retained_bytes = 0
     return nothing
+end
+
+LifeAI._inkling2_release_request_experts!(request::_Inkling2RequestExperts) =
+    _inkling2_drop_retained!(request)
+
+function LifeAI._inkling2_failed_prefill_experts!(request::_Inkling2RequestExperts, error)
+    retry = error isa CUDA.OutOfGPUMemoryError && request.retention_budget > 0
+    _inkling2_drop_retained!(request)
+    if retry
+        request.retention_budget = 0
+        request.oom_disabled = true
+    end
+    return retry
 end
 
 function _inkling2_finish_retained_use!(workspace, experts)
@@ -437,9 +511,16 @@ function _inkling2_finish_retained_use!(workspace, experts)
 end
 
 function LifeAI._inkling2_release_prefill_workspace!(workspace::_Inkling2PrefillWorkspace)
-    _inkling2_release_routed_workspace!(workspace)
-    _inkling2_drop_retained!(workspace)
-    CUDA.unsafe_free!(workspace.buffer)
+    if workspace.request === nothing
+        _inkling2_drop_retained!(workspace)
+    else
+        workspace.request.retained_bytes = workspace.retained_bytes
+    end
+    try
+        _inkling2_release_routed_workspace!(workspace)
+    finally
+        CUDA.unsafe_free!(workspace.buffer)
+    end
     return nothing
 end
 
@@ -448,7 +529,8 @@ function LifeAI._inkling2_decoder(model, visits, past, limit, x, workspace::_Ink
     try
         return invoke(LifeAI._inkling2_decoder, signature, model, visits, past, limit, x, workspace)
     catch error
-        error isa CUDA.OutOfGPUMemoryError && workspace.retention_budget > 0 || rethrow()
+        error isa CUDA.OutOfGPUMemoryError && workspace.retention_budget > 0 &&
+            workspace.request === nothing || rethrow()
         _inkling2_drop_retained!(workspace)
         workspace.retention_budget = 0
         # Only successful forwards publish visits and position. A retry writes

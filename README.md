@@ -685,6 +685,26 @@ julia --project=. scripts/run_inkling2_mini.jl "$MODEL_DIR" \
 
 可以重复传入 `--image`。使用 `--expert-backend bf16` 可让展开后的 BF16 专家常驻显存，`--expert-backend reference` 可运行 Float32 专家参考实现。CLI 以 JSON 返回 `text`、`token_ids` 和带协议标记的 `raw_text`。Julia 调用入口为 `load_hf_inkling2_mini`、`load_hf_inkling2_tokenizer` 和 `generate_inkling2`，token ID 从 1 开始。逐步推理可用 `Inkling2MiniCache` 与 `inkling2_forward!`，回归测试位于 [test/test_inkling2_mini.jl](test/test_inkling2_mini.jl)。
 
+可选原生专家后端适用于 Linux x86-64 的 SM120 CUDA 设备。Julia 调用 `load_hf_inkling2_mini` 时传入 `expert_backend=:native` 和 `native_library_dir`。需在当前项目的 `LocalPreferences.toml` 中设置 CUDA 阻塞同步，并以单 Julia 线程启动。
+
+```toml
+[CUDACore]
+nonblocking_synchronization = false
+```
+
+```bash
+PROMPT=$(cat /path/to/long-prompt.txt)
+julia --threads=1,0 --project=. scripts/run_inkling2_mini.jl "$MODEL_DIR" \
+  --device cuda --expert-backend native --native-library-dir "$BUNDLE_DIR" \
+  --prefill-chunk 128 --reasoning-effort none --prompt "$PROMPT"
+```
+
+`BUNDLE_DIR` 指向包含七个已校验动态库的本地目录。加载时会检查 ELF 文件 SHA-256、TVM FFI 和 CUDA Runtime 版本。文件名与校验清单位于 [原生绑定](ext/inkling2_native_ffi.jl)。已验证的运行库来自 TVM FFI 0.1.11、CUDA Runtime 13.0.96、FlashInfer 0.7.5.post1 的 CUDA 13.0 SM120F 产物，以及 SGLang 提交 `4242aeb87ac0f1a5e9174f148995e18281016e41` 的 Inkling 2 路由与量化内核。
+
+原生专家内核用于 **128 和 512-token** 预填充分块。其余分块和单 token 解码使用 packed。原生分块采用 BF16 激活及 NVFP4/MXFP8 量化，浮点结果可能与 packed 有差异。默认后端为 packed。
+
+Packed CUDA 长提示词可向 `generate_inkling2` 或 `Inkling2MiniCache` 传入 `prefill_expert_cache_bytes=12 << 30`，CLI 对应 `--prefill-expert-cache-bytes 12884901888`。预算默认是 0，控制同一请求中跨块保留的 BF16 专家权重字节数，并受当前 CUDA 显存余量约束。每个启用复用的分块为 16–512 tokens，并在开始时根据可用显存调整新权重的留存额度。生成入口在预填充结束后释放这些权重，逐步推理在重置或首次单 token 前向时释放。启用后如遇 CUDA 显存不足，释放已保留的权重并重试当前分块，本次预填充改用临时展开。
+
 在 DSW 的 RTX PRO 5000 Blackwell 上，官方权重通过 SHA-256 校验。真实文本和图像问题分别生成 `Paris` 和 `Red`，EOS 前的 36 和 41 枚贪心生成 token 与 Transformers 5.24.1 BF16 逐枚一致。缓存续写与整段重算的最大 logits 差分别为 `2.00e-5` 和 `4.01e-5`。小型 checkpoint 的 25 项回归通过。
 
 [优化前的同卡基准数据](benchmark_results/inkling2_mini/summary.json)记录了 RTX PRO 5000 72GB 上 32、128、512-token 文本输入的三次测量。Julia Float32 解码为 3.95–4.16 tok/s，Transformers 5.24.1 BF16 为 9.78–10.59 tok/s。512-token 一次预填充分别为 2.510 秒和 0.232 秒。加载后常驻显存分别为 22.15 GiB 和 49.71 GiB。复现入口为 `scripts/benchmark_inkling2_mini.jl` 和 `scripts/benchmark_inkling2_mini.py`。
@@ -725,7 +745,7 @@ Packed 专家预填充在每次分组 GEMM 中批量上传地址表，并复用�
 
 512-token 受控 CUPTI 采样中，专家权重展开和 BF16 分组矩阵乘法分别占 57.8 和 72.9 ms。同一输入的不带 profiler 的预填充中位数为 232.3 ms。[预填充 CUPTI 分解](benchmark_results/inkling2_mini/prefill_cupti.json)
 
-原生 NVFP4、MXFP8、GPU 路由和拆分精度数据来自独立实验脚本。LifeAI.jl 的推理接口目前提供 `:packed`、`:bf16` 和 `:reference` 专家后端。
+原生 NVFP4、MXFP8、GPU 路由和拆分精度数据来自独立实验脚本。
 
 SM120 原生 NVFP4 预填充原型由 Julia 直接调用 FlashInfer/SGLang 内核。512-token 受控预填充中位数从 228.41 降至 126.68 ms。512-token 的预填充和后续固定 16 步解码端点 top-1 一致，预填充 Float32 logits 的相对 L2 误差为 12.06%。[原生 FP4 原型基准](benchmark_results/inkling2_mini/native_fp4_prefill_prototype.json)
 
@@ -736,6 +756,18 @@ SM120 原生 NVFP4 预填充原型由 Julia 直接调用 FlashInfer/SGLang 内�
 受控 512-token 投影对照中，GPU 路由 FP32 基线为 112.03 ms，单次 GEMM 的 BF16 三分量方案为 99.58 ms，FP16 双分量方案为 95.94 ms。两种方案的端点 logits 相对 L2 分别为 20.215% 和 30.315%。[拆分激活投影基准](benchmark_results/inkling2_mini/wide_attention_projection.json)
 
 CUDA 注意力在写入 head 布局时完成 Q/relative 裁剪，并将输出布局转换与 sigmoid 门控合并。512-token 受控预填充中，packed 路径为 231.35→226.07 ms，混合原生原型为 112.86→107.97 ms。真实权重逐位对照覆盖 8,192 位置缩放边界。[注意力投影融合基准](benchmark_results/inkling2_mini/fused_attention_projection.json)
+
+CUDA 预填充的循环控制器直接读取跨步消息列，共享滑窗 K/V 卷积直接读取打包投影。512-token 受控 GC 下，packed 路径为 225.96→221.33 ms，混合原生原型为 107.51→101.83 ms。默认 GC 下分别为 233.98→229.66 ms 和 107.30→109.62 ms。两条路径的累计 CUDA 分配在受控 GC 下均减少 512 MiB。真实权重对照中的 logits 与 K/V 卷积历史尾部逐位一致。[跨步读取基准](benchmark_results/inkling2_mini/strided_prefill_consumers.json)
+
+全局注意力的 Q/K/V 残差混合直接读取跨步列，RMS 使用各 token 对应的权重。512-token 预填充省去 24 次切片复制，受控 GC 下累计 CUDA 分配减少 108 MiB。Packed 默认 GC 下为 229.67→228.84 ms，混合原生原型受控 GC 下为 102.97→101.92 ms。真实权重的 logits 与卷积历史逐位一致。[全局 Q/K/V 混合与 FP32 投影筛选](benchmark_results/inkling2_mini/global_qkv_mix_views.json)
+
+Packed NVFP4 专家展开做了两项真实权重实验。双通道 FP16 展开保留 Float32 因子缩放和 BF16 舍入，512-token 受控预填充为 219.51→219.35 ms。关闭专家驻留后，在相同双缓冲下对照串行与辅助流展开，512-token 受控预填充为 259.17→259.34 ms，额外暂存峰值约 645 MiB，CUPTI 记录到 45.69 ms 的核函数重叠。两项实验的预填充和固定解码 logits 均逐位一致。[NVFP4 专家展开实验](benchmark_results/inkling2_mini/packed_nvfp4_staging_experiments.json)
+
+从清理后的显存池起跑，8,192-token 分块预填充的默认中位数为 4.149 秒。设同样的 12 GiB 预算时，每块重展开和跨块复用分别为 4.307 和 4.275 秒。20 GiB 跨块预算为 3.835 秒。整卡显存采样峰值按默认、12 GiB 跨块和 20 GiB 跨块依次为 55.14、45.36 和 53.71 GiB。逐位对照覆盖 8,227-token 的不等长分块和后续固定 16 步。[跨块专家权重缓存基准](benchmark_results/inkling2_mini/prefill_cross_chunk_expert_cache.json)
+
+跨块缓存现在会在每块开始时调整可新增的权重预算。8,192-token 对照将首块可用显存控制在 17 GiB，随后释放占用。逐块调整使后续分块耗时从 4.111 降到 3.604 秒，累计展开量从 916.09 降到 393.72 GiB。请求末尾的缓存用量从 4.43 变为 19.62 GiB。8,227-token 分块、固定 16 步解码和卷积历史均与之前结果逐位一致。[显存变化对照](benchmark_results/inkling2_mini/prefill_adaptive_expert_budget.json)
+
+可选原生专家后端已在真实 checkpoint 上复现原型的逐位输出。同进程共享权重对照中，128-token 受控预填充由 179.22 降到 54.91 ms，512-token 由 212.22 降到 100.89 ms。已记录的同卡 SGLang eager 512-token 对照为 56.54 ms。验证覆盖 1,061-token 混合分块、16 步固定解码、请求隔离和 CLI。[原生专家后端基准](benchmark_results/inkling2_mini/native_expert_backend.json)
 
 官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 

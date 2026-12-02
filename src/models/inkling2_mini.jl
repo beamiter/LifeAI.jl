@@ -1,5 +1,11 @@
 """
-Request-local state. Each visit to a shared decoder layer has its own K/V and
+    Inkling2MiniCache(model; capacity, prefill_expert_cache_bytes=0)
+
+Request-local state. A positive expert-cache budget allows the packed CUDA
+backend to retain expanded BF16 weights for recurrent projections across
+prefill chunks. The budget counts retained projection buffers. A reset or
+single-token forward releases those weights.
+Each visit to a shared decoder layer has its own K/V and
 convolution history. Global K/V storage grows on demand within `capacity`;
 sliding visits reuse bounded storage for their retained suffix. Only the state
 through `position` is committed.
@@ -9,17 +15,44 @@ mutable struct Inkling2MiniCache{M}
     capacity::Int
     position::Int
     visits::Vector{Any}
+    prefill_expert_cache_bytes::Int
+    prefill_experts::Any
 end
 
-function Inkling2MiniCache(model::Inkling2MiniModel; capacity::Integer)
+Inkling2MiniCache{M}(model, capacity, position, visits) where {M} =
+    Inkling2MiniCache{M}(model, capacity, position, visits, 0, nothing)
+
+Inkling2MiniCache(model, capacity::Int, position::Int, visits::Vector{Any}) =
+    Inkling2MiniCache(model, capacity, position, visits, 0, nothing)
+
+function _inkling2_prefill_expert_budget(bytes)
+    budget = _strict_host_int(bytes, "Inkling 2 prefill expert cache bytes")
+    budget >= 0 || throw(ArgumentError("Inkling 2 prefill expert cache bytes must be nonnegative"))
+    return budget
+end
+
+function Inkling2MiniCache(model::Inkling2MiniModel; capacity::Integer,
+        prefill_expert_cache_bytes::Integer=0)
     c = model.config.text
     limit = _strict_host_int(capacity, "Inkling 2 cache capacity")
     0 < limit <= c.max_context || throw(ArgumentError("Inkling 2 cache capacity is out of range"))
     visits = c.layers + (c.passes - 1) * (c.core_end - c.core_start)
-    return Inkling2MiniCache(model, limit, 0, Any[nothing for _ in 1:visits])
+    budget = _inkling2_prefill_expert_budget(prefill_expert_cache_bytes)
+    return Inkling2MiniCache(model, limit, 0, Any[nothing for _ in 1:visits], budget, nothing)
+end
+
+_inkling2_release_request_experts!(::Nothing) = nothing
+_inkling2_failed_prefill_experts!(::Nothing, error) = false
+
+function _inkling2_clear_prefill_experts!(cache::Inkling2MiniCache)
+    retained = cache.prefill_experts
+    cache.prefill_experts = nothing
+    _inkling2_release_request_experts!(retained)
+    return nothing
 end
 
 function reset_inkling2_cache!(cache::Inkling2MiniCache)
+    _inkling2_clear_prefill_experts!(cache)
     fill!(cache.visits, nothing)
     cache.position = 0
     return cache
@@ -97,6 +130,9 @@ end
 # have a larger leading stride than their logical size.
 _inkling2_projection_rows(projected, rows) = size(projected, 2) == 1 ?
     reshape(view(vec(projected), rows), :, 1) : projected[rows,:]
+
+_inkling2_kv_projection_rows(projected, rows, weights) =
+    _inkling2_projection_rows(projected, rows)
 
 _inkling2_key_scores(keys, queries) = batched_mul(NNlib.batched_transpose(keys), queries)
 _inkling2_value_context(values, probabilities) = batched_mul(values, probabilities)
@@ -219,8 +255,8 @@ function _inkling2_text_attention(model, attn, sliding, inputs, visit, past, lim
     if shared_kv
         k_rows = last(gate_rows) .+ (1:d*kv_heads)
         v_rows = last(k_rows) .+ (1:d*kv_heads)
-        k_states = _inkling2_projection_rows(projected, k_rows)
-        v_states = _inkling2_projection_rows(projected, v_rows)
+        k_states = _inkling2_kv_projection_rows(projected, k_rows, attn.kconv.static)
+        v_states = _inkling2_kv_projection_rows(projected, v_rows, attn.vconv.static)
     else
         k_states, v_states = attn.k * k_input, attn.v * v_input
     end
@@ -313,6 +349,7 @@ function _inkling2_routes(model, layer, x)
 end
 
 _inkling2_prefill_workspace(model, x) = nothing
+_inkling2_forward_prefill_workspace(cache, x) = _inkling2_prefill_workspace(cache.model, x)
 _inkling2_release_prefill_workspace!(::Nothing) = nothing
 
 _inkling2_moe(model, layer, x, shifts, workspace) = _inkling2_moe(model, layer, x, shifts)
@@ -346,7 +383,12 @@ function _inkling2_prepare_mix(blocks, partial)
     return permutedims(stacked, (1,3,2))
 end
 
-function _inkling2_mix_prepared(stacked, queries, flat=reshape(stacked, size(stacked, 1), :))
+_inkling2_mix_member(result, index) = result[:,index,:]
+_inkling2_loop_message_member(result, index) = _inkling2_mix_member(result, index)
+_inkling2_layer_mix_member(result, index) = _inkling2_mix_member(result, index)
+
+function _inkling2_mix_prepared(stacked, queries, flat=reshape(stacked, size(stacked, 1), :);
+        select_member=_inkling2_mix_member)
     h, count, tokens = size(stacked)
     query_count = size(queries, 2)
     scores = transpose(queries) * flat
@@ -358,15 +400,16 @@ function _inkling2_mix_prepared(stacked, queries, flat=reshape(stacked, size(sta
     weights = softmax(scores .* inv(sqrt(Float32(h))); dims=1)
     result = batched_mul(stacked, weights)
     query_count == 1 && return (reshape(result, h, tokens),)
-    return ntuple(i -> result[:,i,:], query_count)
+    return ntuple(i -> select_member(result, i), query_count)
 end
 
-_inkling2_mix(blocks, partial, queries) =
-    _inkling2_mix_prepared(_inkling2_prepare_mix(blocks, partial), queries)
+_inkling2_mix(blocks, partial, queries; select_member=_inkling2_mix_member) =
+    _inkling2_mix_prepared(_inkling2_prepare_mix(blocks, partial), queries; select_member)
 
 _inkling2_mix_workspace(x) = nothing
 _inkling2_release_mix_workspace!(::Nothing) = nothing
-_inkling2_mix(blocks, partial, queries, workspace) = _inkling2_mix(blocks, partial, queries)
+_inkling2_mix(blocks, partial, queries, workspace; select_member=_inkling2_mix_member) =
+    _inkling2_mix(blocks, partial, queries; select_member)
 
 function _inkling2_gate_input(hidden, message, eps, normalized_hidden)
     normalized_hidden === nothing && (normalized_hidden = _inkling2_rms(hidden, eps))
@@ -384,7 +427,8 @@ function _inkling2_layer(model, i, x, blocks, messages, visit, past, limit, shif
     layer = model.text.layers[i+1]
     sliding = c.sliding[i+1]
     partial = x
-    inputs = layer.queries === nothing ? (x,) : _inkling2_mix(blocks, x, layer.queries, scratch.mix)
+    inputs = layer.queries === nothing ? (x,) :
+        _inkling2_mix(blocks, x, layer.queries, scratch.mix; select_member=_inkling2_layer_mix_member)
     inputs = sliding ? (inputs[1], inputs[1], inputs[1]) :
         layer.queries === nothing ? (x, x, x) : inputs
     if messages !== nothing
@@ -449,7 +493,8 @@ function _inkling2_decoder(model, visits, past, limit, x, workspace)
             for i in c.core_start:c.core_end-1
                 slot += 1
                 message = previous_mix === nothing ? nothing :
-                    _inkling2_mix_prepared(previous_mix, model.text.messages[i-c.core_start+1])
+                    _inkling2_mix_prepared(previous_mix, model.text.messages[i-c.core_start+1];
+                        select_member=_inkling2_loop_message_member)
                 x, blocks, recent[slot] = _inkling2_layer(model, i, x, blocks, message, visits[slot], past, limit, shifts, workspace, scratch)
             end
         end
@@ -485,9 +530,23 @@ function inkling2_forward!(cache::Inkling2MiniCache, ids::AbstractVector;
         size(image_features) == (model.config.text.hidden, count) ||
             throw(DimensionMismatch("Inkling 2 image features must match the placeholder count"))
     end
+    length(ids) == 1 && _inkling2_clear_prefill_experts!(cache)
+    logits, visits = try
+        _inkling2_forward_chunk(cache, ids, positions, image_features, last_only)
+    catch error
+        _inkling2_failed_prefill_experts!(cache.prefill_experts, error) || rethrow()
+        _inkling2_forward_chunk(cache, ids, positions, image_features, last_only)
+    end
+    cache.visits = visits
+    cache.position += length(ids)
+    return logits
+end
+
+function _inkling2_forward_chunk(cache, ids, positions, image_features, last_only)
+    model = cache.model
     x = _inkling2_rms(model.text.embedding[:,model.device(ids)], model.config.text.eps, model.text.embed_norm)
     image_features === nothing || (x[:,model.device(positions)] = image_features)
-    workspace = _inkling2_prefill_workspace(model, x)
+    workspace = _inkling2_forward_prefill_workspace(cache, x)
     hidden, visits = try
         _inkling2_decoder(model, cache.visits, cache.position, cache.capacity, x, workspace)
     finally
@@ -495,34 +554,38 @@ function inkling2_forward!(cache::Inkling2MiniCache, ids::AbstractVector;
     end
     last_only && (hidden = hidden[:,end:end])
     logits = _inkling2_softcap.(model.text.output * hidden, model.config.text.logit_cap)
-    cache.visits = visits
-    cache.position += length(ids)
-    return logits
+    return logits, visits
 end
 
 const _INKLING2_PREFILL_CHUNK = 512
 
 function _inkling2_generate(model, ids; features=nothing, max_new_tokens=128,
-        prefill_chunk=_INKLING2_PREFILL_CHUNK,
+        prefill_chunk=_INKLING2_PREFILL_CHUNK, prefill_expert_cache_bytes=0,
         temperature=0f0, top_k=nothing, top_p=nothing, rng=default_rng())
     count = _strict_host_int(max_new_tokens, "Inkling 2 max_new_tokens")
     chunk = _strict_host_int(prefill_chunk, "Inkling 2 prefill_chunk")
+    budget = _inkling2_prefill_expert_budget(prefill_expert_cache_bytes)
     count >= 0 && chunk > 0 || throw(ArgumentError("invalid Inkling 2 generation limits"))
     isempty(ids) && throw(ArgumentError("Inkling 2 requires at least one prompt token"))
     limit = model.config.text.max_context
     length(ids) <= limit && count <= limit - length(ids) ||
         throw(ArgumentError("Inkling 2 prompt and generation exceed model context"))
     count == 0 && return Int[]
-    cache = Inkling2MiniCache(model; capacity=length(ids) + count)
+    cache = Inkling2MiniCache(model; capacity=length(ids) + count,
+        prefill_expert_cache_bytes=length(ids)-chunk >= 16 ? budget : 0)
     logits = nothing
     images_seen = 0
-    for start in 1:chunk:length(ids)
-        tokens = ids[start:min(start+chunk-1, length(ids))]
-        image_count = Base.count(==(model.config.image_id), tokens)
-        image_chunk = features === nothing || image_count == 0 ? nothing :
-            features[:,images_seen+1:images_seen+image_count]
-        logits = inkling2_forward!(cache, tokens; image_features=image_chunk, last_only=true)
-        images_seen += image_count
+    try
+        for start in 1:chunk:length(ids)
+            tokens = ids[start:min(start+chunk-1, length(ids))]
+            image_count = Base.count(==(model.config.image_id), tokens)
+            image_chunk = features === nothing || image_count == 0 ? nothing :
+                features[:,images_seen+1:images_seen+image_count]
+            logits = inkling2_forward!(cache, tokens; image_features=image_chunk, last_only=true)
+            images_seen += image_count
+        end
+    finally
+        _inkling2_clear_prefill_experts!(cache)
     end
     generated = Int[]
     for step in 1:count

@@ -162,6 +162,28 @@ function LifeAI._inkling2_attention_context(
     return LifeAI._inkling2_value_context(v, dots)
 end
 
+const _Inkling2MixView = SubArray{Float32,2,<:CUDA.CuArray{Float32,3},
+    <:Tuple{Base.Slice,Int,Base.Slice}}
+const _Inkling2MixInput = Union{CUDA.CuMatrix{Float32},_Inkling2MixView}
+
+function _inkling2_cuda_mix_member(result, index)
+    size(result, 3) == 1 && return LifeAI._inkling2_mix_member(result, index)
+    return view(result, :, index, :)
+end
+
+LifeAI._inkling2_loop_message_member(result::CUDA.CuArray{Float32,3}, index) =
+    _inkling2_cuda_mix_member(result, index)
+
+LifeAI._inkling2_layer_mix_member(result::CUDA.CuArray{Float32,3}, index) =
+    _inkling2_cuda_mix_member(result, index)
+
+_inkling2_mix_source(input::CUDA.CuMatrix) = (input, nothing)
+_inkling2_mix_source(input::_Inkling2MixView) = (parent(input), parentindices(input)[2])
+
+@inline _inkling2_mix_offset(input, ::Nothing, token, rows) = token * rows
+@inline _inkling2_mix_offset(input, index, token, rows) =
+    (token * size(input, 2) + index - 1) * rows
+
 @inline _inkling2_norm_weight(weight::Float32, index) = weight
 @inline _inkling2_norm_weight(weight, index) = @inbounds weight[(index - 1) % length(weight) + 1]
 
@@ -206,18 +228,28 @@ end
     return
 end
 
-function _inkling2_normalize_kernel!(output, input, weight, parameter, mode)
-    offset = (CUDA.blockIdx().x - 1) * size(input, 1)
-    _inkling2_normalize_column!(output, offset, input, offset, weight, parameter, mode)
+function _inkling2_normalize_kernel!(output, input, index, weight, parameter, mode)
+    token = CUDA.blockIdx().x - 1
+    rows = size(output, 1)
+    offset = token * rows
+    input_offset = _inkling2_mix_offset(input, index, token, rows)
+    _inkling2_normalize_column!(output, offset, input, input_offset, weight, parameter, mode, rows, offset)
     return
 end
 
-function _inkling2_normalize(input, weight, parameter, mode)
-    output = similar(input)
-    isempty(input) && return output
-    rows = size(input, 1)
-    CUDA.@cuda threads=_inkling2_reduction_threads(rows) blocks=(length(input) ÷ rows) _inkling2_normalize_kernel!(
-        output, input, weight, Float32(parameter), mode)
+_inkling2_normalize(input, weight, parameter, mode) =
+    _inkling2_normalize!(similar(input), input, nothing, weight, parameter, mode)
+
+function _inkling2_normalize(input::_Inkling2MixView, weight, parameter, mode)
+    source, index = _inkling2_mix_source(input)
+    return _inkling2_normalize!(similar(source, size(input)), source, index, weight, parameter, mode)
+end
+
+function _inkling2_normalize!(output, input, index, weight, parameter, mode)
+    isempty(output) && return output
+    rows = size(output, 1)
+    CUDA.@cuda threads=_inkling2_reduction_threads(rows) blocks=(length(output) ÷ rows) _inkling2_normalize_kernel!(
+        output, input, index, weight, Float32(parameter), mode)
     return output
 end
 
@@ -274,7 +306,8 @@ function _inkling2_update_mix_partial_kernel!(stack, partial)
 end
 
 function LifeAI._inkling2_mix(blocks::Vector{CUDA.CuArray{Float32,2,B}},
-        partial::CUDA.CuArray{Float32,2,B}, queries, workspace::_Inkling2MixWorkspace{B}) where {B}
+        partial::CUDA.CuArray{Float32,2,B}, queries, workspace::_Inkling2MixWorkspace{B};
+        select_member=LifeAI._inkling2_mix_member) where {B}
     rows, tokens = size(partial)
     if workspace.blocks === blocks && size(workspace.stack) == (rows, length(blocks) + 1, tokens)
         # The previous mix's GEMMs were submitted on this stream before we
@@ -283,38 +316,41 @@ function LifeAI._inkling2_mix(blocks::Vector{CUDA.CuArray{Float32,2,B}},
             workspace.stack, partial)
     else
         if isempty(blocks) || isempty(partial) || !all(block -> size(block) == size(partial), blocks)
-            return LifeAI._inkling2_mix(blocks, partial, queries)
+            return LifeAI._inkling2_mix(blocks, partial, queries; select_member)
         end
         LifeAI._inkling2_release_mix_workspace!(workspace)
         workspace.stack = LifeAI._inkling2_prepare_mix(blocks, partial)
         workspace.flat = reshape(workspace.stack, rows, :)
         workspace.blocks = blocks
     end
-    return LifeAI._inkling2_mix_prepared(workspace.stack, queries, workspace.flat)
+    return LifeAI._inkling2_mix_prepared(workspace.stack, queries, workspace.flat; select_member)
 end
 
-function _inkling2_gate_input_kernel!(output, hidden, message, eps, hidden_normalized)
+function _inkling2_gate_input_kernel!(output, hidden, hidden_index, message, message_index, eps, hidden_normalized)
     column = CUDA.blockIdx().x - 1
     token, member = divrem(column, 2)
     rows = size(hidden, 1)
-    input_offset = token * rows
     output_offset = column * rows
     if member == 1
-        _inkling2_normalize_column!(output, output_offset, message, input_offset, 1f0, eps, Val(:rms))
-    elseif hidden_normalized
-        # Sliding attention can reuse one normalized hidden state across three gates.
-        row = CUDA.threadIdx().x
-        while row <= rows
-            @inbounds output[output_offset+row] = hidden[input_offset+row]
-            row += CUDA.blockDim().x
-        end
+        message_offset = _inkling2_mix_offset(message, message_index, token, rows)
+        _inkling2_normalize_column!(output, output_offset, message, message_offset, 1f0, eps, Val(:rms), rows)
     else
-        _inkling2_normalize_column!(output, output_offset, hidden, input_offset, 1f0, eps, Val(:rms))
+        hidden_offset = _inkling2_mix_offset(hidden, hidden_index, token, rows)
+        if hidden_normalized
+            # Sliding attention can reuse one normalized hidden state across three gates.
+            row = CUDA.threadIdx().x
+            while row <= rows
+                @inbounds output[output_offset+row] = hidden[hidden_offset+row]
+                row += CUDA.blockDim().x
+            end
+        else
+            _inkling2_normalize_column!(output, output_offset, hidden, hidden_offset, 1f0, eps, Val(:rms), rows)
+        end
     end
     return
 end
 
-function LifeAI._inkling2_gate_input(hidden::CUDA.CuMatrix{Float32}, message::CUDA.CuMatrix{Float32},
+function LifeAI._inkling2_gate_input(hidden::_Inkling2MixInput, message::_Inkling2MixInput,
         eps, normalized_hidden::Union{Nothing,CUDA.CuMatrix{Float32}})
     left = normalized_hidden === nothing ? hidden : normalized_hidden
     if isempty(left) || size(left) != size(message)
@@ -322,10 +358,13 @@ function LifeAI._inkling2_gate_input(hidden::CUDA.CuMatrix{Float32}, message::CU
             hidden, message, eps, normalized_hidden)
     end
     rows, tokens = size(left)
-    output = similar(left, 2rows, tokens)
-    # Write the same dense column layout that the controller GEMM expects.
+    hidden_source, hidden_index = _inkling2_mix_source(left)
+    message_source, message_index = _inkling2_mix_source(message)
+    # The controller GEMM reads dense columns even when either source is strided.
+    output = similar(hidden_source, 2rows, tokens)
     CUDA.@cuda threads=_inkling2_reduction_threads(rows) blocks=(2tokens) _inkling2_gate_input_kernel!(
-        output, left, message, Float32(eps), normalized_hidden !== nothing)
+        output, hidden_source, hidden_index, message_source, message_index,
+        Float32(eps), normalized_hidden !== nothing)
     return output
 end
 
@@ -333,6 +372,14 @@ const _Inkling2NormalizationWeight = Union{Float32,CUDA.CuArray{Float32}}
 
 LifeAI._inkling2_rms(input::CUDA.CuArray{Float32}, eps, weight::_Inkling2NormalizationWeight=1f0) =
     _inkling2_normalize(input, weight, eps, Val(:rms))
+
+LifeAI._inkling2_rms(input::_Inkling2MixView, eps, weight::_Inkling2NormalizationWeight=1f0) =
+    _inkling2_normalize(input, weight, eps, Val(:rms))
+
+function LifeAI._inkling2_rms(input::_Inkling2MixView, eps, weight)
+    source, index = _inkling2_mix_source(input)
+    return LifeAI._inkling2_rms(LifeAI._inkling2_mix_member(source, index), eps, weight)
+end
 
 LifeAI._inkling2_clip(input::CUDA.CuArray{Float32}, threshold, weight::_Inkling2NormalizationWeight=1f0) =
     _inkling2_normalize(input, weight, threshold, Val(:clip))
@@ -398,6 +445,15 @@ function LifeAI._inkling2_projected_attention_output(
     return out
 end
 
+const _Inkling2CuProjectionRows = SubArray{Float32,2,<:CUDA.CuMatrix{Float32},
+    <:Tuple{UnitRange{Int},Base.Slice}}
+
+# The short convolution can read these rows at the packed projection's stride.
+LifeAI._inkling2_kv_projection_rows(projected::CUDA.CuMatrix{Float32}, rows::UnitRange{Int},
+        weights::CUDA.CuMatrix{Float32}) =
+    size(projected, 2) > 1 ? view(projected, rows, :) :
+    LifeAI._inkling2_projection_rows(projected, rows)
+
 @inline function _inkling2_conv_value(x, history, row, position, taps)
     if position > 0
         return @inbounds x[row,position]
@@ -435,12 +491,12 @@ function _inkling2_short_conv_kernel!(out, tail, x, history, weights, dynamic, h
     return
 end
 
-function LifeAI._inkling2_convolve(x::CUDA.CuArray{Float32,2}, history,
-        weights::CUDA.CuArray{Float32,2}, dynamic=nothing, heads=1)
+function LifeAI._inkling2_convolve(x::Union{CUDA.CuMatrix{Float32},_Inkling2CuProjectionRows}, history,
+        weights::CUDA.CuMatrix{Float32}, dynamic=nothing, heads=1)
     width, tokens = size(x)
     taps = size(weights, 2)
-    out = similar(x)
-    tail = similar(x, width, taps - 1)
+    out = similar(parent(x), width, tokens)
+    tail = similar(parent(x), width, taps - 1)
     scale = inv(sqrt(Float32(dynamic === nothing ? taps + 1 : 2taps + 1)))
     count = width * max(tokens, taps - 1)
     CUDA.@cuda threads=128 blocks=cld(count, 128) _inkling2_short_conv_kernel!(

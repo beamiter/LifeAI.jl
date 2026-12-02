@@ -80,12 +80,16 @@ function load_hf_inkling2_mini_config(path::AbstractString)
     return Inkling2MiniConfig(text, vision, eos_id, image_id)
 end
 
-struct _Inkling2NVFP4Experts{A,S,D}
+struct _Inkling2NVFP4Experts{A,S,D,N}
     packed::A
     scales::A
     factors::S
     device_factors::D
+    native_scales::N
 end
+
+_Inkling2NVFP4Experts(packed, scales, factors, device_factors) =
+    _Inkling2NVFP4Experts(packed, scales, factors, device_factors, nothing)
 
 _Inkling2NVFP4Experts(packed, scales, factors) =
     _Inkling2NVFP4Experts(packed, scales, factors, factors)
@@ -101,6 +105,12 @@ end
 
 _inkling2_resident_experts(experts) =
     throw(ArgumentError("expert_backend=:bf16 requires CUDA-resident Inkling 2 weights"))
+
+_inkling2_load_native_runtime(device, native_library_dir) =
+    throw(ArgumentError("expert_backend=:native requires the LifeAI CUDA extension"))
+
+_inkling2_prepare_native_experts(model, runtime) =
+    throw(ArgumentError("expert_backend=:native requires the LifeAI CUDA extension"))
 
 struct Inkling2MiniModel{C,T,V,D}
     config::C
@@ -126,7 +136,8 @@ function _inkling2_tensor(reader, name, shape)
     return read_safetensors_tensor(reader, name; target_dtype=Float32)
 end
 
-function _inkling2_load_experts(reader, prefix, output, input, experts, device)
+function _inkling2_load_experts(reader, prefix, output, input, experts, device;
+        retain_native_scales::Bool=false)
     function read_packed(name, shape, dtype)
         location = _inkling2_tensor_location(reader, name, shape, dtype)
         # Work in the serialized order so each expert is contiguous and the
@@ -142,11 +153,14 @@ function _inkling2_load_experts(reader, prefix, output, input, experts, device)
     packed = read_packed(prefix, (experts, output, input ÷ 2), "U8")
     scales = read_packed(prefix * "_scale", (experts, output, input ÷ 16), "F8_E4M3")
     amax = _inkling2_tensor(reader, prefix * "_amax", (experts,))
-    denominator = only(_inkling2_tensor(reader, prefix * "_outer_scale_denominator", (1,)))
+    denominator_tensor = _inkling2_tensor(reader, prefix * "_outer_scale_denominator", (1,))
+    denominator = only(denominator_tensor)
     factors = amax ./ denominator
     isfinite(denominator) && denominator > 0 && all(x -> isfinite(x) && x >= 0, factors) ||
         throw(ArgumentError("invalid Inkling 2 NVFP4 outer scales in `$prefix`"))
-    return _Inkling2NVFP4Experts(packed, scales, factors, device(factors))
+    # Native kernels apply these operands separately to match checkpoint arithmetic.
+    native_scales = retain_native_scales ? (; amax=device(amax), denominator=device(denominator_tensor)) : nothing
+    return _Inkling2NVFP4Experts(packed, scales, factors, device(factors), native_scales)
 end
 
 _inkling2_heads(c, sliding) = sliding ?
@@ -203,7 +217,8 @@ function _inkling2_load_layer(reader, take, c, i, device, expert_backend)
                 gain=weight("$prefix.gain_weight", (h, c.rank)))
         end : nothing
     function experts(name, output, input)
-        weight = _inkling2_load_experts(reader, "$p.mlp.experts.$name", output, input, c.experts, device)
+        weight = _inkling2_load_experts(reader, "$p.mlp.experts.$name", output, input, c.experts, device;
+            retain_native_scales=expert_backend === :native)
         return expert_backend === :bf16 ? _inkling2_resident_experts(weight) : weight
     end
     return (
@@ -218,7 +233,8 @@ function _inkling2_load_layer(reader, take, c, i, device, expert_backend)
 end
 
 """
-    load_hf_inkling2_mini(path; device=identity, vision=true, expert_backend=:packed, on_layer=nothing)
+    load_hf_inkling2_mini(path; device=identity, vision=true, expert_backend=:packed,
+        native_library_dir=nothing, on_layer=nothing)
 
 Load the original Thinking Machines checkpoint. `:packed` keeps the NVFP4
 and MXFP8 experts compressed. On supported CUDA devices, single-token decode
@@ -226,11 +242,24 @@ uses packed Float32 GEMV and prefill chunks of at least 16 tokens use BF16
 grouped GEMM with transient expansion of active experts. `:reference` selects
 the Float32 expert implementation that expands selected experts per forward.
 `:bf16` pre-expands CUDA experts to BF16 for grouped GEMMs and uses more VRAM.
+`:native` opts into native NVFP4/MXFP8 grouped prefill for supported chunk sizes,
+with packed experts for other chunks and decode. Supply a local library bundle
+as `native_library_dir`. This backend requires an SM120 CUDA device, one default
+Julia thread, and blocking CUDA.jl synchronization.
 """
 function load_hf_inkling2_mini(path::AbstractString; device=identity, vision::Bool=true,
-        expert_backend::Symbol=:packed, on_layer=nothing)
-    expert_backend in (:packed, :bf16, :reference) ||
-        throw(ArgumentError("Inkling 2 expert_backend must be :packed, :bf16 or :reference"))
+        expert_backend::Symbol=:packed, native_library_dir::Union{Nothing,AbstractString}=nothing,
+        on_layer=nothing)
+    expert_backend in (:packed, :bf16, :reference, :native) ||
+        throw(ArgumentError("Inkling 2 expert_backend must be :packed, :bf16, :reference or :native"))
+    runtime = nothing
+    if expert_backend === :native
+        native_library_dir !== nothing && !isempty(native_library_dir) ||
+            throw(ArgumentError("expert_backend=:native requires native_library_dir"))
+        runtime = _inkling2_load_native_runtime(device, native_library_dir)
+    elseif native_library_dir !== nothing
+        throw(ArgumentError("native_library_dir requires expert_backend=:native"))
+    end
     config = load_hf_inkling2_mini_config(path)
     c, v = config.text, config.vision
     expert_backend === :bf16 && c.experts > 1024 &&
@@ -256,5 +285,6 @@ function load_hf_inkling2_mini(path::AbstractString; device=identity, vision::Bo
         messages=messages, expert_backend=expert_backend,
     )
     vision_weights = vision ? _inkling2_load_vision(take, v, h) : nothing
-    return Inkling2MiniModel(config, text, vision_weights, device)
+    model = Inkling2MiniModel(config, text, vision_weights, device)
+    return expert_backend === :native ? _inkling2_prepare_native_experts(model, runtime) : model
 end

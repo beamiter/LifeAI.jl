@@ -6070,5 +6070,7 @@ include("ripple_projection.jl")
 include("inkling2_experts.jl")
 include("ripple_rope.jl")
 include("inkling2_resident.jl")
+include("inkling2_native_ffi.jl")
+include("inkling2_native.jl")
 
 end # module LifeAICUDAExt

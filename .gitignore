@@ -33,6 +33,12 @@ benchmark_results/inkling2_mini/*
 !benchmark_results/inkling2_mini/native_device_routing.json
 !benchmark_results/inkling2_mini/wide_attention_projection.json
 !benchmark_results/inkling2_mini/fused_attention_projection.json
+!benchmark_results/inkling2_mini/strided_prefill_consumers.json
+!benchmark_results/inkling2_mini/global_qkv_mix_views.json
+!benchmark_results/inkling2_mini/packed_nvfp4_staging_experiments.json
+!benchmark_results/inkling2_mini/prefill_cross_chunk_expert_cache.json
+!benchmark_results/inkling2_mini/prefill_adaptive_expert_budget.json
+!benchmark_results/inkling2_mini/native_expert_backend.json
 !benchmark_results/flint_decode_optimized/
 benchmark_results/flint_decode_optimized/*
 !benchmark_results/flint_decode_optimized/summary.json

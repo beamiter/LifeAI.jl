@@ -429,6 +429,32 @@ inkling2_test_residual_mix(identity)
         @test all(isnothing, chunked.visits)
         @test inkling2_forward!(chunked, ids; image_features=features, last_only=true) ≈ logits[:,end:end]
         inkling2_test_global_kv(model)
+
+        @testset "Native backend selection" begin
+            @test_throws ArgumentError load_hf_inkling2_mini(path; expert_backend=:native)
+            @test_throws ArgumentError load_hf_inkling2_mini(path; expert_backend=:native,
+                native_library_dir="")
+            @test_throws ArgumentError load_hf_inkling2_mini(path; expert_backend=:native,
+                native_library_dir=path, device=identity)
+            @test_throws ArgumentError load_hf_inkling2_mini(path; native_library_dir=path)
+        end
+
+        @testset "Prefill expert budget on CPU" begin
+            for invalid in (-1, true, big(typemax(Int)) + 1)
+                @test_throws ArgumentError Inkling2MiniCache(model; capacity=8,
+                    prefill_expert_cache_bytes=invalid)
+            end
+            tokens = [3, 9, 1, 7, 8, 3]
+            for budget in (0, 1 << 20)
+                budgeted = Inkling2MiniCache(model; capacity=8, prefill_expert_cache_bytes=budget)
+                baseline = Inkling2MiniCache(model; capacity=8)
+                @test isequal(inkling2_forward!(budgeted, tokens), inkling2_forward!(baseline, tokens))
+                @test budgeted.prefill_experts === nothing
+                @test LifeAI._inkling2_generate(model, tokens; max_new_tokens=2, prefill_chunk=3,
+                    prefill_expert_cache_bytes=budget) ==
+                    LifeAI._inkling2_generate(model, tokens; max_new_tokens=2, prefill_chunk=3)
+            end
+        end
     end
 end
 
@@ -534,7 +560,9 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
                 fourth = LifeAI._inkling2_mix(cases[4]..., workspace)
                 @test workspace.blocks === blocks
                 fifth = LifeAI._inkling2_mix(cases[5]..., workspace)
-                (first, second, third, fourth, fifth)
+                selected = LifeAI._inkling2_mix(cases[5]..., workspace;
+                    select_member=LifeAI._inkling2_layer_mix_member)
+                (first, second, third, fourth, fifth, selected)
             finally
                 LifeAI._inkling2_release_mix_workspace!(workspace)
             end
@@ -546,9 +574,117 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
             @test reference[1] != reference[2]
             @test reference[2] != reference[3]
             @test reference[2] == reference[4]
-            for (outputs, expected) in zip(actual, reference)
+            @test all(x -> x isa SubArray && size(x) == (rows, tokens), last(actual))
+            @test map(bits, last(actual)) == last(reference)
+            for (outputs, expected) in zip(actual[1:5], reference)
                 @test all(x -> x isa CUDA.CuArray{Float32,2} && size(x) == (rows, tokens), outputs)
                 @test map(bits, outputs) == expected
+            end
+        end
+    end
+
+    function inkling2_test_strided_prefill_consumers()
+        @testset "CUDA strided loop messages and K/V projections" begin
+            rng = Xoshiro(801)
+            bits(x) = reinterpret(UInt32, vec(Array(x)))
+            for (rows, tokens) in ((17, 1), (31, 2), (2304, 17))
+                members = 4
+                result = randn(rng, Float32, rows, members, tokens)
+                result[1, 3, 1] = -0f0
+                source = CUDA.cu(result)
+                hidden = CUDA.cu(randn(rng, Float32, rows, tokens))
+                matrix(m, n) = CUDA.cu(randn(rng, Float32, m, n) ./ sqrt(Float32(n)))
+                controller = (; down=matrix(8, 2rows), forget=matrix(rows, 8), gain=matrix(rows, 8))
+                for index in (1, 3, members)
+                    actual = LifeAI._inkling2_loop_message_member(source, index)
+                    baseline = LifeAI._inkling2_mix_member(source, index)
+                    @test size(actual) == (rows, tokens)
+                    @test bits(actual) == bits(baseline)
+                    if tokens > 1
+                        @test actual isa SubArray && parent(actual) === source
+                    else
+                        @test actual isa CUDA.CuMatrix{Float32}
+                    end
+                    for normalized in (nothing, LifeAI._inkling2_rms(hidden, 1f-5))
+                        actual_input = LifeAI._inkling2_gate_input(hidden, actual, 1f-5, normalized)
+                        baseline_input = LifeAI._inkling2_gate_input(hidden, baseline, 1f-5, normalized)
+                        @test bits(actual_input) == bits(baseline_input)
+                        @test bits(LifeAI._inkling2_gate(controller, hidden, actual, 1f-5, normalized)) ==
+                            bits(LifeAI._inkling2_gate(controller, hidden, baseline, 1f-5, normalized))
+                    end
+                end
+            end
+
+            for (width, tokens) in ((17, 1), (17, 2), (1024, 37))
+                rows = 7:6+width
+                source = CUDA.cu(randn(rng, Float32, width+13, tokens))
+                weights = CUDA.cu(randn(rng, Float32, width, 4))
+                actual = LifeAI._inkling2_kv_projection_rows(source, rows, weights)
+                baseline = LifeAI._inkling2_projection_rows(source, rows)
+                @test bits(actual) == bits(baseline)
+                if tokens > 1
+                    @test actual isa SubArray && parent(actual) === source
+                else
+                    @test actual isa CUDA.CuMatrix{Float32}
+                end
+                for history in (nothing, CUDA.cu(randn(rng, Float32, width, 3)))
+                    output, tail = LifeAI._inkling2_convolve(actual, history, weights)
+                    expected, expected_tail = LifeAI._inkling2_convolve(baseline, history, weights)
+                    @test output isa CUDA.CuMatrix{Float32}
+                    @test tail isa CUDA.CuMatrix{Float32}
+                    @test bits(output) == bits(expected)
+                    @test bits(tail) == bits(expected_tail)
+                end
+            end
+        end
+    end
+
+    function inkling2_test_strided_attention_mixer()
+        @testset "CUDA strided attention mixer consumers" begin
+            rng = Xoshiro(920)
+            bits(x) = reinterpret(UInt32, vec(Array(x)))
+            for (rows, tokens) in ((17, 1), (31, 2), (2304, 17))
+                hidden_values = randn(rng, Float32, rows, 3, tokens)
+                hidden_values[1, 2, 1] = -0f0
+                hidden_source = CUDA.cu(hidden_values)
+                message_source = CUDA.cu(randn(rng, Float32, rows, 4, tokens))
+                hidden = LifeAI._inkling2_layer_mix_member(hidden_source, 2)
+                message = LifeAI._inkling2_loop_message_member(message_source, 3)
+                dense_hidden = LifeAI._inkling2_mix_member(hidden_source, 2)
+                dense_message = LifeAI._inkling2_mix_member(message_source, 3)
+                @test size(hidden) == (rows, tokens)
+                @test bits(hidden) == bits(dense_hidden)
+                if tokens > 1
+                    @test hidden isa SubArray && parent(hidden) === hidden_source
+                else
+                    @test hidden isa CUDA.CuMatrix{Float32}
+                end
+                weights = (1f0, -0.25f0, CUDA.cu(randn(rng, Float32, rows)),
+                    CUDA.cu(randn(rng, Float32, rows, tokens)))
+                for weight in weights
+                    actual = LifeAI._inkling2_rms(hidden, 1f-5, weight)
+                    expected = LifeAI._inkling2_rms(dense_hidden, 1f-5, weight)
+                    @test actual isa CUDA.CuMatrix{Float32}
+                    @test bits(actual) == bits(expected)
+                end
+                weight64 = CUDA.CuArray(randn(rng, Float64, rows, tokens))
+                wrapped = CUDA.cu(randn(rng, Float32, rows+4, tokens))
+                for weight in (-0.125, weight64, view(wrapped, 3:rows+2, :))
+                    @test isequal(Array(LifeAI._inkling2_rms(hidden, 1f-5, weight)),
+                        Array(LifeAI._inkling2_rms(dense_hidden, 1f-5, weight)))
+                end
+                matrix(m, n) = CUDA.cu(randn(rng, Float32, m, n) ./ sqrt(Float32(n)))
+                controller = (; down=matrix(8, 2rows), forget=matrix(rows, 8), gain=matrix(rows, 8))
+                for normalized in (nothing, LifeAI._inkling2_rms(dense_hidden, 1f-5))
+                    expected_input = LifeAI._inkling2_gate_input(dense_hidden, dense_message, 1f-5, normalized)
+                    expected_gate = LifeAI._inkling2_gate(controller, dense_hidden, dense_message, 1f-5, normalized)
+                    for input_message in (message, dense_message)
+                        @test bits(LifeAI._inkling2_gate_input(hidden, input_message, 1f-5, normalized)) ==
+                            bits(expected_input)
+                        @test bits(LifeAI._inkling2_gate(controller, hidden, input_message, 1f-5, normalized)) ==
+                            bits(expected_gate)
+                    end
+                end
             end
         end
     end
@@ -1250,6 +1386,123 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
         return y
     end
 
+    mutable struct Inkling2OutputOOMProbe{A}
+        output::A
+        fail_next::Bool
+        calls::Int
+    end
+
+    function Base.:*(probe::Inkling2OutputOOMProbe, hidden)
+        probe.calls += 1
+        if probe.fail_next
+            probe.fail_next = false
+            throw(CUDA.OutOfGPUMemoryError(1))
+        end
+        return probe.output * hidden
+    end
+
+    function inkling2_test_request_retention_limit(extension)
+        @testset "CUDA request expert budget" begin
+            gib = 1 << 30
+            limit = extension._inkling2_retention_limit
+            @test limit(8gib, 0, 12gib) == 0
+            @test limit(20gib, 0, 12gib) == 6gib
+            # The four resident GiB already reduced available memory by four.
+            @test limit(16gib, 4gib, 12gib) == 6gib
+            @test limit(4gib, 4gib, 12gib) == 4gib
+            @test limit(100gib, 4gib, 12gib) == 12gib
+            @test limit(100gib, 4gib, 24gib) == 20gib
+        end
+    end
+
+    function inkling2_test_cross_chunk_prefill_experts(model)
+        @testset "Request-local CUDA prefill expert cache" begin
+            ids = repeat([3, 9, 1, 7, 8, 3], 9)
+            budget = 1 << 20
+            baseline = Inkling2MiniCache(model; capacity=40)
+            cached = Inkling2MiniCache(model; capacity=40, prefill_expert_cache_bytes=budget)
+            bits(x) = reinterpret(UInt32, Array(x))
+            @test cached.prefill_experts === nothing
+            try
+                expected = bits(inkling2_forward!(baseline, ids[1:16]))
+                limited = Inkling2MiniCache(model; capacity=40, prefill_expert_cache_bytes=1)
+                try
+                    @test bits(inkling2_forward!(limited, ids[1:16])) == expected
+                    @test limited.prefill_experts === nothing || limited.prefill_experts.retained_bytes == 0
+                finally
+                    LifeAI._inkling2_clear_prefill_experts!(limited)
+                end
+                @test bits(inkling2_forward!(cached, ids[1:16])) == expected
+                owner = cached.prefill_experts
+                @test owner !== nothing
+                @test 0 < owner.retained_bytes <= owner.retention_budget <= budget
+                weights = [(experts, entry.projection.weight) for (experts, entry) in owner.retained
+                    if entry.projection !== nothing]
+                @test !isempty(weights)
+                @test baseline.prefill_experts === nothing
+
+                @test bits(inkling2_forward!(cached, ids[17:33]; last_only=true)) ==
+                    bits(inkling2_forward!(baseline, ids[17:33]; last_only=true))
+                @test cached.prefill_experts === owner
+                @test 0 < owner.retained_bytes <= owner.retention_budget <= budget
+                @test all(owner.retained[experts].projection.weight === weight for (experts, weight) in weights)
+                @test cached.position == 33
+                @test bits(inkling2_forward!(cached, ids[34:34]; last_only=true)) ==
+                    bits(inkling2_forward!(baseline, ids[34:34]; last_only=true))
+                @test cached.position == 34
+                @test cached.prefill_experts === nothing
+                @test isempty(owner.retained) && owner.retained_bytes == 0
+
+                @test reset_inkling2_cache!(cached) === cached
+                inkling2_forward!(cached, ids[1:16])
+                refreshed = cached.prefill_experts
+                @test refreshed !== nothing && refreshed !== owner
+                @test 0 < refreshed.retained_bytes <= refreshed.retention_budget <= budget
+                @test reset_inkling2_cache!(cached) === cached
+                @test cached.prefill_experts === nothing
+                @test isempty(refreshed.retained) && refreshed.retained_bytes == 0
+                @test cached.position == 0 && all(isnothing, cached.visits)
+            finally
+                LifeAI._inkling2_clear_prefill_experts!(cached)
+            end
+
+            probe = Inkling2OutputOOMProbe(model.text.output, false, 0)
+            retry_model = LifeAI.Inkling2MiniModel(model.config, merge(model.text, (; output=probe)),
+                model.vision, model.device)
+            retry_cache = Inkling2MiniCache(retry_model; capacity=49, prefill_expert_cache_bytes=budget)
+            control = Inkling2MiniCache(model; capacity=49)
+            try
+                @test bits(inkling2_forward!(retry_cache, ids[1:16])) ==
+                    bits(inkling2_forward!(control, ids[1:16]))
+                owner = retry_cache.prefill_experts
+                @test owner !== nothing && owner.retained_bytes > 0
+                probe.fail_next = true
+                @test bits(inkling2_forward!(retry_cache, ids[17:33]; last_only=true)) ==
+                    bits(inkling2_forward!(control, ids[17:33]; last_only=true))
+                @test !probe.fail_next && probe.calls == 3
+                @test retry_cache.position == 33
+                @test owner.oom_disabled && owner.retention_budget == 0
+                @test isempty(owner.retained) && owner.retained_bytes == 0
+
+                @test bits(inkling2_forward!(retry_cache, ids[34:49]; last_only=true)) ==
+                    bits(inkling2_forward!(control, ids[34:49]; last_only=true))
+                @test probe.calls == 4 && retry_cache.position == 49
+                @test retry_cache.prefill_experts === owner && owner.oom_disabled
+                @test isempty(owner.retained) && owner.retained_bytes == owner.retention_budget == 0
+
+                reset_inkling2_cache!(retry_cache)
+                reset_inkling2_cache!(control)
+                @test bits(inkling2_forward!(retry_cache, ids[1:16])) ==
+                    bits(inkling2_forward!(control, ids[1:16]))
+                fresh = retry_cache.prefill_experts
+                @test fresh !== nothing && fresh !== owner && !fresh.oom_disabled
+                @test 0 < fresh.retained_bytes <= fresh.retention_budget <= budget
+            finally
+                LifeAI._inkling2_clear_prefill_experts!(retry_cache)
+            end
+        end
+    end
+
     @testset "Inkling 2 Mini CUDA expert backends" begin
         CUDA.functional() || error("LIFEAI_TEST_CUDA requires a functional CUDA device")
         CUDA.allowscalar(false)
@@ -1257,15 +1510,26 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
         inkling2_test_prepare_mix_cuda()
         inkling2_test_gate_input_cuda()
         extension = Base.get_extension(LifeAI, :LifeAICUDAExt)
+        mktempdir() do empty_bundle
+            @test_throws ArgumentError extension._inkling2_native_libraries(empty_bundle)
+        end
+        bridge = extension.InklingNativeFP4
+        owner = CUDA.zeros(Float32, 2, 3)
+        native_tensor = bridge.NativeTensor(owner, bridge.DLF32)
+        @test native_tensor.owner === owner
+        @test native_tensor.shape == [3, 2] && native_tensor.strides == [2, 1]
         inkling2_test_mix_workspace(extension)
+        inkling2_test_strided_prefill_consumers()
+        inkling2_test_strided_attention_mixer()
         inkling2_test_attention_workspace(extension)
         inkling2_test_projected_attention()
         inkling2_test_stage_active(extension)
         inkling2_test_cuda_decode_values(extension)
         inkling2_test_staging_workspace(extension)
         inkling2_test_retained_oom_retry(extension)
+        inkling2_test_request_retention_limit(extension)
         mktempdir() do path
-            inkling2_test_weights(path)
+            inkling2_test_weights(path; max_context=49)
             ids = [3, 9, 1, 7, 8, 3]
             reference = load_hf_inkling2_mini(path; device=CUDA.cu, expert_backend=:reference)
             packed = load_hf_inkling2_mini(path; device=CUDA.cu)
@@ -1279,6 +1543,7 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
             inkling2_test_global_kv(reference)
 
             if extension._inkling2_grouped_supported()
+                inkling2_test_cross_chunk_prefill_experts(packed)
                 inkling2_test_routed_workspace(extension, packed)
                 cpu = load_hf_inkling2_mini(path)
                 bf16 = load_hf_inkling2_mini(path; device=CUDA.cu, expert_backend=:bf16)
