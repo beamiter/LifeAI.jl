@@ -2,7 +2,7 @@
 
 julia_version = "1.12.6"
 manifest_format = "2.0"
-project_hash = "57d996b7359650cda7e8683bed761942a1c93959"
+project_hash = "aac70d545de5c14d55efc8a1f21887c4a0a2988c"
 
 [[deps.ADTypes]]
 git-tree-sha1 = "ec6be48a85c93d995563b84bff8a86bc98df45ce"
@@ -1044,7 +1044,7 @@ uuid = "38a345b3-de98-5d2b-a5d3-14cd9215e700"
 version = "2.42.0+0"
 
 [[deps.LifeAI]]
-deps = ["Adapt", "BFloat16s", "Base64", "CUDA", "ColorTypes", "ConcreteStructs", "Enzyme", "FileIO", "HTTP", "ImageIO", "JSON3", "LaTeXStrings", "Libdl", "LinearAlgebra", "Lux", "LuxCUDA", "MLDataDevices", "NNlib", "Optimisers", "Plots", "Pluto", "PlutoUI", "Random", "Reactant", "SHA", "Serialization", "Sockets", "SpecialFunctions", "Static", "Statistics", "TOML", "Unicode", "Zygote", "cuDNN"]
+deps = ["Adapt", "BFloat16s", "Base64", "CUDA", "ColorTypes", "ConcreteStructs", "Dates", "Enzyme", "FileIO", "HTTP", "ImageIO", "JSON3", "LaTeXStrings", "Libdl", "LinearAlgebra", "Lux", "LuxCUDA", "MLDataDevices", "NNlib", "Optimisers", "Plots", "Pluto", "PlutoUI", "Profile", "Random", "Reactant", "SHA", "Serialization", "Sockets", "SpecialFunctions", "Static", "Statistics", "TOML", "UUIDs", "Unicode", "Zygote", "cuDNN"]
 path = "."
 uuid = "97d4aa85-b24f-40f3-9546-923fb8deb5c5"
 version = "0.1.0"
@@ -1613,6 +1613,11 @@ version = "3.4.2"
 [[deps.Printf]]
 deps = ["Unicode"]
 uuid = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+version = "1.11.0"
+
+[[deps.Profile]]
+deps = ["StyledStrings"]
+uuid = "9abbd945-dff8-562f-b5e8-e1ebf5ef1b79"
 version = "1.11.0"
 
 [[deps.ProgressMeter]]
