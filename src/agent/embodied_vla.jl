@@ -432,6 +432,14 @@ render_environment_rgb(adapter::SafeEnvironmentAdapter; kwargs...) =
         render_environment_rgb(adapter.environment; kwargs...)
     end
 
+_visual_environment_snapshot(env::AbstractAgentEnvironment; kwargs...) =
+    (observe_agent_environment(env), render_environment_rgb(env; kwargs...))
+
+_visual_environment_snapshot(adapter::SafeEnvironmentAdapter; kwargs...) =
+    lock(adapter.dispatch_lock) do
+        _visual_environment_snapshot(adapter.environment; kwargs...)
+    end
+
 function observe_visual_environment(
     env::AbstractAgentEnvironment;
     history::AbstractVector{<:AbstractArray{UInt8,3}}=Array{UInt8,3}[],
@@ -441,8 +449,7 @@ function observe_visual_environment(
 )
     max_h = _strict_host_int(max_history, "max_history")
     max_h > 0 || throw(ArgumentError("max_history must be positive"))
-    obs = observe_agent_environment(env)
-    frame = render_environment_rgb(env; render_kwargs...)
+    obs, frame = _visual_environment_snapshot(env; render_kwargs...)
     new_hist = Array{UInt8,3}[Array{UInt8,3}(f) for f in history]
     push!(new_hist, frame)
     if length(new_hist) > max_h
@@ -559,6 +566,12 @@ function qwen3_vl_embodied_policy(
     end
 end
 
+function _embodied_vla_idempotency_key(episode_id::AbstractString, step::Int)
+    key = "$(episode_id)-step-$(step)"
+    ncodeunits(key) <= 128 && return key
+    return "vla-$(_sha256_hex(episode_id))-step-$(step)"
+end
+
 """
     run_embodied_vla_episode(adapter::SafeEnvironmentAdapter, policy;
                              episode_id="vla-ep-01",
@@ -577,7 +590,7 @@ Chapter 150 [`SafeEnvironmentAdapter`](@ref):
 1. Captures a deterministic RGB visual observation (`:image` or `:video` sliding window).
 2. Builds Qwen3-VL content-list messages and invokes `policy(messages, visual_obs, step)`.
 3. Parses `<tool_call>` JSON strictly via `parse_qwen3_tool_calls`, injects a deterministic
-   per-step `idempotency_key` if omitted, and dispatches strictly through `tool_registry`
+   per-step `idempotency_key` if omitted, rejects invalid explicit keys, and dispatches through `tool_registry`
    / `SafeEnvironmentAdapter`.
 4. Halts immediately on terminal state, e-stop latch, or step budget exhaustion.
 5. Runs `verify_safe_adapter_audit` and writes to `memory_store` **only** on clean
@@ -645,23 +658,30 @@ function run_embodied_vla_episode(
             tool_name = call.name
             args = call.arguments
             if !haskey(args, "idempotency_key")
-                idem_key = "$(ep_id)-step-$(step_idx)"
+                idem_key = _embodied_vla_idempotency_key(ep_id, step_idx)
                 args_pairs = Pair{String,Any}[k => v for (k, v) in pairs(args)]
                 push!(args_pairs, "idempotency_key" => idem_key)
                 call = Qwen3ToolCall(call.name, OrderedJSONObject(args_pairs), call.raw)
             else
-                idem_key = String(args["idempotency_key"])
+                try
+                    idem_key = _safety_idempotency_key(args["idempotency_key"])
+                catch error
+                    error isa ArgumentError || rethrow()
+                    step_error = sprint(showerror, error)
+                end
             end
 
-            prev_audit_len = length(adapter.audit_log)
-            tool_res = invoke_agent_tool(tool_registry, call)
-            if length(adapter.audit_log) > prev_audit_len
-                step_outcome = adapter.audit_log[end]
-            end
-            if !tool_res.ok
-                step_error = something(tool_res.error, "tool invocation failed")
-            elseif step_outcome !== nothing && step_outcome.status in (:timed_out, :failed, :estopped, :rejected)
-                step_error = something(step_outcome.error, "safe action status=$(step_outcome.status)")
+            if step_error === nothing
+                prev_audit_len = length(adapter.audit_log)
+                tool_res = invoke_agent_tool(tool_registry, call)
+                if length(adapter.audit_log) > prev_audit_len
+                    step_outcome = adapter.audit_log[end]
+                end
+                if !tool_res.ok
+                    step_error = something(tool_res.error, "tool invocation failed")
+                elseif step_outcome !== nothing && step_outcome.status in (:timed_out, :failed, :estopped, :rejected)
+                    step_error = something(step_outcome.error, "safe action status=$(step_outcome.status)")
+                end
             end
         end
 
@@ -708,7 +728,12 @@ function run_embodied_vla_episode(
     clean_success = visual_obs.observation.success &&
         visual_obs.observation.terminal &&
         !adapter.estop.active &&
-        all(s -> s.error === nothing && s.outcome !== nothing && s.outcome.status in (:executed, :replayed), steps)
+        all(steps) do step
+            outcome = step.outcome
+            step.error === nothing && outcome !== nothing &&
+                outcome.status in (:executed, :replayed) && outcome.side_effect_certainty === :committed &&
+                outcome.transition !== nothing && outcome.transition.accepted
+        end
 
     memory_written = false
     memory_record_id = nothing

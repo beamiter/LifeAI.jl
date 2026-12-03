@@ -74,7 +74,7 @@ end
 function _safety_idempotency_key(value)
     value isa AbstractString || throw(ArgumentError("idempotency_key must be a string"))
     key = String(value)
-    occursin(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$", key) || throw(ArgumentError(
+    occursin(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\z", key) || throw(ArgumentError(
         "idempotency_key must start with an alphanumeric character and contain only " *
         "letters, digits, '.', '_', ':', '/', or '-' (maximum 128 bytes)",
     ))
@@ -623,6 +623,8 @@ function _record_outcome_locked!(
     return outcome
 end
 
+_on_safe_action_timeout!(::AbstractAgentEnvironment) = nothing
+
 function _run_with_timeout(thunk::Function, timeout_seconds::Float64)
     result_channel = Channel{Tuple{Symbol,Any}}(1)
     worker = @async begin
@@ -903,6 +905,7 @@ function execute_safe_action!(
             )
         elseif kind === :timed_out
             push!(adapter.in_flight_tasks, worker)
+            _on_safe_action_timeout!(adapter.environment)
             adapter.consecutive_failures += 1
             msg = "action $(repr(request.action.name)) timed out after $(effective_timeout)s"
             if policy.estop_on_timeout

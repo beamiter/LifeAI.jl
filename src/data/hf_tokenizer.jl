@@ -1799,23 +1799,25 @@ _python_json_text(value) = String(take!(_python_json(IOBuffer(), value)))
 mutable struct _JSONReader
     text::String
     index::Int
+    strict::Bool
 end
 
 """
-    parse_qwen3_json(text)
+    parse_qwen3_json(text; strict=false)
 
 Parse JSON while preserving the distinction CPython preserves and `JSON3.read` does
 not: a number written with a fraction or an exponent is a float, everything else is an
 integer of arbitrary precision. Objects become [`OrderedJSONObject`](@ref) so key order
 survives, arrays become `Vector{Any}`. Duplicate object keys follow CPython's default
-`json.loads` behavior: the last value wins without moving the key's first position.
+`json.loads` behavior: the last value wins without moving the key's first position. Enable
+`strict` to reject duplicate keys and non-JSON number spellings.
 
 This is the parser tool declarations and model-emitted `<tool_call>` arguments go
 through, because both are re-serialized into a prompt that must match the reference
 byte for byte.
 """
-function parse_qwen3_json(text::AbstractString)
-    reader = _JSONReader(String(text), 1)
+function parse_qwen3_json(text::AbstractString; strict::Bool=false)
+    reader = _JSONReader(String(text), 1, strict)
     value = _json_value!(reader)
     _json_skip_space!(reader)
     reader.index > ncodeunits(reader.text) || throw(ArgumentError(
@@ -1872,6 +1874,9 @@ function _json_object!(reader::_JSONReader)
     while true
         _json_skip_space!(reader)
         key = _json_string!(reader)
+        if reader.strict && any(entry -> first(entry) == key, entries)
+            throw(ArgumentError("duplicate JSON object key $(repr(key))"))
+        end
         _json_expect!(reader, ':')
         push!(entries, key => _json_value!(reader))
         _json_skip_space!(reader)
@@ -1936,6 +1941,8 @@ function _json_string!(reader::_JSONReader)
                 low = _json_hex4!(reader)
                 0xDC00 <= low <= 0xDFFF || throw(ArgumentError("invalid low surrogate"))
                 code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+            elseif reader.strict && 0xDC00 <= code <= 0xDFFF
+                throw(ArgumentError("lone low surrogate in JSON string"))
             end
             print(output, Char(code))
         else
@@ -1952,6 +1959,8 @@ end
 function _json_hex4!(reader::_JSONReader)
     stop = reader.index + 3
     stop <= ncodeunits(reader.text) || throw(ArgumentError("truncated \\u escape"))
+    all(isxdigit ∘ Char, @view codeunits(reader.text)[reader.index:stop]) ||
+        throw(ArgumentError("invalid hexadecimal digits in JSON escape"))
     digits = SubString(reader.text, reader.index, stop)
     reader.index = stop + 1
     value = tryparse(UInt32, digits; base=16)
@@ -1974,6 +1983,9 @@ function _json_number!(reader::_JSONReader)
         end
     end
     lexeme = String(SubString(reader.text, start, prevind(reader.text, reader.index)))
+    if reader.strict && !occursin(r"\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\z", lexeme)
+        throw(ArgumentError("invalid JSON number $(repr(lexeme))"))
+    end
     if is_float
         parsed = tryparse(Float64, lexeme)
         parsed === nothing && throw(ArgumentError("invalid JSON number $(repr(lexeme))"))

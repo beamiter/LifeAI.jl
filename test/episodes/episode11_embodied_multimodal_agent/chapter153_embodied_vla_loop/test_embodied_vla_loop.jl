@@ -173,4 +173,56 @@ using LifeAI
         @test verify_embodied_vla_trace(trace)
         rm(tmp; recursive=true)
     end
+
+    @testset "Model-supplied idempotency keys fail closed and preserve replay" begin
+        @test_throws ArgumentError SafeActionRequest(
+            AgentEnvironmentAction("drive", "1.0,0.0"); idempotency_key="newline\n")
+        spec = Kinematic2DSpec(; id="vla-key-validation-01", max_actions=8)
+        adapter = SafeEnvironmentAdapter(Kinematic2DEnvironment(spec); adapter_id="safe-key-validation")
+        invalid_keys = (42, true, nothing, ["array"], (; key="object"), "", "bad key",
+            "newline\n", repeat("k", 129))
+        rejected_steps = length(invalid_keys)
+        policy = (_messages, _vobs, step) -> begin
+            args = if step <= rejected_steps
+                (; dx=1.0, dy=0.0, idempotency_key=invalid_keys[step])
+            elseif step <= rejected_steps + 3
+                (; dx=step == rejected_steps + 3 ? 0.5 : 1.0, dy=0.0, idempotency_key="repeat-1")
+            else
+                (; dx=0.5, dy=1.0)
+            end
+            return "<tool_call>\n" * JSON3.write((; name="drive", arguments=args)) * "\n</tool_call>"
+        end
+        trace = run_embodied_vla_episode(adapter, policy; episode_id="vla-keys",
+            max_steps=rejected_steps + 4, height=32, width=32)
+        invalid = trace.steps[1:rejected_steps]
+        @test all(step -> step.parsed_tool_name == "drive" && step.idempotency_key === nothing &&
+            step.outcome === nothing && step.error !== nothing && occursin("idempotency_key", step.error), invalid)
+        @test all(step -> occursin("idempotency_key", step.assistant_response), invalid)
+
+        valid = trace.steps[(rejected_steps + 1):end]
+        @test [step.outcome.status for step in valid] == [:executed, :replayed, :rejected, :executed]
+        @test valid[2].outcome.replayed_from_sequence == valid[1].outcome.sequence
+        @test valid[3].outcome.failure_mode === :idempotency_conflict
+        @test valid[4].idempotency_key == "vla-keys-step-$(rejected_steps + 4)"
+        @test trace.final_observation.observation.step == 2
+        @test verify_safe_adapter_audit(JSON3.read(trace.audit_payload)).verified_outcomes == 4
+        @test verify_embodied_vla_trace(trace)
+    end
+
+    @testset "Long episode IDs produce bounded distinct host keys" begin
+        spec = Kinematic2DSpec(; id="vla-long-id-01")
+        adapter = SafeEnvironmentAdapter(Kinematic2DEnvironment(spec); adapter_id="safe-vla-long-id")
+        policy = (_messages, _vobs, _step) ->
+            "<tool_call>\n{\"name\":\"drive\",\"arguments\":{\"dx\":0.1,\"dy\":0.0}}\n</tool_call>"
+        @test_throws ArgumentError run_embodied_vla_episode(adapter, policy;
+            episode_id="bad-episode\n", max_steps=2)
+        trace = run_embodied_vla_episode(adapter, policy; episode_id=repeat("e", 128),
+            max_steps=2, height=32, width=32)
+        first, second = trace.steps
+        @test first.outcome.status == second.outcome.status == :executed
+        @test first.idempotency_key != second.idempotency_key
+        @test all(step -> ncodeunits(step.idempotency_key) <= 128 &&
+            step.idempotency_key == step.outcome.request.idempotency_key, trace.steps)
+        @test verify_embodied_vla_trace(trace)
+    end
 end

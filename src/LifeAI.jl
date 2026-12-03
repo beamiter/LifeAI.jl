@@ -82,6 +82,9 @@ include("agent/environment.jl")
 include("agent/environment_memory.jl")
 include("agent/safety.jl")
 include("agent/embodied_vla.jl")
+include("agent/visual_grounding.jl")
+include("agent/mujoco_visual.jl")
+include("agent/mujoco_push_policy.jl")
 
 # Model-based humanoid motion tracking.
 include("supermimic/SuperMimic.jl")

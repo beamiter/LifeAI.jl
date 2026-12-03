@@ -226,6 +226,7 @@ export safe_adapter_audit_payload, verify_safe_adapter_audit
 export EMBODIED_VLA_FORMAT_VERSION
 export VisualAgentObservation, render_gridworld_rgb, render_environment_rgb
 export Kinematic2DSpec, Kinematic2DEnvironment, render_kinematic2d_rgb
+export MuJoCoVisualEnvironment, parse_qwen3_vl_grounding_box
 export observe_visual_environment, safe_kinematic2d_tool_registry, safe_visual_tool_registry
 export EmbodiedVLAStep, EmbodiedVLATrace
 export qwen3_vl_embodied_policy, run_embodied_vla_episode, verify_embodied_vla_trace

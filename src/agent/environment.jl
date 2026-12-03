@@ -17,7 +17,7 @@ abstract type AbstractAgentEnvironment end
 
 function _agent_environment_id(value::AbstractString)
     id = String(value)
-    occursin(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$", id) || throw(ArgumentError(
+    occursin(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\z", id) || throw(ArgumentError(
         "environment id must start with an alphanumeric character and contain only " *
         "letters, digits, '.', '_', ':', '/', or '-' (maximum 128 bytes)",
     ))

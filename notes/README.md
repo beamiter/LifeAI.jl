@@ -17,7 +17,7 @@
 - [`Episode 08 — 环境与行动闭环`](episodes/episode08_environment_action_loop/README.md)：Chapter 40、42、150（Closed）。
 - [`Episode 09 — Qwen3-VL 多模态感知`](episodes/episode09_qwen3_vl_multimodal_perception/README.md)：Chapter 43–45（Closed）。
 - [`Episode 10 — Qwen3-VL 高效生成`](episodes/episode10_qwen3_vl_efficient_generation/README.md)：Chapter 46–149、151–152（Open）。
-- [`Episode 11 — 具身多模态视觉-语言-行动安全闭环`](episodes/episode11_embodied_multimodal_agent/README.md)：Chapter 153–（Open）。
+- [`Episode 11 — 具身多模态视觉-语言-行动安全闭环`](episodes/episode11_embodied_multimodal_agent/README.md) 覆盖 Chapter 153–156，已 Closed。
 
 ## Episode 与 Chapter
 

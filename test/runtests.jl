@@ -557,6 +557,15 @@ end
             "test_embodied_vla_loop.jl",
         ))
     end
+    @testset "Chapter 154 — MuJoCo visual IPC adapter" begin
+        include(chapter_test(
+            "episode11_embodied_multimodal_agent",
+            "chapter154_mujoco_visual_ipc",
+            "test_mujoco_visual_ipc.jl",
+        ))
+    end
+    include(joinpath(LIFEAI_TEST_ROOT, "test_visual_grounding.jl"))
+    include(joinpath(LIFEAI_TEST_ROOT, "test_mujoco_visual_push.jl"))
 end
 
 if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
