@@ -1,0 +1,114 @@
+{
+    "fit": "Fixed SiLU features, ridge-fitted contact and free-motion heads and constant generalized-force response",
+    "width": 96,
+    "seed": 546,
+    "ridge_penalty": 0.01,
+    "horizon": 8,
+    "dt_s": 0.02,
+    "xml_sha256": "91ea7d87815e4b58050fb1a707b01538794f53cae2459e921f4d85da65a48b2c",
+    "trace_sha256": "d996b9518bb8c255eeaf3ec1b2157d2cefad210fe4621a4f5665d91a9f626ea1",
+    "evaluation": "disjoint held-out episode windows, recorded actions, autoregressive states",
+    "train_episodes": [
+        "drop-0",
+        "drop-1",
+        "drop-2",
+        "drop-3",
+        "flat-0",
+        "flat-1",
+        "flat-2",
+        "flat-3",
+        "steps-0",
+        "steps-1",
+        "steps-2",
+        "steps-3"
+    ],
+    "test_episodes": [
+        "drop-4",
+        "drop-5",
+        "flat-4",
+        "flat-5",
+        "steps-4",
+        "steps-5"
+    ],
+    "train_transitions": 2153,
+    "results": {
+        "drop": {
+            "episodes": 2,
+            "windows": 48,
+            "rms": {
+                "eight_step": {
+                    "root_position_m": 0.007799092711185661,
+                    "root_rotation_rad": 0.013341367094205706,
+                    "joint_rad": 0.03908185232265341
+                },
+                "persistence": {
+                    "root_position_m": 0.08613531702226199,
+                    "root_rotation_rad": 0.03368487832501547,
+                    "joint_rad": 0.11298701062272254
+                },
+                "constant_velocity": {
+                    "root_position_m": 0.022778295393137384,
+                    "root_rotation_rad": 0.06783657719398599,
+                    "joint_rad": 0.1857628912659651
+                },
+                "one_step": {
+                    "root_position_m": 0.001479259151471236,
+                    "root_rotation_rad": 0.002625769017195566,
+                    "joint_rad": 0.007519959654608723
+                }
+            }
+        },
+        "steps": {
+            "episodes": 2,
+            "windows": 46,
+            "rms": {
+                "eight_step": {
+                    "root_position_m": 0.01049944162619153,
+                    "root_rotation_rad": 0.01715229214633364,
+                    "joint_rad": 0.05017118955778496
+                },
+                "persistence": {
+                    "root_position_m": 0.08763933726435709,
+                    "root_rotation_rad": 0.03170214433482838,
+                    "joint_rad": 0.11954225325205796
+                },
+                "constant_velocity": {
+                    "root_position_m": 0.018051612464330062,
+                    "root_rotation_rad": 0.053712169186825205,
+                    "joint_rad": 0.19296121833113253
+                },
+                "one_step": {
+                    "root_position_m": 0.0016441252843401402,
+                    "root_rotation_rad": 0.0030499503994048643,
+                    "joint_rad": 0.008477112607423145
+                }
+            }
+        },
+        "flat": {
+            "episodes": 2,
+            "windows": 46,
+            "rms": {
+                "eight_step": {
+                    "root_position_m": 0.004796943385028515,
+                    "root_rotation_rad": 0.004331435765280821,
+                    "joint_rad": 0.020324050372527082
+                },
+                "persistence": {
+                    "root_position_m": 0.08696780390205769,
+                    "root_rotation_rad": 0.0293880553813026,
+                    "joint_rad": 0.11192509217513055
+                },
+                "constant_velocity": {
+                    "root_position_m": 0.019478432246366147,
+                    "root_rotation_rad": 0.04870422123472646,
+                    "joint_rad": 0.18534259787401597
+                },
+                "one_step": {
+                    "root_position_m": 0.0006242773366185077,
+                    "root_rotation_rad": 0.0017062910696072906,
+                    "joint_rad": 0.004911848631319167
+                }
+            }
+        }
+    }
+}

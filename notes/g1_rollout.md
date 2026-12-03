@@ -22,3 +22,22 @@ python scripts/verify_g1_rollout.py rollout-dir
 原始 DSW 轨迹保存在 `/jfs/application/user/bgl/models/lifeai-oracles/g1-wys-rollout.yPoV6vxe/replay/trajectory.jsonl`，SHA-256 为 `d996b9518bb8c255eeaf3ec1b2157d2cefad210fe4621a4f5665d91a9f626ea1`。独立复核从原始位姿、FPM 输出和接触力重新计算了全部落脚误差、终止条件和汇总结果。同机重复运行的 3,307 组状态、动作、接触和力完全一致。
 
 每条记录含地形、种子、回合、控制步、状态转移、当前和上步动作、速度指令与下一状态下两脚的世界系接触力。状态和动作按 MJCF 关节顺序排列，四元数按 `wxyz` 排列。每类地形种子 0–3 的 12 个完整回合划入训练集（2,153 步），种子 4–5 的 6 个完整回合划入留出集（1,154 步），用于连续预测评测。
+
+## TGI 八步预测
+
+在同一份 MuJoCo 轨迹上，用 12 个训练回合拟合 Julia 接触冲量世界模型。这个小数据实验使用 96 个固定 SiLU 隐藏特征，岭回归拟合接触概率、法向力、自由运动增量及常量广义力响应。训练只使用单步标签。预测时给定实测动作序列，第一帧后由模型递推状态和地形特征。DSW 保存了可重载的参数和归一化统计量。官方大规模在线策略训练属于另一项实验。
+
+6 个留出回合共提供 140 个互不重叠的八步窗口，每个窗口覆盖 0.16 秒。下表给出窗口末端骨盆三维位置的均方根距离，以及 29 个关节角度的均方根误差。匀速基线从相同初始状态积分初始速度。 [完整指标](../benchmark_results/g1_mujoco_rollout/tgi-eight-step.json)
+
+| 地形 | 窗口数 | TGI 骨盆位置 | 匀速骨盆位置 | TGI 关节角 | 匀速关节角 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 平地 | 46 | 4.80 mm | 19.48 mm | 0.0203 rad | 0.1853 rad |
+| 三级台阶 | 46 | 10.50 mm | 18.05 mm | 0.0502 rad | 0.1930 rad |
+| 单次下降 | 48 | 7.80 mm | 22.78 mm | 0.0391 rad | 0.1858 rad |
+
+```bash
+julia -O1 --project=. scripts/evaluate_g1_tgi_rollout.jl g1_kinematics.xml \
+  rollout-dir/trajectory.jsonl rollout-dir/tgi-eight-step.json rollout-dir/tgi-offline-model.jls
+```
+
+运行时从同目录的 `summary.json` 读取地形剖面、控制周期与关节顺序，并核对 XML 和原始轨迹的 SHA-256。DSW 的 `replay` 目录包含这次评测的报告和 `tgi-offline-model.jls`。

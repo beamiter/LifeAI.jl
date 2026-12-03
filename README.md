@@ -826,6 +826,8 @@ next = grounded_step(wm.model, wm.parameters, terrain, g1.kinematics, state, act
 julia --project=. test/terrain_grounded_imagination/runtests.jl
 ```
 
+DSW 的连续行走评测覆盖平地、三级台阶和单次落差。18 个回合保存了逐步状态、动作和接触力，供 TGI 拟合和八步留出验证。 [G1 行走和预测结果](notes/g1_rollout.md)
+
 ## Flint：原生推理与权重量化
 
 当前 DSW 的 Julia 路径、`-O1` 编译参数及运行命令见 [Flint DSW 说明](notes/flint_dsw.md)。
