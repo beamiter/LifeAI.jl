@@ -1,5 +1,5 @@
 using Test, Random, JSON3, LifeAI
-import NNlib
+import CUDA, NNlib
 
 function inkling2_test_weights(path; window=2, local_heads=2, local_kv_heads=1, max_context=16)
     cfg = (
@@ -492,7 +492,6 @@ end
 end
 
 if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
-    using CUDA
     using BFloat16s: BFloat16
 
     function inkling2_test_prepare_mix_cuda()
