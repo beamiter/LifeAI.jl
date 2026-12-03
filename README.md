@@ -799,6 +799,30 @@ Python 用于一次性转换官方演示权重。Julia 接收同一关节顺序�
 
 `foothold_training_samples` 从仿真回放生成严格未来的同脚接触标签，并在回合重置处隔离数据。`fit_foothold_predictor` 用 Julia 的 Adam 和 Huber 损失重新训练预测器。`should_refit_footholds` 给宿主训练循环提供重拟合时机。当前验证覆盖演示权重推理和独立 FPM 拟合，采集回放和更新 PPO 策略由仿真训练器提供。
 
+## Terrain-Grounded Imagination
+
+`LifeAI.TerrainGroundedImagination` 实现 Unitree G1 的 2.5D 世界模型。可微高度图提供 68 维动力学输入和 40 维 critic 扫描。双足接触力经由关节雅可比映射到广义力，加入自由运动增量。想象 rollout 在预测足底落到支撑不足的地面时切换到下一状态的 critic 估值。 [ETH Zürich 官方实现](https://github.com/leggedrobotics/terrain-grounded-imagination/tree/ac75a3233f4fcdffb9d677be9d7284fb801a7619/tgi)
+
+```julia
+using Random, LifeAI.TerrainGroundedImagination
+
+g1 = load_g1_kinematics("/path/to/g1_kinematics.xml")
+terrain = TerrainFeatures(HeightMap(zeros(Float32, 80, 80), (-2f0, -2f0), 0.05f0))
+wm = setup_impulse_world_model(Xoshiro(42), g1.kinematics.joint_mask)
+state = zeros(Float32, 71, 1)
+state[3:4, 1] .= (0.793f0, 1f0)
+state[8:36, 1] .= g1.kinematics.task.neutral_position
+action, command, conditioning = zeros(Float32, 29, 1), zeros(Float32, 3, 1), zeros(Float32, 9, 1)
+observation = grounded_policy_observation(terrain, g1.kinematics, state, action, command, g1.joint_order)
+next = grounded_step(wm.model, wm.parameters, terrain, g1.kinematics, state, action, action, conditioning)
+```
+
+状态、动作及特征采用 `特征 × 批次`，四元数采用 `[w,x,y,z]`。`grounded_policy_observation` 可接入 Watch Your Step 的 FPM 检查点，输出 99 维本体观测和 102 维落点扫描。使用 `Policy(hist=1)` 匹配官方 G1 2.5D 训练的单帧 actor，并通过 `grounded_critic_features` 构建 198 维 critic 输入。`supervised_rollout_loss` 接收仿真回放，`imagine_rollout` 接收策略、世界模型、奖励和 critic 回调。`grounded_reward` 提供官方软终止和每步奖励。仿真数据采集和训练循环由宿主提供。上例使用初始世界模型参数。
+
+```bash
+julia --project=. test/terrain_grounded_imagination/runtests.jl
+```
+
 ## Flint：原生推理与权重量化
 
 当前 DSW 的 Julia 路径、`-O1` 编译参数及运行命令见 [Flint DSW 说明](notes/flint_dsw.md)。

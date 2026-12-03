@@ -88,6 +88,8 @@ include("supermimic/SuperMimic.jl")
 export SuperMimic
 include("watch_your_step/WatchYourStep.jl")
 export WatchYourStep
+include("terrain_grounded_imagination/TerrainGroundedImagination.jl")
+export TerrainGroundedImagination
 
 # Task-level quality evaluation.
 include("eval/task_quality.jl")

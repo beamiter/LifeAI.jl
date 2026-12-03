@@ -195,7 +195,7 @@ if sum(p == 0 for p in parents) != 1:
     raise ValueError('Skeleton requires one floating-base robot')
 def vector(element, key, default):
     return [float(v) for v in element.get(key, default).split()]
-positions, quaternions, joint_bodies, joint_positions, joint_axes = [], [], [], [], []
+positions, quaternions, joint_bodies, joint_positions, joint_axes, joint_names = [], [], [], [], [], []
 for i, body in enumerate(bodies, 1):
     if any(k in body.attrib for k in ('euler', 'axisangle', 'xyaxes', 'zaxis')):
         raise ValueError('Use explicit body quaternions in the skeleton XML')
@@ -205,9 +205,12 @@ for i, body in enumerate(bodies, 1):
     if len(joints) > 1:
         raise ValueError('Only one hinge joint per body is supported')
     for joint in joints:
+        if i == 1 and joint.get('type') == 'free':
+            continue
         if joint.get('type', 'hinge') != 'hinge':
             raise ValueError('Only hinge joints are supported')
         joint_bodies.append(i)
+        joint_names.append(joint.get('name', ''))
         joint_positions.extend(vector(joint, 'pos', '0 0 0'))
         axis = vector(joint, 'axis', '0 0 1')
         norm = sum(v*v for v in axis)**0.5
@@ -221,11 +224,16 @@ with open(destination, 'wb') as output:
     for values, fmt in ((parents, 'i'), (positions, 'f'), (quaternions, 'f'),
                         (joint_bodies, 'i'), (joint_positions, 'f'), (joint_axes, 'f'), (indices, 'i')):
         output.write(struct.pack('<' + str(len(values)) + fmt, *values))
+    for name in joint_names:
+        encoded = name.encode('utf-8')
+        output.write(struct.pack('<I', len(encoded)))
+        output.write(encoded)
 """
 
 """Read a single-root hinge skeleton from MJCF using Python's standard XML parser once."""
 function load_skeleton(xml_path::AbstractString;
-                       python=get(ENV, "PYTHON", "python3"), tracked_body_names=String[])
+                       python=get(ENV, "PYTHON", "python3"), tracked_body_names=String[],
+                       with_joint_names=false)
     directory = mktempdir()
     try
         destination = joinpath(directory, "skeleton.bin")
@@ -240,8 +248,11 @@ function load_skeleton(xml_path::AbstractString;
             joint_positions = reshape(read_values(Float32, 3joints), 3, joints)
             joint_axes = reshape(read_values(Float32, 3joints), 3, joints)
             tracked_bodies = Int.(read_values(Int32, tracked))
-            DifferentiableSkeleton(; parents, body_positions, body_quaternions,
-                                   joint_bodies, joint_positions, joint_axes, tracked_bodies)
+            skeleton = DifferentiableSkeleton(; parents, body_positions, body_quaternions,
+                joint_bodies, joint_positions, joint_axes, tracked_bodies)
+            with_joint_names || return skeleton
+            joint_names = [String(read(io, Int(ltoh(read(io, UInt32))))) for _ in 1:joints]
+            return (; skeleton, joint_names)
         end
     finally
         rm(directory; recursive=true, force=true)
