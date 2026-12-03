@@ -23,6 +23,7 @@ Base.showerror(io::IO, error::RequestError) = print(io, error.message)
 mutable struct Worker
     bundle::Any
     tokenizer::Any
+    model_id::String
     ready::Bool
     phase::String
     load_error::Union{Nothing,String}
@@ -33,14 +34,14 @@ mutable struct Worker
     load_ns::Int
     generator::Any
 end
-Worker(; context_tokens=262144, max_new_tokens=512, prefill_chunk_size=4096,generator=generate_flint_tokens) =
-    Worker(nothing, nothing, false, "starting", nothing, context_tokens,
+Worker(; model_id=MODEL_ID, context_tokens=262144, max_new_tokens=512, prefill_chunk_size=4096,generator=generate_flint_tokens) =
+    Worker(nothing, nothing, String(model_id), false, "starting", nothing, context_tokens,
         max_new_tokens, prefill_chunk_size,ReentrantLock(), 0, generator)
 
 function status(worker::Worker)
     backend = worker.bundle !== nothing && hasproperty(worker.bundle,:nvfp4_backend) &&
         worker.bundle.nvfp4_backend === :native ? "cublaslt_nvfp4" : "reference"
-    return (ready=worker.ready, model=MODEL_ID, context_tokens=worker.context_tokens,
+    return (ready=worker.ready, model=worker.model_id, context_tokens=worker.context_tokens,
         max_new_tokens=worker.max_new_tokens, phase=worker.phase, error=worker.load_error,
         prefill_chunk_size=worker.prefill_chunk_size,max_body_bytes=MAX_BODY_BYTES,
         activation_scaling=worker.bundle !== nothing && hasproperty(worker.bundle,:nvfp4_activation_scaling) ?
@@ -91,24 +92,31 @@ function prepare_request(worker::Worker, body)
     catch
         throw(RequestError(400, "invalid_json", "Body must be a JSON object"))
     end
+    tools = get(object, "tools", nothing)
+    (tools === nothing || (tools isa AbstractVector && isempty(tools))) ||
+        throw(RequestError(400, "unsupported_tools", "Use the Julia Flint API for structured tool calls"))
     messages = get(object, "messages", nothing)
     messages isa AbstractVector && 1 <= length(messages) <= 64 ||
         throw(RequestError(400, "invalid_messages", "messages must contain 1 to 64 text messages"))
     total_chars = 0
-    normalized = NamedTuple{(:role,:content),Tuple{String,String}}[]
+    normalized = NamedTuple{(:role,:content,:reasoning_content),Tuple{String,String,Union{Nothing,String}}}[]
     for message in messages
         message isa AbstractDict || throw(RequestError(400, "invalid_message", "Each message must be an object"))
         role, content = get(message,"role",nothing), get(message,"content",nothing)
         role isa AbstractString && role in ("system","developer","user","assistant") ||
             throw(RequestError(400, "invalid_role", "Supported roles: system, developer, user, assistant"))
         content isa AbstractString || throw(RequestError(400, "invalid_content", "Message content must be text"))
-        length(content) <= MAX_TEXT_CHARS || throw(RequestError(413, "message_too_large", "Each message is limited to $MAX_TEXT_CHARS characters"))
-        total_chars += length(content)
+        reasoning = get(message, "reasoning_content", nothing)
+        (reasoning === nothing || (role == "assistant" && reasoning isa AbstractString)) ||
+            throw(RequestError(400, "invalid_reasoning", "Assistant reasoning_content must be text"))
+        message_chars = length(content) + (reasoning === nothing ? 0 : length(reasoning))
+        message_chars <= MAX_TEXT_CHARS || throw(RequestError(413, "message_too_large", "Each message is limited to $MAX_TEXT_CHARS characters"))
+        total_chars += message_chars
         total_chars <= MAX_TEXT_CHARS || throw(RequestError(413, "messages_too_large", "Messages are limited to $MAX_TEXT_CHARS total characters"))
         calls = get(message,"tool_calls",nothing)
         (calls === nothing || (calls isa AbstractVector && isempty(calls))) ||
             throw(RequestError(400,"unsupported_tools","Tool calls are not supported by this worker"))
-        push!(normalized, (role=String(role), content=String(content)))
+        push!(normalized, (role=String(role), content=String(content), reasoning_content=reasoning))
     end
     streaming = get(object, "stream", true)
     streaming isa Bool || throw(RequestError(400,"invalid_stream","stream must be true or false"))
@@ -198,7 +206,7 @@ function generate(worker::Worker, request; write_piece=nothing,write_progress=no
     response = write_piece === nothing ? decode(worker.tokenizer,output;skip_special_tokens=true,errors=:replace) : ""
     native_stats = hasproperty(worker.bundle,:parameters) ? flint_native_fp4_stats(worker.bundle) :
         (backend=:reference,native_calls=0)
-    return (model=MODEL_ID, created_at=string(now(UTC)), response=response, done=true,
+    return (model=worker.model_id, created_at=string(now(UTC)), response=response, done=true,
         done_reason=stopped ? "stop" : "length", total_duration=duration,
         load_duration=worker.load_ns, prompt_eval_count=length(request.ids), eval_count=length(output),
         eval_duration=duration, time_to_first_token=first_token_ns[] === nothing ? nothing : prefill_duration,
@@ -233,11 +241,11 @@ function handler(worker::Worker, stream::HTTP.Stream)
             HTTP.startwrite(stream)
             started = true
             piece_writer = piece -> begin
-                write(stream,json((model=MODEL_ID,response=piece,done=false))*"\n")
+                write(stream,json((model=worker.model_id,response=piece,done=false))*"\n")
                 flush(stream.stream)
             end
             progress_writer = (processed,total) -> begin
-                write(stream,json((model=MODEL_ID,response="",done=false,phase="prefill",
+                write(stream,json((model=worker.model_id,response="",done=false,phase="prefill",
                     prefill_processed=processed,prompt_eval_count=total))*"\n")
                 flush(stream.stream)
             end
@@ -251,7 +259,7 @@ function handler(worker::Worker, stream::HTTP.Stream)
     catch error
         code = error isa RequestError ? error.status : 500
         message = error isa RequestError ? error.message : sprint(showerror,error)
-        payload = (error=message,code=error isa RequestError ? error.code : "generation_failed",model=MODEL_ID,response="",done=true)
+        payload = (error=message,code=error isa RequestError ? error.code : "generation_failed",model=worker.model_id,response="",done=true)
         try
             if started
                 write(stream,json(payload)*"\n")
@@ -268,7 +276,8 @@ function handler(worker::Worker, stream::HTTP.Stream)
     end
 end
 
-function load_worker!(worker::Worker; model_dir, quantized_dir=nothing, device="cuda", backend="native", activation_scaling=:token, save_quantized=false, warmup=true)
+function load_worker!(worker::Worker; model_dir, quantized_dir=nothing, device="cuda", backend="native",
+        activation_scaling=:token, portable_device=:auto, save_quantized=false, warmup=true)
     started = time_ns()
     try
         mapper = if device == "cuda"
@@ -288,7 +297,8 @@ function load_worker!(worker::Worker; model_dir, quantized_dir=nothing, device="
                 yield()
             end
         end
-        worker.phase = artifact ? "loading_artifact" : "quantizing"
+        packed_checkpoint = !artifact && is_hf_flint_nvfp4(source)
+        worker.phase = artifact ? "loading_artifact" : packed_checkpoint ? "importing_nvfp4" : "quantizing"
         println(stderr,"[Flint] ",worker.phase," ",source); flush(stderr)
         raw = artifact ? load_flint_quantized(source;device=mapper) :
             load_hf_flint_quantized(source;scheme=:nvfp4,device=mapper,
@@ -301,7 +311,8 @@ function load_worker!(worker::Worker; model_dir, quantized_dir=nothing, device="
         GC.gc()
         device == "cuda" && CUDA.reclaim()
         worker.phase = "preparing_native"
-        bundle = backend == "native" ? prepare_flint_nvfp4(raw;on_progress=progress,portable_device=:cpu,activation_scaling) : raw
+        storage = portable_device === :auto ? (packed_checkpoint ? :cuda : :cpu) : portable_device
+        bundle = backend == "native" ? prepare_flint_nvfp4(raw;on_progress=progress,portable_device=storage,activation_scaling) : raw
         # The loader owns this source dictionary. Break its GPU references
         # explicitly: compiler roots may keep an earlier raw SSA value alive
         # through GC inside this frame. Floating parameters remain owned by
@@ -344,8 +355,9 @@ function load_worker!(worker::Worker; model_dir, quantized_dir=nothing, device="
 end
 
 function main(args)
-    options = Dict("port"=>"11437","model-dir"=>"","quantized-dir"=>"","device"=>"cuda","backend"=>"native",
-        "context-tokens"=>"262144","prefill-chunk-size"=>"4096","activation-scaling"=>"token","max-new-tokens"=>"512")
+    options = Dict("port"=>"11437","model-dir"=>"","model-id"=>MODEL_ID,"quantized-dir"=>"","device"=>"cuda","backend"=>"native",
+        "context-tokens"=>"262144","prefill-chunk-size"=>"4096","activation-scaling"=>"token","max-new-tokens"=>"512",
+        "portable-device"=>"auto")
     save = false
     warmup = true
     i = 1
@@ -368,6 +380,7 @@ function main(args)
     options["device"] in ("cpu","cuda") || error("--device must be cpu or cuda")
     options["backend"] in ("native","reference") || error("--backend must be native or reference")
     options["activation-scaling"] in ("global","token") || error("--activation-scaling must be global or token")
+    options["portable-device"] in ("auto","cpu","cuda") || error("--portable-device must be auto, cpu or cuda")
     options["backend"] == "native" && options["device"] != "cuda" && error("Native backend requires CUDA")
     model_dir = isempty(options["model-dir"]) ? nothing : abspath(options["model-dir"])
     quantized_dir = isempty(options["quantized-dir"]) ? nothing : abspath(options["quantized-dir"])
@@ -378,11 +391,14 @@ function main(args)
     2 <= context_tokens <= 262144 || error("--context-tokens must be in 2:262144")
     1 <= prefill_chunk_size <= 16384 || error("--prefill-chunk-size must be in 1:16384")
     1 <= max_new_tokens <= 262143 || error("--max-new-tokens must be in 1:262143")
-    worker = Worker(;context_tokens,prefill_chunk_size,max_new_tokens)
+    isempty(strip(options["model-id"])) && error("--model-id must not be empty")
+    worker = Worker(;model_id=options["model-id"],context_tokens,prefill_chunk_size,max_new_tokens)
     server = HTTP.listen!(stream -> handler(worker,stream), ip"127.0.0.1",port;verbose=-1)
     println(stderr,"[Flint] listening on 127.0.0.1:",port,"; loading asynchronously")
     flush(stderr)
-    @async load_worker!(worker;model_dir,quantized_dir,device=options["device"],backend=options["backend"],activation_scaling=Symbol(options["activation-scaling"]),save_quantized=save,warmup)
+    @async load_worker!(worker;model_dir,quantized_dir,device=options["device"],backend=options["backend"],
+        activation_scaling=Symbol(options["activation-scaling"]),portable_device=Symbol(options["portable-device"]),
+        save_quantized=save,warmup)
     wait(server)
 end
 end # module

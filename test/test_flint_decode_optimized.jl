@@ -76,4 +76,19 @@ if get(ENV, "LIFEAI_FLINT_OPT_CUDA_TESTS", "false") == "true"
         flint_grouped_attention_checks(CUDA.cu)
         flint_decode_moe_checks(CUDA.cu)
     end
+    @testset "Flint native expert weighted accumulation on CUDA" begin
+        rng = Xoshiro(76833)
+        for width in (1, 257, 2048, 2053), expert_count in (1, 2, 6, 7)
+            values = ntuple(_ -> CUDA.cu(randn(rng, Float32, width, 1) .* 10f0), expert_count)
+            factors = Tuple(rand(rng, Float32, expert_count))
+            shared = CUDA.cu(randn(rng, Float32, width, 1))
+            expected = zero(shared)
+            for expert in eachindex(values)
+                expected .+= values[expert] .* factors[expert]
+            end
+            expected .+= shared
+            actual = LifeAI._flint_merge_decode_experts(shared, values, factors)
+            @test reinterpret(UInt32, vec(Array(actual))) == reinterpret(UInt32, vec(Array(expected)))
+        end
+    end
 end

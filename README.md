@@ -789,8 +789,8 @@ julia --startup-file=no --threads=1,0 -O1 --project=. scripts/benchmark_inkling2
 
 当前 DSW 的 Julia 路径、`-O1` 编译参数及运行命令见 [Flint DSW 说明](notes/flint_dsw.md)。
 
-支持 [RecursiveSI/flint](https://huggingface.co/RecursiveSI/flint) 的 HuggingFace
-safetensors 检查点。实现按官方 [Transformers 参考代码](https://github.com/huggingface/transformers/blob/main/src/transformers/models/flint/modeling_flint.py)
+支持 [Flint](https://huggingface.co/RecursiveSI/flint) 和 [Flint 1.1](https://huggingface.co/RecursiveSI/flint-v1.1) 的 Hugging Face
+safetensors 检查点。两个版本共享架构和聊天模板。实现按官方 [Transformers 参考代码](https://github.com/huggingface/transformers/blob/main/src/transformers/models/flint/modeling_flint.py)
 对齐：前两层 dense SwiGLU，后续 sigmoid top-k MoE 与无门控共享专家，
 逐头 Q/K RMSNorm，带 learned sink 的注意力，以及只在滑窗层应用的 RoPE。
 Flint 的 Q 投影维度可以大于 hidden size。全局层不应用 RoPE。
@@ -839,9 +839,8 @@ INT4 默认 group=128；嵌入、router、norm、sink 保留浮点。支持 INT4
 加载/保存，避免同时保留整份浮点与量化模型。输出目录必须不存在。
 
 参考推理路径使用 Float32 运算，量化权重按当前投影临时反量化。
-NVFP4 还提供下述原生 FP4 GEMM 路径；INT4/INT8 仍采用反量化计算。CUDA 路由结果回传 CPU，
-适合正确性验证与后续优化；尚未实现 MTP、工具调用模板和长上下文高吞吐内核。
-文本聊天支持 system/developer/user/assistant 与 reasoning 历史。
+NVFP4 还提供下述原生 FP4 GEMM 路径。INT4/INT8 采用反量化计算。
+Julia 聊天接口支持 system、developer、user、assistant 和 tool 消息，以及 `reasoning_content` 和 OpenAI 格式的 `tools`、`tool_calls` 历史。将 `tools` 传给 `generate_flint` 时，结果包含原始文本以及解析后的 `content`、`reasoning_content` 和 `tool_calls`。也可单独使用 `parse_flint_response`。
 
 ```bash
 # 独立 NumPy 数值参考、滑窗边界、量化、保存恢复与输入校验
@@ -853,6 +852,19 @@ python3 scripts/export_flint_reference.py
 ```
 
 ### Flint NVFP4
+
+可直接加载 [Flint 1.1 官方 NVFP4 权重](https://huggingface.co/RecursiveSI/flint-v1.1-nvfp4)（约 22.9 GB）。
+`load_hf_flint_nvfp4` 和 CLI 保留官方 E2M1 打包字节以及 E4M3、FP32 缩放值。CLI 自动识别官方 ModelOpt 检查点。
+
+```bash
+hf download RecursiveSI/flint-v1.1-nvfp4 --revision cfe46781e18094d2cd010f043dafb67c280e6ff1 \
+  --local-dir flint-v1.1-nvfp4
+julia -O1 --project=. scripts/run_flint.jl flint-v1.1-nvfp4 \
+  --device cuda --nvfp4-backend reference --max-new-tokens 128 --prompt '写一个 Julia 二分查找函数。'
+```
+
+`reference` 执行 W4A16 权重量化路径。Blackwell 可用 `--nvfp4-backend native --activation-scaling token`，原生 GEMM 会将激活也量化为 FP4，输出可能有差异。
+启动本地文本 HTTP worker 时可用 `scripts/run_flint_server.jl flint-v1.1-nvfp4 --model-id RecursiveSI/flint-v1.1`。原生 worker 默认把官方打包副本和 GEMM 重排副本保留在 GPU，可用 `--portable-device cpu` 将打包副本放在主机内存。结构化工具调用通过 Julia API 使用。
 
 使用 `scheme=:nvfp4` 或命令行 `--scheme nvfp4`。此模式采用 NVIDIA NVFP4
 的 E2M1 数值、每 16 个连续输入维元素一个 E4M3FN 缩放因子，以及每张权重

@@ -177,6 +177,7 @@ end
 """Load Flint tensors without constructing a second complete floating-point copy. `device` maps each tensor, e.g. `CUDA.cu`."""
 function load_hf_flint_model(path::AbstractString; dtype::Type=Float32, device=identity)
     dtype in (Float32, BFloat16) || throw(ArgumentError("Flint loading supports Float32 or BFloat16"))
+    is_hf_flint_nvfp4(path) && throw(ArgumentError("use load_hf_flint_nvfp4 for a packed Flint NVFP4 checkpoint"))
     model = load_hf_flint_config(path)
     reader = open_safetensors_reader(path)
     shapes = verify_flint_checkpoint(reader, model)

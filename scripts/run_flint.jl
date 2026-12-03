@@ -12,7 +12,8 @@ end
 function main(args)
     isempty(args) && error("Usage: run_flint.jl MODEL_DIR [--prompt TEXT] [--device cpu|cuda] [--scheme float|int8|int4|nvfp4] [--nvfp4-backend auto|native|reference] [--activation-scaling global|token] [--group N] [--max-new-tokens 128] [--temperature 1.0] [--seed 42] [--save-quantized DIR] [--raw]")
     path = args[1]
-    options = Dict("prompt" => "请用中文简要介绍你自己。", "device" => "cpu", "scheme" => "int4", "nvfp4-backend" => "auto", "activation-scaling" => "global", "group" => "", "max-new-tokens" => "128", "temperature" => "1.0", "seed" => "42")
+    default_scheme = is_hf_flint_nvfp4(path) ? "nvfp4" : "int4"
+    options = Dict("prompt" => "请用中文简要介绍你自己。", "device" => "cpu", "scheme" => default_scheme, "nvfp4-backend" => "auto", "activation-scaling" => "global", "group" => "", "max-new-tokens" => "128", "temperature" => "1.0", "seed" => "42")
     raw = false
     i = 2
     while i <= length(args)
@@ -34,6 +35,7 @@ function main(args)
     options["nvfp4-backend"] == "native" && options["device"] != "cuda" && error("native NVFP4 GEMM requires --device cuda")
     scheme = Symbol(options["scheme"])
     scheme in (:float, :int8, :int4, :nvfp4) || error("--scheme must be float, int8, int4, or nvfp4")
+    default_scheme == "nvfp4" && scheme !== :nvfp4 && error("An already-quantized Flint checkpoint requires --scheme nvfp4")
     count = parse(Int, options["max-new-tokens"])
     temperature = parse(Float32, options["temperature"])
     seed = parse(Int, options["seed"])

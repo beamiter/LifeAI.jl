@@ -119,6 +119,9 @@ end
         @test post(merge(payload,(options=(num_predict=9,temperature=0),))).status == 400
         @test post(merge(payload,(options=(num_predict=4,temperature=-1),))).status == 400
         @test post(merge(payload,(messages=[(role="tool",content="x")],))).status == 400
+        @test post(merge(payload,(tools=[(name="lookup",)],))).status == 400
+        @test post(merge(payload,(messages=[(role="assistant",content="x",reasoning_content="r")],))).status == 200
+        @test post(merge(payload,(messages=[(role="assistant",content="x",reasoning_content=1)],))).status == 400
         @test post(merge(payload,(messages=[(role="user",content=repeat("a",40))],))).status == 400
         @test HTTP.post(base*"/api/chat",headers,"{";status_exception=false).status == 400
         @test HTTP.post(base*"/api/chat",headers,repeat("x",FHW.MAX_BODY_BYTES+1);status_exception=false).status == 413

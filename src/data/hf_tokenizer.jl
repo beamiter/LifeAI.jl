@@ -1852,10 +1852,8 @@ function _json_value!(reader::_JSONReader)
     character == '[' && return _json_array!(reader)
     character == '"' && return _json_string!(reader)
     for (literal, value) in (("true", true), ("false", false), ("null", nothing))
-        stop = reader.index + ncodeunits(literal) - 1
-        if stop <= ncodeunits(reader.text) &&
-           SubString(reader.text, reader.index, stop) == literal
-            reader.index = stop + 1
+        if startswith(SubString(reader.text, reader.index), literal)
+            reader.index += ncodeunits(literal)
             return value
         end
     end

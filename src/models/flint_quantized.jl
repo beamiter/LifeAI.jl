@@ -103,6 +103,8 @@ This avoids CPU quantization and a second transfer of packed data. It requires
 `:maxabs` calibration; floating-point reserved tensors retain the usual path.
 BF16 source projections keep their exact bits through host loading and are
 converted to Float32 by the device quantizer, reducing host conversion and I/O.
+For an official prequantized Flint NVFP4 checkpoint, `scheme=:nvfp4` loads
+the packed checkpoint directly and preserves its published scales.
 """
 function load_hf_flint_quantized(
     path::AbstractString;
@@ -116,6 +118,10 @@ function load_hf_flint_quantized(
 )
     dtype in (Float32, BFloat16) || throw(ArgumentError("Flint dtype must be Float32 or BFloat16"))
     spec = _flint_quantization_spec(scheme, group, calibration)
+    if is_hf_flint_nvfp4(path)
+        spec.scheme === :nvfp4 || throw(ArgumentError("an already-quantized Flint checkpoint requires scheme=:nvfp4"))
+        return load_hf_flint_nvfp4(path; dtype, device, on_progress)
+    end
     quantize_on_device && spec.calibration !== :maxabs && throw(ArgumentError(
         "on-device Flint quantization supports only :maxabs calibration",
     ))

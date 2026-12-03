@@ -1211,7 +1211,7 @@ function _safetensors_entries(path::AbstractString)
             all(dim -> dim isa Integer, shape_raw) || throw(ArgumentError(
                 "shape for safetensors tensor `$name` must contain integers",
             ))
-            shape = Int.(collect(shape_raw))
+            shape = Int[dim for dim in shape_raw]
             element_count = _checked_element_count(shape, name)
 
             offsets = _json_required(info, "data_offsets", path)

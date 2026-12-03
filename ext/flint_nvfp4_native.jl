@@ -529,6 +529,53 @@ function LifeAI.native_nvfp4_gemm(prepared::CUDANVFP4Weight, x::CUDA.CuArray{Flo
     end
 end
 
+function _native_fp4_prefill_multi(weights, x, scaling; check_finite)
+    return lock(_FP4_GLOBAL_LOCK) do
+        all(weight -> !weight.closed, weights) || throw(ArgumentError("native NVFP4 weight is closed"))
+        context = _native_fp4_context()
+        stream = _native_fp4_acquire_stream!(context)
+        n = size(x, 2)
+        padded_k = first(weights).padded_k
+        activation = nothing
+        token_globals = nothing
+        if scaling === :token
+            bpacked, bscales, token_globals = _native_fp4_token_activation(x, padded_k; check_finite)
+        else
+            activation = LifeAI.quantize_nvfp4(permutedims(x))
+            bpacked, bscales = _native_fp4_repack(activation, n, padded_k)
+        end
+        outputs = map(weight -> CUDA.CuArray{Float32}(undef, weight.padded_m, n), weights)
+        beta = Ref(0f0)
+        GC.@preserve weights activation token_globals bpacked bscales outputs beta begin
+            try
+                for (weight, output) in zip(weights, outputs)
+                    plan = _native_fp4_get_plan!(weight, n, context, bscales)
+                    alpha = Ref(weight.weight.global_scale *
+                        (token_globals === nothing ? activation.global_scale : 1f0))
+                    algorithm = Ref(plan.algorithm)
+                    GC.@preserve alpha algorithm begin
+                        _FP4_BLAS.cublasLtMatmul(context.handle, plan.operation, alpha,
+                            weight.packed, plan.a, bpacked, plan.b, beta, output, plan.c,
+                            output, plan.c, algorithm, context.workspace, length(context.workspace), stream)
+                    end
+                    if token_globals !== nothing
+                        CUDA.@cuda threads=256 blocks=min(cld(length(output),256),65535) _native_fp4_token_scale_output_kernel!(
+                            output, token_globals)
+                    end
+                    weight.native_calls += 1
+                    weight.last_n = n
+                end
+            finally
+                # A single wait covers all projections sharing the temporary activation.
+                CUDA.synchronize(stream)
+            end
+        end
+        return map(weights, outputs) do weight, output
+            size(output, 1) == size(weight, 1) ? output : output[1:size(weight, 1), 1:n]
+        end
+    end
+end
+
 function LifeAI.native_nvfp4_gemm_multi(weights::Tuple{Vararg{CUDANVFP4Weight,N}},
         x::CUDA.CuArray{Float32,2}; check_finite::Bool=true) where {N}
     1 <= N <= 16 || throw(ArgumentError("native NVFP4 multi-projection accepts one to sixteen weights"))
@@ -539,9 +586,12 @@ function LifeAI.native_nvfp4_gemm_multi(weights::Tuple{Vararg{CUDANVFP4Weight,N}
     all(weight -> weight.context == context_id, weights) && CUDA.context(x) == context_id ||
         throw(ArgumentError("native NVFP4 input and weights must belong to the active CUDA context"))
     N == 1 && return (LifeAI.native_nvfp4_gemm(weights[1],x;check_finite),)
-    # Prefill retains its existing arithmetic and validation. The common decode
-    # input can be quantized once for Q/K/V or all selected expert gate/up projections.
-    size(x,2) == 1 || return map(weight -> LifeAI.native_nvfp4_gemm(weight,x;check_finite), weights)
+    if size(x, 2) > 1
+        scaling = first(weights).activation_scaling
+        all(weight -> weight.activation_scaling === scaling, weights) ||
+            return map(weight -> LifeAI.native_nvfp4_gemm(weight, x; check_finite), weights)
+        return _native_fp4_prefill_multi(weights, x, scaling; check_finite)
+    end
     return lock(_FP4_GLOBAL_LOCK) do
         all(weight -> !weight.closed, weights) || throw(ArgumentError("native NVFP4 weight is closed"))
         context = _native_fp4_context()

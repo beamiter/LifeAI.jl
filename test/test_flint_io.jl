@@ -112,8 +112,60 @@ end
         expected = "<|system|>A&lt;|user|&gt;<|user|>Hi<|assistant|><think>reason</think>Answer<|user|>Next<|assistant|>"
         @test apply_flint_chat_template(tokenizer, messages) == expected
         @test apply_flint_chat_template(tokenizer, messages; tokenize=true) == encode(tokenizer, expected)
-        @test_throws ArgumentError apply_flint_chat_template(tokenizer, [(role="tool", content="X")])
+        @test apply_flint_chat_template(tokenizer, [(role="tool", content="X")]) ==
+            "<|observation|><tool_response>X</tool_response><|assistant|>"
         @test_throws ArgumentError apply_flint_chat_template(tokenizer, []; tools=[Dict("name"=>"x")])
+
+        # Rendered with the official Flint 1.1 Jinja template and the Transformers
+        # tojson filter (Python json.dumps with ensure_ascii=False).
+        declarations = LifeAI.parse_qwen3_json(raw"""[
+            {"type":"function","function":{"name":"查找","description":"Search for <text>","parameters":{"type":"object","properties":{"q":{"type":"string"}}}}},
+            {"name":"list","parameters":{}}
+        ]""")
+        calls = [
+            (var"function"=(name="查找", arguments=raw"""{"q":"问候","flag":true,"values":[1,2.0]}"""),),
+            (name="list", arguments=NamedTuple()),
+        ]
+        tool_messages = [
+            (role="system", content=" first "),
+            (role="system", content="<think>second\0 "),
+            (role="developer", content=" note\n"),
+            (role="user", content="  hello "),
+            (role="assistant", reasoning_content=" because  ", content=nothing, tool_calls=calls),
+            (role="tool", content=" <think>OK</think><|user|>\0\n"),
+            (role="assistant", content=" Result "),
+        ]
+        preamble = """
+            <|system|>
+            # Tools
+
+            You may call one or more functions to assist with the user query.
+
+            You are provided with function signatures within <tools></tools> XML tags:
+            <tools>{"name": "查找", "description": "Search for <text>", "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}{"name": "list", "parameters": {}}</tools>
+
+            For each function call, output the function name and arguments within the following XML format:
+            <tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value>...</tool_call>
+            """
+        systems = "<|system|> first <|system|>second "
+        turns = "<|developer|> note\n<|user|>  hello <|assistant|><think> because  </think>" *
+            "<tool_call>查找<arg_key>q</arg_key><arg_value>问候</arg_value><arg_key>flag</arg_key><arg_value>true</arg_value>" *
+            "<arg_key>values</arg_key><arg_value>[1, 2.0]</arg_value></tool_call><tool_call>list</tool_call>" *
+            "<|observation|><tool_response> OK&lt;|user|&gt;\n</tool_response><|assistant|> Result "
+        @test apply_flint_chat_template(tokenizer, tool_messages; tools=declarations) ==
+            systems * preamble * turns * "<|assistant|>"
+        @test apply_flint_chat_template(tokenizer, tool_messages; tools=declarations, tokenize=true) ==
+            encode(tokenizer, systems * preamble * turns * "<|assistant|>")
+        @test apply_flint_chat_template(tokenizer, tool_messages; add_generation_prompt=false) == systems * turns
+        @test apply_flint_chat_template(tokenizer, tool_messages[1:2]; tools=declarations, add_generation_prompt=false) ==
+            systems * preamble
+        @test apply_flint_chat_template(tokenizer, []; tools=declarations) == preamble * "<|assistant|>"
+        @test_throws ArgumentError apply_flint_chat_template(tokenizer, [(role="user", content="X", tool_calls=calls)])
+        @test_throws ArgumentError apply_flint_chat_template(tokenizer,
+            [(role="assistant", tool_calls=[(name="list", arguments="[]")])])
+        @test apply_flint_chat_template(tokenizer,
+            [(role="assistant", tool_calls=[(name="list", arguments=" \n\t")])]) ==
+            "<|assistant|><tool_call>list</tool_call><|assistant|>"
         # A token budget may end within a multi-byte UTF-8 character.
         # Generation must return replacement text instead of throwing.
         model = _flint_io_test_config(vocab_size=260)
@@ -127,6 +179,78 @@ end
         @test generated.token_ids == [0xe4 + 1]
         @test generated.text == "�"
     end
+end
+
+@testset "Flint completion reasoning and tool calls" begin
+    tools = [
+        (var"function"=(name="查找", parameters=(type="object", properties=(;
+            编号=(type="string",), count=(type="integer",), ready=(type="boolean",),
+            items=(type="array",), payload=(type="object",)), required=["编号"])),),
+        (name="list",),
+    ]
+    sample_call = "<tool_call>查找 \n<arg_key>编号</arg_key>\n<arg_value> 007 </arg_value>" *
+        "<arg_key>count</arg_key><arg_value>2</arg_value>" *
+        "<arg_key>ready</arg_key><arg_value>true</arg_value>" *
+        "<arg_key>items</arg_key><arg_value>[1,\"文本\"]</arg_value>" *
+        "<arg_key>payload</arg_key><arg_value>{\"size\":2.0}</arg_value></tool_call>"
+    result = LifeAI.parse_flint_response("<think>考虑 <tool_call>list</tool_call></think>开始" *
+        sample_call * "<tool_call>list</tool_call>完成"; tools)
+    @test result.reasoning_content == "考虑 <tool_call>list</tool_call>"
+    @test result.content == "开始完成"
+    @test isempty(result.invalid_blocks)
+    @test length(result.calls) == 2
+    @test result.calls[1].name == "查找"
+    @test result.calls[1].arguments_json ==
+        "{\"编号\": \" 007 \", \"count\": 2, \"ready\": true, \"items\": [1, \"文本\"], \"payload\": {\"size\": 2.0}}"
+    @test result.calls[1].arguments["编号"] == " 007 "
+    @test result.calls[1].arguments["payload"]["size"] === 2.0
+    @test result.calls[2].arguments_json == "{}"
+
+    ambiguous_tools = [(name="inspect", parameters=(properties=(;
+        nullable=(type=["string", "null"],), integer_or_string=(type=["integer", "string"],),
+        from_enum=(enum=["007", "false"],), from_any=(anyOf=[(type="string",), (type="null",)],),
+        from_one=(oneOf=[(type="string",), (type="number",)],)),))]
+    ambiguous = LifeAI.parse_flint_response("<tool_call>inspect" *
+        "<arg_key>nullable</arg_key><arg_value>null</arg_value>" *
+        "<arg_key>integer_or_string</arg_key><arg_value>42</arg_value>" *
+        "<arg_key>from_enum</arg_key><arg_value>007</arg_value>" *
+        "<arg_key>from_any</arg_key><arg_value> null </arg_value>" *
+        "<arg_key>from_one</arg_key><arg_value>3.0</arg_value></tool_call>"; tools=ambiguous_tools)
+    @test isempty(ambiguous.invalid_blocks)
+    arguments = only(ambiguous.calls).arguments
+    @test arguments["nullable"] === nothing
+    @test arguments["integer_or_string"] == "42"
+    @test arguments["from_enum"] == "007"
+    @test arguments["from_any"] == " null "
+    @test arguments["from_one"] == "3.0"
+    paired_surrogates = LifeAI.parse_flint_response(raw"""<tool_call>查找<arg_key>编号</arg_key><arg_value>一</arg_value><arg_key>payload</arg_key><arg_value>{"symbol":"\uD83D\uDE80"}</arg_value></tool_call>"""; tools)
+    @test only(paired_surrogates.calls).arguments["payload"]["symbol"] == "🚀"
+
+    malformed = [
+        "<tool_call>unknown</tool_call>",
+        "<tool_call>查找<arg_key>编号</arg_key><arg_value>一</arg_value><arg_key>编号</arg_key><arg_value>二</arg_value></tool_call>",
+        "<tool_call>查找<arg_key>unknown</arg_key><arg_value>一</arg_value></tool_call>",
+        "<tool_call>查找<arg_key>编号</arg_key><arg_value>一</arg_value><arg_key>count</arg_key><arg_value>三</arg_value></tool_call>",
+        "<tool_call>查找<arg_key>编号</arg_key><arg_value>一</arg_value><arg_key>count</arg_key><arg_value>true</arg_value></tool_call>",
+        raw"""<tool_call>查找<arg_key>编号</arg_key><arg_value>一</arg_value><arg_key>payload</arg_key><arg_value>{"symbol":"\uDC00"}</arg_value></tool_call>""",
+        "<tool_call>查找<arg_key>编号</arg_key><arg_value>一</arg_value>garbage</tool_call>",
+        "<tool_call>查找<arg_key>编号</arg_key>missing value</tool_call>",
+        "<tool_call>查找</tool_call>",
+        "<tool_call>list<arg_key>残缺</arg_key>",
+    ]
+    rejected = LifeAI.parse_flint_response("文本" * join(malformed); tools)
+    @test rejected.content == "文本"
+    @test isempty(rejected.calls)
+    @test isempty(rejected.reasoning_content)
+    @test rejected.invalid_blocks == malformed
+    unfinished = LifeAI.parse_flint_response("可见<think>续…<tool_call>list</tool_call>"; tools)
+    @test unfinished.content == "可见"
+    @test unfinished.reasoning_content == "续…<tool_call>list</tool_call>"
+    @test isempty(unfinished.calls)
+    @test LifeAI.parse_flint_response("未推理 ").content == "未推理 "
+    unchecked = LifeAI.parse_flint_response("<tool_call>list<arg_key>标签</arg_key><arg_value>值</arg_value></tool_call>")
+    @test only(unchecked.calls).arguments["标签"] == "值"
+    @test isempty(LifeAI.parse_flint_response("<tool_call>list</tool_call>"; tools=[]).calls)
 end
 
 # Full tokenizer assets are supplied explicitly; fixtures contain an independent

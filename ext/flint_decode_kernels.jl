@@ -241,3 +241,21 @@ function LifeAI._flint_sample_token(logits::CUDA.CuArray{Float32,2}, rng::LifeAI
         return token
     end
 end
+function _flint_merge_decode_experts_kernel!(output, shared, values, factors)
+    index = (CUDA.blockIdx().x - 1) * CUDA.blockDim().x + CUDA.threadIdx().x
+    index <= length(output) || return
+    value = 0f0
+    @inbounds for expert in eachindex(values)
+        value += values[expert][index] * factors[expert]
+    end
+    @inbounds output[index] = value + shared[index]
+    return
+end
+
+function LifeAI._flint_merge_decode_experts(shared::CUDA.CuMatrix{Float32},
+        values::NTuple{N,CUDA.CuMatrix{Float32}}, factors::NTuple{N,Float32}) where {N}
+    output = similar(shared)
+    CUDA.@cuda threads=256 blocks=cld(length(output), 256) _flint_merge_decode_experts_kernel!(
+        output, shared, values, factors)
+    return output
+end

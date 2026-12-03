@@ -95,13 +95,20 @@ Base.keys(reader::HFSafetensorsReader) = keys(reader.locations)
 
 function _index_safetensors_file!(
     locations::Dict{String,_SafetensorsTensorLocation},
-    path::AbstractString,
+    path::AbstractString;
+    weight_map=nothing,
+    shard=nothing,
 )
     entries, data_base = _safetensors_entries(path)
     for entry in entries
         haskey(locations, entry.name) && throw(ArgumentError(
             "duplicate tensor `$(entry.name)` across safetensors shards",
         ))
+        if weight_map !== nothing && get(weight_map, entry.name, nothing) != shard
+            throw(ArgumentError(
+                "tensor `$(entry.name)` is stored in `$shard` but the index assigns a different shard",
+            ))
+        end
         locations[entry.name] = _SafetensorsTensorLocation(
             abspath(path),
             data_base,
@@ -161,24 +168,14 @@ function open_safetensors_reader(path::AbstractString)
         ))
 
         root = dirname(abspath(resolved))
-        shard_of = Dict{String,String}()
         for shard in sort!(unique!(collect(values(weight_map))))
             shard_path = _safe_shard_path(root, shard)
             isfile(shard_path) || throw(ArgumentError(
                 "safetensors shard does not exist: $shard_path",
             ))
-            before = Set(keys(locations))
-            _index_safetensors_file!(locations, shard_path)
-            for name in setdiff(Set(keys(locations)), before)
-                shard_of[name] = shard
-            end
+            _index_safetensors_file!(locations, shard_path; weight_map, shard)
         end
-        for (name, shard) in shard_of
-            get(weight_map, name, nothing) == shard || throw(ArgumentError(
-                "tensor `$name` is stored in `$shard` but the index assigns a different shard",
-            ))
-        end
-        Set(keys(locations)) == Set(keys(weight_map)) || throw(ArgumentError(
+        length(locations) == length(weight_map) || throw(ArgumentError(
             "safetensors index contains missing or unindexed tensors",
         ))
     else
@@ -228,22 +225,26 @@ end
 
 function _read_safetensors_storage(location::_SafetensorsTensorLocation, name, raw_buffer=nothing)
     return open(location.path, "r") do io
-        seek(io, location.data_base + location.data_start)
-        byte_count = location.data_stop - location.data_start
-        raw = if raw_buffer === nothing
-            read(io, byte_count)
-        else
-            resize!(raw_buffer, byte_count)
-            bytes_read = readbytes!(io, raw_buffer, byte_count; all=true)
-            bytes_read == byte_count || throw(ArgumentError(
-                "truncated data for safetensors tensor `$name`",
-            ))
-            raw_buffer
-        end
-        length(raw) == byte_count ||
-            throw(ArgumentError("truncated data for safetensors tensor `$name`"))
-        raw
+        _read_safetensors_storage(io, location, name, raw_buffer)
     end
+end
+
+function _read_safetensors_storage(io::IO, location::_SafetensorsTensorLocation, name, raw_buffer=nothing)
+    seek(io, location.data_base + location.data_start)
+    byte_count = location.data_stop - location.data_start
+    raw = if raw_buffer === nothing
+        read(io, byte_count)
+    else
+        resize!(raw_buffer, byte_count)
+        bytes_read = readbytes!(io, raw_buffer, byte_count; all=true)
+        bytes_read == byte_count || throw(ArgumentError(
+            "truncated data for safetensors tensor `$name`",
+        ))
+        raw_buffer
+    end
+    length(raw) == byte_count ||
+        throw(ArgumentError("truncated data for safetensors tensor `$name`"))
+    return raw
 end
 
 function _read_safetensors_tensor!(

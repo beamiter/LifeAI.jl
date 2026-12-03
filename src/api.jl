@@ -69,9 +69,10 @@ export ripple_tensor_parallel_plan, ripple_tensor_partition, load_hf_ripple_tens
 export hf_ripple_tp_forward, generate_ripple_tp_tokens, generate_ripple_tp, prepare_ripple_tp_projections!
 export load_hf_flint_model, verify_flint_checkpoint
 export HFFlintTokenizer, load_hf_flint_tokenizer, apply_flint_chat_template
+export parse_flint_response
 export FlintKVCache, reset_flint_cache!, hf_flint_forward, flint_topk_routing
 export generate_flint_tokens, generate_flint
-export quantize_flint_parameters, load_hf_flint_quantized
+export quantize_flint_parameters, load_hf_flint_quantized, is_hf_flint_nvfp4, load_hf_flint_nvfp4
 export NVFP4Weight, NVFP4_BLOCK_SIZE, quantize_nvfp4, dequantize_nvfp4
 export AbstractNativeNVFP4Weight, prepare_nvfp4_gemm, native_nvfp4_gemm
 export native_nvfp4_gemm_multi

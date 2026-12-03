@@ -91,3 +91,31 @@ end
     close.(weights)
     @test all(w -> w.plan === nothing && w.decode_plan === nothing,weights)
 end
+
+@testset "Native FP4 prefill projections share activation without changing logits" begin
+    rng = Xoshiro(2026120301)
+    portable = map((96, 129, 160)) do output
+        quantize_nvfp4(CUDA.cu(randn(rng, Float32, output, 256)))
+    end
+    global_weights = map(weight -> prepare_nvfp4_gemm(weight; activation_scaling=:global), portable)
+    token_weights = map(weight -> prepare_nvfp4_gemm(weight; activation_scaling=:token), portable)
+    try
+        for weights in (global_weights, token_weights, (global_weights[1], token_weights[2], global_weights[3]))
+            for tokens in (3, 17, 128)
+                input = CUDA.cu(randn(rng, Float32, 256, tokens) .* reshape(range(0.01f0, 4f0; length=tokens), 1, :))
+                before = map(weight -> native_nvfp4_stats(weight).native_calls, weights)
+                outputs = LifeAI.native_nvfp4_gemm_multi(weights, input)
+                @test map(weight -> native_nvfp4_stats(weight).native_calls, weights) ==
+                    map(count -> count + 1, before)
+                for (weight, actual) in zip(weights, outputs)
+                    expected = native_nvfp4_gemm(weight, input)
+                    @test reinterpret(UInt32, vec(Array(actual))) == reinterpret(UInt32, vec(Array(expected)))
+                end
+            end
+            @test_throws ArgumentError LifeAI.native_nvfp4_gemm_multi(weights, CUDA.fill(NaN32, 256, 3))
+        end
+    finally
+        close.(global_weights)
+        close.(token_weights)
+    end
+end

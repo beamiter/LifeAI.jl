@@ -217,31 +217,235 @@ function _flint_chat_text(text)
     return result
 end
 
-"""Apply Flint's basic text chat template. Supports system/developer/user/assistant messages and reasoning history; tool schemas/calls require an external renderer."""
+function _flint_write_tool_preamble(io, tools)
+    print(io, "<|system|>\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n",
+        "You are provided with function signatures within <tools></tools> XML tags:\n<tools>")
+    for tool in tools
+        fn = _hf_message_value(tool, :function; default=tool)
+        _python_json(io, fn)
+    end
+    print(io, "</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n",
+        "<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value>...</tool_call>\n")
+end
+
+function _flint_write_tool_call(io, call)
+    name, raw_arguments = _qwen3_tool_call_fields(call)
+    arguments = raw_arguments isa AbstractString && isempty(strip(raw_arguments)) ?
+        NamedTuple() : _qwen3_tool_call_arguments(raw_arguments)
+    arguments isa NamedTuple || arguments isa AbstractDict ||
+        throw(ArgumentError("Flint tool call arguments must be a JSON object"))
+    print(io, "<tool_call>", name)
+    for (key, value) in pairs(arguments)
+        key isa Union{AbstractString,Symbol} || throw(ArgumentError("Flint argument names must be strings"))
+        print(io, "<arg_key>", key, "</arg_key><arg_value>")
+        value isa AbstractString ? print(io, value) : _python_json(io, value)
+        print(io, "</arg_value>")
+    end
+    print(io, "</tool_call>")
+end
+
+"""
+Render the official Flint and Flint 1.1 chat template with reasoning history,
+tool declarations, assistant tool calls, and tool responses. Use NamedTuples or
+`OrderedJSONObject` for JSON objects to preserve member order. OpenAI-style
+`function.arguments` may also be supplied as JSON object text.
+"""
 function apply_flint_chat_template(tokenizer::HFFlintTokenizer, messages;
     add_generation_prompt::Bool=true, tokenize::Bool=false, tools=nothing)
-    (tools === nothing || isempty(tools)) || throw(ArgumentError("Flint tool schema rendering is not implemented"))
+    tools === nothing && (tools = ())
+    tools isa Union{AbstractVector,Tuple} || throw(ArgumentError("Flint tools must be a list of declarations"))
     io = IOBuffer()
+    tools_pending = !isempty(tools)
     for message in messages
         role = String(_hf_message_value(message, :role; required=true))
-        role in ("system", "developer", "user", "assistant") || throw(ArgumentError("unsupported Flint chat role $role"))
+        role in ("system", "developer", "user", "assistant", "tool") || throw(ArgumentError("unsupported Flint chat role $role"))
+        if tools_pending && role != "system"
+            _flint_write_tool_preamble(io, tools)
+            tools_pending = false
+        end
         calls = _hf_message_value(message, :tool_calls; default=nothing)
-        (calls === nothing || isempty(calls)) || throw(ArgumentError("Flint tool call rendering is not implemented"))
+        calls === nothing && (calls = ())
+        calls isa Union{AbstractVector,Tuple} || throw(ArgumentError("Flint tool_calls must be a list"))
+        (isempty(calls) || role == "assistant") || throw(ArgumentError("Flint tool_calls require an assistant message"))
         content = _hf_message_value(message, :content; default="")
         content === nothing && (content = "")
-        print(io, "<|", role, "|>")
         if role == "assistant"
+            print(io, "<|assistant|>")
             reasoning = _hf_message_value(message, :reasoning_content; default="")
             reasoning === nothing && (reasoning = "")
             reasoning isa AbstractString || throw(ArgumentError("Flint reasoning_content must be a string"))
             isempty(reasoning) || print(io, "<think>", reasoning, "</think>")
             content isa AbstractString || throw(ArgumentError("Flint assistant content must be a string"))
             print(io, content)
+            for call in calls
+                _flint_write_tool_call(io, call)
+            end
+        elseif role == "tool"
+            print(io, "<|observation|><tool_response>", _flint_chat_text(content), "</tool_response>")
         else
-            print(io, _flint_chat_text(content))
+            print(io, "<|", role, "|>", _flint_chat_text(content))
         end
     end
+    tools_pending && _flint_write_tool_preamble(io, tools)
     add_generation_prompt && print(io, "<|assistant|>")
     text = String(take!(io))
     return tokenize ? encode(tokenizer, text) : text
+end
+
+function _flint_response_schemas(tools)
+    tools === nothing && return nothing
+    tools isa Union{AbstractVector,Tuple} || throw(ArgumentError("Flint tools must be a list of declarations"))
+    schemas = Dict{String,Any}()
+    for tool in tools
+        fn = _hf_message_value(tool, :function; default=tool)
+        name = _hf_message_value(fn, :name; required=true)
+        name isa AbstractString && !isempty(name) || throw(ArgumentError("Flint tool name must be a nonempty string"))
+        haskey(schemas, name) && throw(ArgumentError("duplicate Flint tool name $name"))
+        schema = _hf_message_value(fn, :parameters; default=NamedTuple())
+        schema === nothing && (schema = NamedTuple())
+        properties = _hf_message_value(schema, :properties; default=NamedTuple())
+        properties isa Union{NamedTuple,AbstractDict} || throw(ArgumentError("Flint tool properties must be an object"))
+        required = _hf_message_value(schema, :required; default=())
+        required isa Union{AbstractVector,Tuple} && all(key -> key isa AbstractString, required) ||
+            throw(ArgumentError("Flint tool required fields must be a list of strings"))
+        fields = Dict(String(key) => value for (key, value) in pairs(properties))
+        schemas[name] = (; fields, required)
+    end
+    return schemas
+end
+
+function _flint_argument_type_matches(value, expected)
+    expected == "string" && return value isa AbstractString
+    expected == "boolean" && return value isa Bool
+    expected == "null" && return value === nothing
+    expected == "array" && return value isa AbstractVector
+    expected == "object" && return value isa OrderedJSONObject
+    expected == "number" && return value isa Real && !(value isa Bool) && isfinite(value)
+    expected == "integer" && return value isa Real && !(value isa Bool) && isfinite(value) && isinteger(value)
+    throw(ArgumentError("unsupported Flint tool argument type $expected"))
+end
+
+function _flint_schema_accepts(field, kind)
+    field isa Union{NamedTuple,AbstractDict} || return false
+    types = _hf_message_value(field, :type)
+    (types == kind || (types isa Union{AbstractVector,Tuple} && kind in types)) && return true
+    if kind == "string"
+        choices = _hf_message_value(field, :enum; default=())
+        choices isa Union{AbstractVector,Tuple} && any(value -> value isa AbstractString, choices) && return true
+    end
+    for key in (:anyOf, :oneOf)
+        alternatives = _hf_message_value(field, key; default=())
+        alternatives isa Union{AbstractVector,Tuple} &&
+            any(option -> _flint_schema_accepts(option, kind), alternatives) && return true
+    end
+    return false
+end
+
+function _flint_response_argument(raw, field)
+    field === false && throw(ArgumentError("Flint tool argument is forbidden by its schema"))
+    expected = field === nothing || field === true ? nothing : _hf_message_value(field, :type; default=nothing)
+    value = if raw == "null" && _flint_schema_accepts(field, "null")
+        nothing
+    elseif _flint_schema_accepts(field, "string")
+        String(raw)
+    else
+        try
+            parse_qwen3_json(raw)
+        catch error
+            error isa Union{ArgumentError,StringIndexError} || rethrow()
+            String(raw)
+        end
+    end
+    expected === nothing && return value
+    types = expected isa Union{AbstractVector,Tuple} ? expected : (expected,)
+    any(type -> _flint_argument_type_matches(value, type), types) ||
+        throw(ArgumentError("Flint tool argument has an unexpected type"))
+    return value
+end
+
+const _FLINT_TOOL_ARGUMENT = r"\G<arg_key>([^<>]+)</arg_key>\s*<arg_value>(.*?)</arg_value>\s*"s
+
+function _flint_parse_tool_block(body, schemas)
+    name_match = match(r"\A\s*([^\s<>]+)\s*", body)
+    name_match === nothing && throw(ArgumentError("missing Flint tool name"))
+    name = String(only(name_match.captures))
+    schema = schemas === nothing ? nothing : get(schemas, name, nothing)
+    schemas !== nothing && schema === nothing && throw(ArgumentError("unknown Flint tool $name"))
+    keys = Set{String}()
+    entries = Pair{String,Any}[]
+    cursor = 1 + ncodeunits(name_match.match)
+    while cursor <= ncodeunits(body)
+        pair = match(_FLINT_TOOL_ARGUMENT, body, cursor)
+        pair === nothing && throw(ArgumentError("malformed Flint tool argument tags"))
+        key, raw = pair.captures
+        key = strip(key)
+        isempty(key) && throw(ArgumentError("missing Flint argument name"))
+        key in keys && throw(ArgumentError("duplicate Flint argument $key"))
+        occursin(r"</?(?:arg_key|arg_value|tool_call)>", raw) &&
+            throw(ArgumentError("nested Flint tool argument tags"))
+        field = if schema === nothing
+            nothing
+        else
+            haskey(schema.fields, key) || throw(ArgumentError("unknown Flint argument $key"))
+            schema.fields[key]
+        end
+        push!(entries, String(key) => _flint_response_argument(raw, field))
+        push!(keys, key)
+        cursor += ncodeunits(pair.match)
+    end
+    if schema !== nothing && any(key -> !(key in keys), schema.required)
+        throw(ArgumentError("missing required Flint tool argument"))
+    end
+    arguments = OrderedJSONObject(entries)
+    arguments_json = _python_json_text(arguments)
+    isvalid(arguments_json) || throw(ArgumentError("Flint tool arguments contain invalid Unicode"))
+    return (; name, arguments, arguments_json)
+end
+
+"""
+    parse_flint_response(text; tools=nothing)
+
+Separate visible text, explicit reasoning and completed Flint tool calls. Tool
+markers inside reasoning stay in `reasoning_content`. Given declarations, check
+names, declared top-level fields and their types, and keep string values verbatim.
+Return malformed call blocks in `invalid_blocks` without producing a call.
+"""
+function parse_flint_response(text::AbstractString; tools=nothing)
+    source = String(text)
+    schemas = _flint_response_schemas(tools)
+    content, reasoning = IOBuffer(), IOBuffer()
+    calls, invalid_blocks = NamedTuple[], String[]
+    cursor = firstindex(source)
+    while cursor <= ncodeunits(source)
+        opening = match(r"<(?:think|tool_call)>", source, cursor)
+        if opening === nothing
+            print(content, SubString(source, cursor))
+            break
+        end
+        print(content, SubString(source, cursor, prevind(source, opening.offset)))
+        thinking = opening.match == "<think>"
+        start = opening.offset + ncodeunits(opening.match)
+        closing = findnext(thinking ? "</think>" : "</tool_call>", source, start)
+        if closing === nothing
+            if thinking
+                print(reasoning, SubString(source, start))
+            else
+                push!(invalid_blocks, String(SubString(source, opening.offset)))
+            end
+            break
+        end
+        body = SubString(source, start, prevind(source, first(closing)))
+        if thinking
+            print(reasoning, body)
+        else
+            try
+                push!(calls, _flint_parse_tool_block(body, schemas))
+            catch error
+                error isa Union{ArgumentError,StringIndexError} || rethrow()
+                push!(invalid_blocks, String(SubString(source, opening.offset, last(closing))))
+            end
+        end
+        cursor = nextind(source, last(closing))
+    end
+    return (; content=String(take!(content)), reasoning_content=String(take!(reasoning)), calls, invalid_blocks)
 end

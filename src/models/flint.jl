@@ -202,8 +202,9 @@ function flint_topk_routing(logits::AbstractMatrix, k::Integer; normalize::Bool=
     scores = 1f0 ./ (1f0 .+ exp.(-host_logits))
     ids = Matrix{Int}(undef, k, size(scores, 2))
     weights = Matrix{Float32}(undef, size(ids))
+    order_buffer = Vector{Int}(undef, size(scores, 1))
     for t in axes(scores, 2)
-        order = partialsortperm(view(scores, :, t), 1:k; rev=true)
+        order = partialsortperm!(order_buffer, view(scores, :, t), 1:k; rev=true)
         ids[:, t] = order
         selected = scores[order, t]
         if normalize
@@ -240,12 +241,19 @@ function _flint_expert_gate_up_batch(parameters, prefix, x, expert_ids)
     return (weights=projections, values=_flint_linear_multi(shared_inputs,x))
 end
 
+function _flint_merge_decode_experts(shared, values, factors)
+    result = zero(shared)
+    for index in eachindex(values)
+        result .+= values[index] .* factors[index]
+    end
+    return result .+ shared
+end
+
 function _flint_feedforward(model, parameters, prefix, x, layer)
     sparse = !(layer-1 in model.mlp_only_layers) && model.num_experts > 0 && layer % model.decoder_sparse_step == 0
     sparse || return _flint_mlp(parameters, prefix, x)
     logits = _flint_linear(parameters[prefix * "gate.weight"], x)
     routes = flint_topk_routing(logits, model.num_experts_per_tok; normalize=model.norm_topk_prob)
-    result = zero(x)
     if size(x, 2) == 1
         # Decode routes contain one column: every selected expert consumes the
         # same activation. Avoid gathering x, uploading one-element factors,
@@ -253,17 +261,15 @@ function _flint_feedforward(model, parameters, prefix, x, layer)
         order = sortperm(vec(routes.expert_ids))
         batched = _flint_expert_gate_up_batch(parameters,prefix,x,routes.expert_ids[order])
         if batched !== nothing
-            for (index,route) in enumerate(order)
+            values = ntuple(length(batched.weights)) do index
                 gate,up = batched.values[2index-1],batched.values[2index]
-                values = _flint_linear(batched.weights[index][3],
+                return _flint_linear(batched.weights[index][3],
                     (gate ./ (1f0 .+ exp.(-gate))) .* up)
-                result .+= values .* routes.weights[route]
             end
-            index = length(order)+1
-            gate,up = batched.values[2index-1],batched.values[2index]
-            return result .+ _flint_linear(batched.weights[index][3],
-                (gate ./ (1f0 .+ exp.(-gate))) .* up)
+            factors = ntuple(index -> routes.weights[order[index]], length(order))
+            return _flint_merge_decode_experts(last(values), Base.front(values), factors)
         end
+        result = zero(x)
         for route in order
             expert = routes.expert_ids[route]
             values = _flint_mlp(parameters, prefix * "experts.$(expert-1).", x)
@@ -271,10 +277,18 @@ function _flint_feedforward(model, parameters, prefix, x, layer)
         end
         return result .+ _flint_mlp(parameters, prefix * "shared_expert.", x)
     end
-    for expert in sort!(unique(vec(routes.expert_ids)))
-        matches = findall(==(expert), routes.expert_ids)
-        columns = [index[2] for index in matches]
-        factors = _flint_like(x, reshape([routes.weights[index] for index in matches], 1, :))
+    result = zero(x)
+    expert_columns = [Int[] for _ in axes(logits, 1)]
+    expert_weights = [Float32[] for _ in axes(logits, 1)]
+    for token in axes(routes.expert_ids, 2), route in axes(routes.expert_ids, 1)
+        expert = routes.expert_ids[route, token]
+        push!(expert_columns[expert], token)
+        push!(expert_weights[expert], routes.weights[route, token])
+    end
+    for expert in eachindex(expert_columns)
+        columns = expert_columns[expert]
+        isempty(columns) && continue
+        factors = _flint_like(x, reshape(expert_weights[expert], 1, :))
         values = _flint_mlp(parameters, prefix * "experts.$(expert-1).", x[:, columns]) .* factors
         result[:, columns] .+= values
     end
@@ -375,10 +389,25 @@ function generate_flint_tokens(bundle, prompt::AbstractVector{<:Integer}; max_ne
     return generated
 end
 
-"""Generate text from a raw prompt or a vector of chat messages using the Flint tokenizer."""
-function generate_flint(bundle, tokenizer, prompt; kwargs...)
-    text = prompt isa AbstractString ? String(prompt) : apply_flint_chat_template(tokenizer, prompt)
+"""
+Generate from a raw prompt or Flint chat messages. Pass `tools` with chat
+messages to render tool signatures and return parsed content, reasoning and
+tool calls alongside the raw generated text and token IDs.
+"""
+function generate_flint(bundle, tokenizer, prompt; tools=nothing, kwargs...)
+    text = if prompt isa AbstractString
+        tools === nothing || throw(ArgumentError("Flint tool schemas require chat messages"))
+        String(prompt)
+    elseif tools === nothing
+        apply_flint_chat_template(tokenizer, prompt)
+    else
+        apply_flint_chat_template(tokenizer, prompt; tools)
+    end
     ids = encode(tokenizer, text)
     output = generate_flint_tokens(bundle, ids; kwargs...)
-    return (text=decode(tokenizer, output; skip_special_tokens=true, errors=:replace), token_ids=output)
+    result = (text=decode(tokenizer, output; skip_special_tokens=true, errors=:replace), token_ids=output)
+    tools === nothing && return result
+    parsed = parse_flint_response(result.text; tools)
+    return (; result..., parsed.content, parsed.reasoning_content, tool_calls=parsed.calls,
+        invalid_tool_blocks=parsed.invalid_blocks)
 end

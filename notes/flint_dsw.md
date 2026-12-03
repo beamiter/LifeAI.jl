@@ -18,6 +18,44 @@ passed. `--compile=min` works for CPU reference checks but is unsuitable for
 CUDA because CUDA requires `llvmcall` compilation. This workaround changes
 only the process command, not the shared Julia installation or preferences.
 
+## Flint 1.1 on Blackwell
+
+The pinned official Flint 1.1 NVFP4 checkpoint is available in the DSW model directory below. LifeAI streams the packed weights and published scales directly into CUDA memory. [Pinned official release](https://huggingface.co/RecursiveSI/flint-v1.1-nvfp4/tree/cfe46781e18094d2cd010f043dafb67c280e6ff1)
+
+```bash
+MODEL_DIR=/jfs/application/user/bgl/models/huggingface/RecursiveSI/flint-v1.1-nvfp4-cfe46781e18094d2cd010f043dafb67c280e6ff1
+"$LIFEAI_JULIA" -O1 --project=. scripts/run_flint.jl "$MODEL_DIR" \
+  --device cuda --nvfp4-backend native --activation-scaling token \
+  --prompt '写一个 Julia 二分查找函数。' --max-new-tokens 128
+```
+
+The DSW RTX PRO 5000 72GB run verified all 379 weight shards and loaded 36,734 model tensors, including 36,440 packed NVFP4 projections. Four sampled projections matched independent byte, scale and dequantization checks. Both reference W4A16 and native W4A4 generated text from the official weights. The BF16 checkpoint was checked at the configuration, index and tokenizer level.
+
+A separate Native run with the Julia tool schema produced and parsed a complete `report_result` call with `{"value": "Paris"}` in 30 tokens under a direct system instruction. A different prompt reached its 512-token budget during reasoning.
+
+The verification reports are `flint-v1.1-real.json` and `flint-v1.1-real-tools.json` in `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-lifeai.f9zUvwGN/`.
+
+### Same-GPU comparison with Recursive `rec`
+
+The baseline comparison used the same pinned NVFP4 weights on an RTX PRO 5000 72GB Blackwell, batch 1, with one warmup and three trials per prompt. Each trial used a fresh cache and the same 32 teacher-forced decode tokens. The table reports medians. `rec` used W4A16 with FP8 KV, 2,048-token prefill chunks and an eight-step CUDA graph. LifeAI used native W4A4 with Float32 KV and 4,096-token prefill chunks. [Pinned `rec` engine](https://github.com/recursive-oss/rec/tree/4b33ff6bb6d0e78d601a3548d630507cd9d5d3db/cuda)
+
+| Prompt tokens | LifeAI prefill (ms) | `rec` prefill (ms) | LifeAI decode (tok/s) | `rec` decode (tok/s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 128 | 1,987 | 38 | 37.98 | 382.65 |
+| 1,024 | 3,084 | 224 | 30.68 | 380.95 |
+| 4,096 | 5,174 | 900 | 29.72 | 375.24 |
+| 8,192 | 11,444 | 1,845 | 29.10 | 367.54 |
+
+LifeAI and `rec` chose the same next token in 63 of 132 teacher-forced logit comparisons. The median cosine similarity per prompt ranged from 0.9965 to 0.9994. After loading and preparing the respective engines, the sampled resident GPU memory was 43,416 MiB for LifeAI and 22,668 MiB for `rec`. The full report is `flint-v1.1-comparison.json` under `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-comparison.B1ZULA7k/`.
+
+In a paired LifeAI-only A/B test, sharing multi-token activation quantization across projections reduced median prefill latency by 7.95%, 9.66%, 7.14% and 11.87% at 128, 1,024, 4,096 and 8,192 prompt tokens. All 132 full-vocabulary logit vectors matched bitwise. The A/B trials and GPU regression log are under `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-prefill-reuse.cI6uFJsH/`.
+
+A separate A/B test on top of activation reuse reduced median prefill latency from 4.701 to 4.336 s at 4,096 tokens and from 10.660 to 9.726 s at 8,192 tokens. The MoE route builder groups tokens by expert in one pass while preserving token order within each expert. All 66 full-vocabulary logit vectors matched bitwise. See `moe-routes-ab.json` under `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-route-buckets.g6UTfsUQ/`.
+
+Fusing the routed and shared expert accumulation into one CUDA launch reduced median 32-step decode time from 1.037 to 0.942 s at 128 prompt tokens and from 1.273 to 1.132 s at 4,096 prompt tokens. All 66 full-vocabulary logit vectors matched bitwise. See `decode/decode-merge-ab.json` in the same run directory.
+
+## Preparing a quantized checkpoint from floating-point weights
+
 After obtaining the original checkpoint on a filesystem with enough space:
 
 ```bash
@@ -30,11 +68,10 @@ After obtaining the original checkpoint on a filesystem with enough space:
   --temperature 0 --max-new-tokens 128
 ```
 
-The Float32 reference and packed INT8/INT4/NVFP4 paths share the same Flint equations.
-Packed matrices are reconstructed one projection at a time. This reduces
-stored-weight memory; there are no fused low-bit GEMM kernels or measured
-full-model throughput claims. Router, embeddings, norms, and attention sinks
-remain floating point. The estimated stored parameter payload for the official
+The Float32 reference and packed INT8/INT4/NVFP4 reference paths share the same Flint equations.
+The packed reference reconstructs matrices one projection at a time to reduce
+stored-weight memory. Router, embeddings, norms, and attention sinks use
+floating point. The estimated stored parameter payload for the official
 config is 20.76 GiB for INT4/group128 and 38.12 GiB for INT8, excluding runtime
 buffers, allocations and KV cache.
 
