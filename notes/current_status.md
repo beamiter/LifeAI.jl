@@ -4,6 +4,12 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-03 Flint 1.1 与 G1 行走
+
+Flint 1.1 支持官方 NVFP4 权重和结构化工具调用。DSW 同卡复测中，合并三项优化后，128 到 8,192 token 的预填充加 32 步解码耗时降低 8.1%–14.2%。8K 单独解码吞吐下降 1.3%，132 个完整词表 logits 向量与优化前逐位相同。 [Flint 对测和逐步追踪](flint_dsw.md)
+
+Julia Watch Your Step 在 MuJoCo 的平地、三级台阶和单次落差完成全部 18 个两米行走回合。TGI 的小规模离线动力学模型在六个留出回合上进行八步递推，三类地形的骨盆位置均方根误差为 4.80–10.50 mm。 [G1 行走、训练和留出评测](g1_rollout.md)
+
 ## 2026-12-01 具身闭环验收
 
 [Episode 11](episodes/episode11_embodied_multimodal_agent/README.md) 已完成 MuJoCo 固定布局双任务验收。Qwen3-VL-2B-Instruct BF16 在 DSW Blackwell 上根据相机图像定位，末端到达 9/9，其中六个为固定留出布局。三种推物布局均在两步内成功。无接触对照的圆盘保持原位，联锁对照在第一次动作后冻结，两者均写入零条记忆。[Chapter 156 测试与报告](episodes/episode11_embodied_multimodal_agent/chapter156_mujoco_contact_push.md)

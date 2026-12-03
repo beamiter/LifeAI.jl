@@ -54,6 +54,31 @@ A separate A/B test on top of activation reuse reduced median prefill latency fr
 
 Fusing the routed and shared expert accumulation into one CUDA launch reduced median 32-step decode time from 1.037 to 0.942 s at 128 prompt tokens and from 1.273 to 1.132 s at 4,096 prompt tokens. All 66 full-vocabulary logit vectors matched bitwise. See `decode/decode-merge-ab.json` in the same run directory.
 
+### Combined Flint 1.1 benchmark
+
+Fresh processes ran official `rec`, the original Julia implementation and Julia with all three optimizations on the same GPU and checkpoint. Each shape used one warmup, three timed requests with empty KV caches, and the same 32 forced decode tokens. The two Julia snapshots had identical dependencies and differed in three Flint source files. The timing snapshot used NVIDIA driver 580.126.09, Julia 1.12.6, CUDA.jl 6.2.1, `CUDA_Driver_jll` 13.3.0+1 and the 12.9 runtime preference. [Machine-readable measurements and source hashes](../benchmark_results/flint_1_1_combined/summary.json)
+
+| Prompt tokens | Original / combined / `rec` prefill (ms) | Original / combined / `rec` decode (tok/s) | Combined reduction in total time¹ |
+| ---: | ---: | ---: | ---: |
+| 128 | 1,995 / 1,838 / 38 | 37.78 / 40.87 / 383.09 | 8.1% |
+| 1,024 | 3,000 / 2,694 / 224 | 29.12 / 31.23 / 381.32 | 9.2% |
+| 4,096 | 5,103 / 4,403 / 900 | 30.06 / 31.82 / 375.48 | 12.9% |
+| 8,192 | 11,373 / 9,643 / 1,843 | 32.16 / 31.75 / 368.19 | 14.2% |
+
+¹ Total time is the median of prefill plus 32 decode steps in each trial. At 8,192 tokens the observed decode rate fell 1.3%, within the spread of the three trial times. Both Julia implementations produced identical bits for all 132 full-vocabulary logit vectors and identical tokens for all seven free greedy generations. Combined Julia and `rec` agreed on 63 of 132 teacher-forced top-1 tokens and two of seven greedy sequences. Prepared process GPU memory was 43,414 MiB for both Julia builds and 22,668 MiB for `rec`. Median post-request memory at 8,192 tokens was 61,524 / 64,564 / 25,660 MiB in table order.
+
+The trace of one warmed decode step after a 128-token prompt captured 3,868 `cuLaunchKernelEx` and 3,003 `cuMemAllocFromPoolAsync` calls. The 47 device-to-host copies of 1,024 bytes match the number of sparse layers and the width of their router logits. The copies occupied 0.017 ms of device time and their correlated host memcpy API calls occupied 0.442 ms. The capture took 88.0 ms with profiling enabled and recorded 18.8 ms of GPU activity after merging overlapping intervals. These counts motivate testing reusable decode buffers and fewer kernel launches. [Single-step profiler](../scripts/profile_flint_decode.jl)
+
+`/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-combined.rGpraQDh/` contains the exact fixture, before/after project snapshots, runtime scripts, raw engine reports, full logits and timing samples. Open `after/decode.trace.json` in Perfetto to inspect CUDA CPU API calls, GPU stream activity and their correlation IDs. `after/decode.trace.json.cpu.txt` contains two Julia CPU stack samples from that step.
+
+To reproduce the Julia benchmark and trace, use the checkpoint revision in the measurements above. Python 3.9+ with `tokenizers==0.22.2` regenerates the measured fixture with SHA-256 `39e5e6e08e52c461d5e6f67364a15a230b70a2026c5a66f83a51c4d5d2ad7688`.
+
+```bash
+python3 scripts/flint_benchmark_fixture.py "$MODEL_DIR/tokenizer.json" fixture.json
+julia --startup-file=no --threads=1,0 -O1 --project=. scripts/benchmark_flint_1_1.jl "$MODEL_DIR" fixture.json results
+julia --startup-file=no --threads=1,0 -O1 --project=. scripts/profile_flint_decode.jl "$MODEL_DIR" fixture.json decode.trace.json
+```
+
 ## Preparing a quantized checkpoint from floating-point weights
 
 After obtaining the original checkpoint on a filesystem with enough space:

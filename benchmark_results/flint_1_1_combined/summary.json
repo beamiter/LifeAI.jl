@@ -1,0 +1,262 @@
+{
+  "schema": "flint-1.1-combined-v1",
+  "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+  "checkpoint": {
+    "repo": "RecursiveSI/flint-v1.1-nvfp4",
+    "revision": "cfe46781e18094d2cd010f043dafb67c280e6ff1"
+  },
+  "fixture_sha256": "39e5e6e08e52c461d5e6f67364a15a230b70a2026c5a66f83a51c4d5d2ad7688",
+  "runtime_commit_rec": "4b33ff6bb6d0e78d601a3548d630507cd9d5d3db",
+  "configuration": {
+    "batch_size": 1,
+    "julia": "1.12.6",
+    "CUDA_jl": "6.2.1",
+    "CUDA_Driver_jll": "13.3.0+1",
+    "nvidia_driver": "580.126.09",
+    "runtime_preference": "12.9",
+    "julia_W4A4": {
+      "kv": "Float32",
+      "prefill_chunk_tokens": 4096
+    },
+    "rec_W4A16": {
+      "kv": "FP8 E4M3",
+      "prefill_chunk_tokens": 2048,
+      "forced_decode_cuda_graph_packet": 8
+    },
+    "trials_per_shape": 3,
+    "warmups_per_shape": 1,
+    "forced_steps": 32,
+    "timing": "Independent consecutive processes on one GPU in the order rec, Julia original, Julia combined. Each warmed shape uses a fresh empty KV cache for each request and device synchronization around prefill and 32 fixed decode steps. Logit copying, loading, and profiling are outside the timing."
+  },
+  "median_cases": [
+    {
+      "prompt_tokens": 128,
+      "before": {
+        "prefill_ms": 1995.453,
+        "decode_tps": 37.7817,
+        "total_32_decode_with_prefill_ms": 2842.423,
+        "process_mib_after_trial_median": 46196
+      },
+      "after": {
+        "prefill_ms": 1837.718,
+        "decode_tps": 40.8714,
+        "total_32_decode_with_prefill_ms": 2611.739,
+        "process_mib_after_trial_median": 46068
+      },
+      "rec": {
+        "prefill_ms": 37.965,
+        "decode_tps": 383.0862,
+        "total_32_decode_with_prefill_ms": 121.524,
+        "process_mib_after_trial_median": 25222
+      },
+      "quality": {
+        "bitwise_equal_julia_logit_vectors": 33,
+        "rec_top1_matches": 20,
+        "rec_median_cosine": 0.9994057,
+        "julia_logits_sha256": "b1c12f55dabfb5516889b61ea83f0a1bd99b6f2790c61d7585bc8864305fd244",
+        "rec_logits_sha256": "696f631b54d595b9550c164d7a65185152555cca27ec678e81f1b65d9d6b6ee2"
+      }
+    },
+    {
+      "prompt_tokens": 1024,
+      "before": {
+        "prefill_ms": 3000.274,
+        "decode_tps": 29.1192,
+        "total_32_decode_with_prefill_ms": 4027.141,
+        "process_mib_after_trial_median": 57108
+      },
+      "after": {
+        "prefill_ms": 2693.733,
+        "decode_tps": 31.2298,
+        "total_32_decode_with_prefill_ms": 3658.4,
+        "process_mib_after_trial_median": 56724
+      },
+      "rec": {
+        "prefill_ms": 224.137,
+        "decode_tps": 381.3211,
+        "total_32_decode_with_prefill_ms": 308.055,
+        "process_mib_after_trial_median": 25428
+      },
+      "quality": {
+        "bitwise_equal_julia_logit_vectors": 33,
+        "rec_top1_matches": 12,
+        "rec_median_cosine": 0.9966922,
+        "julia_logits_sha256": "2988d347055b7898a237822c0178998dcd59dcfe11fa457a849b692f014502a0",
+        "rec_logits_sha256": "6302f4853e4662917f519e7a057a1295d5b6a52e95f96fb599362489640a27c5"
+      }
+    },
+    {
+      "prompt_tokens": 4096,
+      "before": {
+        "prefill_ms": 5103.022,
+        "decode_tps": 30.0634,
+        "total_32_decode_with_prefill_ms": 6190.086,
+        "process_mib_after_trial_median": 57108
+      },
+      "after": {
+        "prefill_ms": 4402.577,
+        "decode_tps": 31.8189,
+        "total_32_decode_with_prefill_ms": 5393.01,
+        "process_mib_after_trial_median": 56724
+      },
+      "rec": {
+        "prefill_ms": 899.918,
+        "decode_tps": 375.4778,
+        "total_32_decode_with_prefill_ms": 985.248,
+        "process_mib_after_trial_median": 25660
+      },
+      "quality": {
+        "bitwise_equal_julia_logit_vectors": 33,
+        "rec_top1_matches": 18,
+        "rec_median_cosine": 0.9980023,
+        "julia_logits_sha256": "98cc62cb47f457f8a63353ae2fd59b6c378da958dd03fa911dc9303f70fe6815",
+        "rec_logits_sha256": "ca8d082df760df9937d8c59e1dd65c8f903937a34ce355daf0e9c3d1616fe2d5"
+      }
+    },
+    {
+      "prompt_tokens": 8192,
+      "before": {
+        "prefill_ms": 11372.507,
+        "decode_tps": 32.1575,
+        "total_32_decode_with_prefill_ms": 12389.706,
+        "process_mib_after_trial_median": 61524
+      },
+      "after": {
+        "prefill_ms": 9643.042,
+        "decode_tps": 31.7537,
+        "total_32_decode_with_prefill_ms": 10634.589,
+        "process_mib_after_trial_median": 64564
+      },
+      "rec": {
+        "prefill_ms": 1842.837,
+        "decode_tps": 368.1902,
+        "total_32_decode_with_prefill_ms": 1929.734,
+        "process_mib_after_trial_median": 25660
+      },
+      "quality": {
+        "bitwise_equal_julia_logit_vectors": 33,
+        "rec_top1_matches": 13,
+        "rec_median_cosine": 0.9964582,
+        "julia_logits_sha256": "1719fc5c6d3b0e200bcf1402ed409fcbbeb49a562cdbb7604a0736fcc3e792f9",
+        "rec_logits_sha256": "82e1b6c8d4578671d5b2727fa824c6ffeef58d8e3f0519b896012f802ba86b73"
+      }
+    }
+  ],
+  "resident_mib_after_prepare": {
+    "before": 43414,
+    "after": 43414,
+    "rec": 22668
+  },
+  "greedy": {
+    "cases": 7,
+    "julia_token_exact": 7,
+    "julia_rec_token_exact": 2
+  },
+  "profile": {
+    "input_tokens": 128,
+    "forced_decode_step": 5,
+    "fixed_input_token_zero_based": 18,
+    "wall_ms_with_profilers": 88.032,
+    "gpu_busy_ms_union": 18.792,
+    "event_counts": {
+      "CUDA host API": 92627,
+      "GPU": 4109
+    },
+    "top_host_cuda_api_by_total_ms": [
+      {
+        "name": "cuLaunchKernelEx",
+        "calls": 3868,
+        "sum_ms": 8.2858
+      },
+      {
+        "name": "cuMemAllocFromPoolAsync",
+        "calls": 3003,
+        "sum_ms": 4.1523
+      },
+      {
+        "name": "cuCtxGetCurrent",
+        "calls": 41693,
+        "sum_ms": 1.3478
+      },
+      {
+        "name": "cuStreamGetCaptureInfo",
+        "calls": 31538,
+        "sum_ms": 1.0734
+      },
+      {
+        "name": "cuOccupancyMaxPotentialBlockSize",
+        "calls": 1555,
+        "sum_ms": 1.025
+      }
+    ],
+    "device_memory_operations_by_count": [
+      {
+        "operation": "[copy pageable to device memory]",
+        "bytes_each": 4,
+        "count": 94,
+        "sum_ms": 0.0246
+      },
+      {
+        "operation": "[set device memory]",
+        "bytes_each": 128,
+        "count": 51,
+        "sum_ms": 0.0272
+      },
+      {
+        "operation": "[copy device to pageable memory]",
+        "bytes_each": 1024,
+        "count": 47,
+        "sum_ms": 0.0172
+      },
+      {
+        "operation": "[copy pageable to device memory]",
+        "bytes_each": 8,
+        "count": 1,
+        "sum_ms": 0.0002
+      },
+      {
+        "operation": "[copy device to pageable memory]",
+        "bytes_each": 1,
+        "count": 1,
+        "sum_ms": 0.0007
+      }
+    ],
+    "trace_sha256": "5782062ffa11d32d61ef2562427ff44ce0e4cfc856c74a0c99aaed207727102e",
+    "device_to_host_1024_bytes": {
+      "calls": 47,
+      "device_sum_ms": 0.0172,
+      "correlated_cuda_api_sum_ms": 0.4418
+    },
+    "interpretation": "47 copies of 256 Float32 values match the width and count of the sparse routers. Host launch and pool allocation calls were frequent. Reducing repeated kernel launches and temporary buffers warrants an isolated A/B. The one-step CUPTI capture covers CUDA API and device work. The separate Julia stack profile contained two snapshots.",
+    "cpu_stack_snapshots": 2
+  },
+  "source_sha256": {
+    "source-before/src/models/flint.jl": "072f8a8d24a66a3965ae93cf43413376f8e92719609adb3ff8b8904add5c0e58",
+    "source-before/ext/flint_decode_kernels.jl": "e904b598063d24be3c7baacfee5b2d8043557b386715632888575241136aab00",
+    "source-before/ext/flint_nvfp4_native.jl": "2706aea35144c1238c64f6e60336c62ae6fecd38a8c665ae5506801d955fef06",
+    "source-before/src/io/hf_flint_nvfp4.jl": "5f638e94d8383fc295658e369d2bdee8de64a9d584b64f3e3ecddd7bd2ecda75",
+    "source-before/ext/flint_kv_decode.jl": "4de823a878a74c315121b89adab7179d988ffbcb7b1e69a910bde1ec048e7856",
+    "source-before/Project.toml": "a397ea54f0bca1e56d9884de08f7efb51326e002d544b11ec5f71ab21f457b62",
+    "source-before/Manifest.toml": "5fab249c8a4b93fb6e080e8735920b4aa9c12e2b412b36332a3483ba5f9bdc89",
+    "source-before/LocalPreferences.toml": "8b91c0dea3dbfca0a5c94f4da14bd19b38f5c5cdce59ce0436a2889921fa6498",
+    "source-after/src/models/flint.jl": "96e31cb671a791877a11d66d9a1d092f7f2de2657fb638bbf48f66d5d1b2f95b",
+    "source-after/ext/flint_decode_kernels.jl": "b0b2c36e1651d0030f47320e5cce6f046546022163358e123c913af175fbb827",
+    "source-after/ext/flint_nvfp4_native.jl": "b0165aa88e943b660d4f0cd8bcf497c41dac14313a598107a06420194c134bb8",
+    "source-after/src/io/hf_flint_nvfp4.jl": "5f638e94d8383fc295658e369d2bdee8de64a9d584b64f3e3ecddd7bd2ecda75",
+    "source-after/ext/flint_kv_decode.jl": "4de823a878a74c315121b89adab7179d988ffbcb7b1e69a910bde1ec048e7856",
+    "source-after/Project.toml": "a397ea54f0bca1e56d9884de08f7efb51326e002d544b11ec5f71ab21f457b62",
+    "source-after/Manifest.toml": "5fab249c8a4b93fb6e080e8735920b4aa9c12e2b412b36332a3483ba5f9bdc89",
+    "source-after/LocalPreferences.toml": "8b91c0dea3dbfca0a5c94f4da14bd19b38f5c5cdce59ce0436a2889921fa6498"
+  },
+  "artifacts": {
+    "dsw_directory": "/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-combined.rGpraQDh",
+    "raw_engine_json_sha256": {
+      "before": "001a7baa19c06e56cbb4eaba820102122837ed2a561f68a8469e9c90c1913180",
+      "after": "f07b6c4dac2729810617679d177db4cbcdbe04a794f87df2cdb74613486e31c9",
+      "rec": "e3d4688571e61b1f6ff851090b1634b1ee381fce68bed4b26ba570fb4430a034"
+    },
+    "trace": "after/decode.trace.json",
+    "julia_cpu_stack_samples": "after/decode.trace.json.cpu.txt",
+    "full_summary": "combined-summary.json"
+  }
+}
