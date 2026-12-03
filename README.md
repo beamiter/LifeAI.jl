@@ -769,6 +769,20 @@ Packed NVFP4 专家展开做了两项真实权重实验。双通道 FP16 展开�
 
 可选原生专家后端已在真实 checkpoint 上复现原型的逐位输出。同进程共享权重对照中，128-token 受控预填充由 179.22 降到 54.91 ms，512-token 由 212.22 降到 100.89 ms。已记录的同卡 SGLang eager 512-token 对照为 56.54 ms。验证覆盖 1,061-token 混合分块、16 步固定解码、请求隔离和 CLI。[原生专家后端基准](benchmark_results/inkling2_mini/native_expert_backend.json)
 
+可在同一张卡上用固定 token 比较 Packed 和 Native，分别记录预填充、固定续写解码和加载后显存。两个进程使用相同的 Julia 参数与 CUDA 阻塞同步设置。
+
+```bash
+python scripts/benchmark_inkling2_mini.py fixtures "$MODEL_DIR" fixtures.json
+julia --startup-file=no --threads=1,0 -O1 --project=. scripts/benchmark_inkling2_mini.jl \
+  "$MODEL_DIR" fixtures.json packed.json packed
+julia --startup-file=no --threads=1,0 -O1 --project=. scripts/benchmark_inkling2_mini.jl \
+  "$MODEL_DIR" fixtures.json native.json native --native-library-dir "$BUNDLE_DIR"
+```
+
+比较 `median_prefill_s` 可见 128 和 512-token 原生预填充的耗时变化。32-token 输入、`median_chunk32_prefill_s` 所测的 32-token 分块以及后续单 token 解码均走 Packed 路径。
+
+原生路由直接生成零基专家 ID。DSW 的 CUPTI 采样在 128 和 512-token 输入上各记录到少 48 次 CUDA 内核启动，在 1,061-token 混合分块输入上少 96 次。32、128、512 和 1,061-token 输入的预填充、固定 16 步解码和缓存指纹均与各自的历史结果逐位一致。
+
 官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 
 ## Flint：原生推理与权重量化

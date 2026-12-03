@@ -1510,6 +1510,24 @@ if get(ENV, "LIFEAI_TEST_CUDA", "false") == "true"
         inkling2_test_prepare_mix_cuda()
         inkling2_test_gate_input_cuda()
         extension = Base.get_extension(LifeAI, :LifeAICUDAExt)
+        @testset "Native expert IDs preserve route ordering" begin
+            host_logits = zeros(Float32, 128, 2)
+            host_logits[125:128, 2] .= 1f0
+            logits = CUDA.cu(host_logits)
+            bias = CUDA.zeros(Float32, 128)
+            ids = CUDA.zeros(Int32, 8, 2)
+            weights = CUDA.zeros(Float32, 8, 2)
+            native_ids = similar(ids)
+            native_weights = similar(weights)
+            CUDA.@cuda threads=32 blocks=2 extension._inkling2_topk_kernel!(
+                ids, weights, logits, bias, 3f0)
+            CUDA.@cuda threads=32 blocks=2 extension._inkling2_topk_kernel!(
+                native_ids, native_weights, logits, bias, 3f0, Val(0))
+            expected_ids = hcat(Int32.(1:8), Int32[1, 2, 3, 4, 125, 126, 127, 128])
+            @test Array(ids) == expected_ids
+            @test Array(native_ids) == expected_ids .- Int32(1)
+            @test reinterpret(UInt32, Array(native_weights)) == reinterpret(UInt32, Array(weights))
+        end
         mktempdir() do empty_bundle
             @test_throws ArgumentError extension._inkling2_native_libraries(empty_bundle)
         end

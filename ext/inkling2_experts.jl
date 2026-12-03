@@ -7,7 +7,7 @@ end
 
 # One warp per token. Each lane scans its share of the expert scores, then
 # the warp selects the next score with a stable expert-ID tie break.
-function _inkling2_topk_kernel!(ids, weights, logits, bias, route_scale)
+function _inkling2_topk_kernel!(ids, weights, logits, bias, route_scale, ::Val{IDBase}=Val(1)) where {IDBase}
     lane = CUDA.threadIdx().x
     token = CUDA.blockIdx().x
     used = UInt32(0)
@@ -43,7 +43,7 @@ function _inkling2_topk_kernel!(ids, weights, logits, bias, route_scale)
             used |= UInt32(1) << UInt32(zero_based ÷ Int32(32))
         end
         if lane == Int32(1)
-            @inbounds ids[rank, token] = selected
+            @inbounds ids[rank, token] = zero_based + Int32(IDBase)
             @inbounds weights[rank, token] = score
             total += score
         end

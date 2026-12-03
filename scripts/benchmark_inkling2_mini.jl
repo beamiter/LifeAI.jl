@@ -50,7 +50,8 @@ function measure_request(model, fixture; decode_steps, chunk_size)
     return (; prefill_s=prefill, decode_s=decode, first_id, last_id)
 end
 
-function run(model_path, fixtures_path, output_path, expert_backend::Symbol=:packed)
+function run(model_path, fixtures_path, output_path, expert_backend::Symbol=:packed;
+        native_library_dir=nothing)
     BLAS.set_num_threads(2)
     CUDA.functional() || error("CUDA is unavailable")
     CUDA.allowscalar(false)
@@ -59,7 +60,7 @@ function run(model_path, fixtures_path, output_path, expert_backend::Symbol=:pac
     steps = fixtures.decode_steps
     measure_chunk32 = get(fixtures, :measure_chunk32, true)
     model, load_s = timed_cuda() do
-        load_hf_inkling2_mini(model_path; device=CUDA.cu, expert_backend,
+        load_hf_inkling2_mini(model_path; device=CUDA.cu, expert_backend, native_library_dir,
             on_layer=(i,n) -> (i % 6 == 0 && println(stderr, "Loaded $i/$n layers")))
     end
     GC.gc(true)
@@ -96,7 +97,33 @@ function run(model_path, fixtures_path, output_path, expert_backend::Symbol=:pac
     return model
 end
 
+function benchmark_inkling2_main(args)
+    usage = "Usage: benchmark_inkling2_mini.jl MODEL_DIR FIXTURES_JSON OUTPUT_JSON " *
+        "[packed|bf16|reference|native] [--native-library-dir DIR]"
+    if length(args) == 1 && only(args) in ("-h", "--help")
+        println(usage)
+        println("Native benchmarks require --threads=1,0 and CUDA blocking synchronization. " *
+            "They use native experts on 128- and 512-token prefill calls.")
+        return
+    end
+    length(args) in (3, 4, 6) || error(usage)
+    expert_backend = length(args) >= 4 ? Symbol(args[4]) : :packed
+    expert_backend in (:packed, :bf16, :reference, :native) ||
+        error("expert backend must be packed, bf16, reference or native")
+    native_library_dir = nothing
+    if length(args) == 6
+        args[5] == "--native-library-dir" || error(usage)
+        native_library_dir = args[6]
+    end
+    if expert_backend === :native
+        native_library_dir !== nothing && !isempty(native_library_dir) ||
+            error("native expert backend requires --native-library-dir")
+    elseif native_library_dir !== nothing
+        error("--native-library-dir requires the native expert backend")
+    end
+    return run(args[1:3]..., expert_backend; native_library_dir)
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
-    length(ARGS) in (3, 4) || error("Usage: benchmark_inkling2_mini.jl MODEL_DIR FIXTURES_JSON OUTPUT_JSON [packed|bf16|reference]")
-    run(ARGS[1:3]..., length(ARGS) == 4 ? Symbol(ARGS[4]) : :packed)
+    benchmark_inkling2_main(ARGS)
 end

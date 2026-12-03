@@ -119,7 +119,7 @@ function _inkling2_native_workspace(model, x)
     try
         common = (;
             x=alloc(BFloat16,c.hidden,tokens), logits=alloc(Float32,c.experts,tokens),
-            ids=alloc(Int32,c.top_k,tokens), factors=alloc(Float32,c.top_k,tokens),
+            factors=alloc(Float32,c.top_k,tokens),
             acc1=alloc(BFloat16,2c.intermediate,rows), acc2=alloc(BFloat16,c.hidden,rows))
         route = (;
             ids0=alloc(Int32,c.top_k,tokens), sorted_ids=alloc(Int32,rows),
@@ -149,7 +149,7 @@ function LifeAI._inkling2_release_prefill_workspace!(work::_Inkling2NativeWorksp
     return nothing
 end
 
-function _inkling2_native_combine_fp4!(out, values, amax, w_amax, denominator, ids, inverse)
+function _inkling2_native_combine_fp4!(out, values, amax, w_amax, denominator, ids0, inverse)
     index = (CUDA.blockIdx().x-1) * CUDA.blockDim().x + CUDA.threadIdx().x
     if index <= length(out)
         width = size(out,1)
@@ -157,9 +157,9 @@ function _inkling2_native_combine_fp4!(out, values, amax, w_amax, denominator, i
         feature = (index-1) % width + 1
         sum = 0f0
         @inbounds reciprocal = 1f0 / (1536f0*denominator[1])
-        @inbounds for rank in axes(ids,1)
-            row = inverse[rank+(token-1)*size(ids,1)] + 1
-            expert = ids[rank,token]
+        @inbounds for rank in axes(ids0,1)
+            row = inverse[rank+(token-1)*size(ids0,1)] + 1
+            expert = ids0[rank,token] + Int32(1)
             scale = (amax[row] * w_amax[expert]) * reciprocal
             sum += Float32(BFloat16(Float32(values[feature,row]) * scale))
         end
@@ -198,7 +198,7 @@ function _inkling2_native_forward!(out, work, plan::_Inkling2NativeFP4Plan, laye
     nvfp4_grouped_gemm!(lib,stream,fp4.scratch_int,fp4.scratch_float,fp4.values2,
         down.packed,fp4.scales2,down.scale,shared.acc2,fp4.alpha,route.offsets;tile_k)
     CUDA.@cuda threads=256 blocks=cld(length(out),256) _inkling2_native_combine_fp4!(
-        out,shared.acc2,fp4.amax2,down.amax,down.denominator,shared.ids,route.src2dst)
+        out,shared.acc2,fp4.amax2,down.amax,down.denominator,route.ids0,route.src2dst)
     return out
 end
 
@@ -227,8 +227,7 @@ function LifeAI._inkling2_moe(model, layer, x::CUDA.CuMatrix{Float32}, shifts, w
     shared, route = work.common, work.route
     mul!(shared.logits,layer.router,x)
     CUDA.@cuda threads=32 blocks=size(x,2) _inkling2_topk_kernel!(
-        shared.ids,shared.factors,shared.logits,layer.router_bias,c.route_scale)
-    route.ids0 .= shared.ids .- Int32(1)
+        route.ids0,shared.factors,shared.logits,layer.router_bias,c.route_scale,Val(0))
     route_metadata!(runtime.libraries.route,work.stream,route.ids0,shared.factors,route)
     shared.x .= BFloat16.(x)
     return _inkling2_native_forward!(similar(x), work, native.layers[layer.gate_up], layer, runtime, c)
