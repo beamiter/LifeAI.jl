@@ -785,6 +785,20 @@ julia --startup-file=no --threads=1,0 -O1 --project=. scripts/benchmark_inkling2
 
 官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
 
+## Watch Your Step
+
+`LifeAI.WatchYourStep` 在 Julia 中实现官方 G1 演示策略的单步推理。70 维本体状态预测左右脚的下一落点，按官方点阵规则采样两个 `7×7` 地形补丁，组成 201 维 actor 输入并输出 29 维关节动作。 [ETH Zürich 官方实现](https://github.com/leggedrobotics/foothold-prediction-model/tree/284555bddc9ef4817d82be0a3f6491fbe7a32af4)
+
+```bash
+python scripts/export_watch_your_step.py foot_model_29502.pt model_30000.pt demo.safetensors --oracle frames.json
+julia --project=. scripts/watch_your_step.jl demo.safetensors frames.json actions.json
+julia --project=. test/watch_your_step/runtests.jl
+```
+
+Python 用于一次性转换官方演示权重。Julia 接收同一关节顺序的本体状态、上步动作、世界系射线命中高度，以及机体和传感器位姿。四元数采用 `[w,x,y,z]`，雷达点阵为 `33×21`，X 索引变化最快。`g1_joint_targets` 可将 actor 输出转成相对默认姿态的关节位置目标。
+
+`foothold_training_samples` 从仿真回放生成严格未来的同脚接触标签，并在回合重置处隔离数据。`fit_foothold_predictor` 用 Julia 的 Adam 和 Huber 损失重新训练预测器。`should_refit_footholds` 给宿主训练循环提供重拟合时机。当前验证覆盖演示权重推理和独立 FPM 拟合，采集回放和更新 PPO 策略由仿真训练器提供。
+
 ## Flint：原生推理与权重量化
 
 当前 DSW 的 Julia 路径、`-O1` 编译参数及运行命令见 [Flint DSW 说明](notes/flint_dsw.md)。

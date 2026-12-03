@@ -86,6 +86,8 @@ include("agent/embodied_vla.jl")
 # Model-based humanoid motion tracking.
 include("supermimic/SuperMimic.jl")
 export SuperMimic
+include("watch_your_step/WatchYourStep.jl")
+export WatchYourStep
 
 # Task-level quality evaluation.
 include("eval/task_quality.jl")
