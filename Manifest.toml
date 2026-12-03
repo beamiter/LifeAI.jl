@@ -186,10 +186,10 @@ uuid = "d1e2174e-dfdc-576e-b43e-73b79eb1aca8"
 version = "0.4.4+1"
 
 [[deps.CUDA_Driver_jll]]
-deps = ["Artifacts", "JLLWrappers", "Libdl", "TOML"]
-git-tree-sha1 = "ff4a0abf98be36d9fa15ca7e968df562a210ab4b"
+deps = ["Artifacts", "JLLWrappers", "Libdl"]
+git-tree-sha1 = "901cc2d895842b2ddef81715cb70fffc3b5028ae"
 uuid = "4ee394cb-3365-5eb0-8335-949819d2adfc"
-version = "13.3.0+1"
+version = "13.3.1+0"
 
 [[deps.CUDA_Runtime_Discovery]]
 deps = ["Libdl"]
@@ -1044,13 +1044,17 @@ uuid = "38a345b3-de98-5d2b-a5d3-14cd9215e700"
 version = "2.42.0+0"
 
 [[deps.LifeAI]]
-deps = ["Adapt", "BFloat16s", "CUDA", "ColorTypes", "ConcreteStructs", "Enzyme", "FileIO", "HTTP", "ImageIO", "JSON3", "LaTeXStrings", "Libdl", "LinearAlgebra", "Lux", "LuxCUDA", "MLDataDevices", "NNlib", "Optimisers", "Plots", "Pluto", "PlutoUI", "Random", "Reactant", "SHA", "Serialization", "Sockets", "SpecialFunctions", "Static", "Statistics", "TOML", "Unicode", "Zygote", "cuDNN"]
+deps = ["Adapt", "BFloat16s", "Base64", "CUDA", "ColorTypes", "ConcreteStructs", "Enzyme", "FileIO", "HTTP", "ImageIO", "JSON3", "LaTeXStrings", "Libdl", "LinearAlgebra", "Lux", "LuxCUDA", "MLDataDevices", "NNlib", "Optimisers", "Plots", "Pluto", "PlutoUI", "Random", "Reactant", "SHA", "Serialization", "Sockets", "SpecialFunctions", "Static", "Statistics", "TOML", "Unicode", "Zygote", "cuDNN"]
 path = "."
 uuid = "97d4aa85-b24f-40f3-9546-923fb8deb5c5"
 version = "0.1.0"
 
     [deps.LifeAI.extensions]
     LifeAICUDAExt = "CUDA"
+    LifeAINCCLExt = ["CUDA", "NCCL"]
+
+    [deps.LifeAI.weakdeps]
+    NCCL = "3fe64909-d7a1-4096-9b7d-7a0f12cf0f6b"
 
 [[deps.LinearAlgebra]]
 deps = ["Libdl", "OpenBLAS_jll", "libblastrampoline_jll"]
