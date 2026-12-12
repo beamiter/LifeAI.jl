@@ -47,7 +47,7 @@ end
 end
 
 function _flint_long_attention_partials_kernel!(partials, query, key, value,
-        first_key_position, query_position, window, query_offset, tile_keys, scale)
+        first_key_position, query_position, window, query_offset, tile_keys, scale, key_offset=Int32(0))
     thread = CUDA.threadIdx().x
     head = CUDA.blockIdx().x
     local_query = CUDA.blockIdx().y
@@ -105,7 +105,7 @@ function _flint_long_attention_partials_kernel!(partials, query, key, value,
         if key_index <= last_key
             row = lane+Int32(1)
             while row <= d
-                @inbounds dot = muladd(shared[row],key[row,kvhead,key_index],dot)
+                @inbounds dot = muladd(shared[row],key[row,kvhead,key_index+key_offset],dot)
                 row += Int32(8)
             end
         end
@@ -144,7 +144,7 @@ function _flint_long_attention_partials_kernel!(partials, query, key, value,
                 key_index = start+offset
                 if key_index <= last_key
                     @inbounds weighted_value = muladd(shared[score_base+offset+1],
-                        value[row,kvhead,key_index],weighted_value)
+                        value[row,kvhead,key_index+key_offset],weighted_value)
                 end
             end
             @inbounds shared[d+row] = shared[d+row]*old_scale+weighted_value
@@ -262,9 +262,18 @@ function _flint_attention_splitk(query,key,value,sinks,first_key_position,query_
     GC.@preserve query key value sinks output partials begin
         for offset in 0:plan.query_batch:queries-1
             count = min(plan.query_batch,queries-offset)
-            CUDA.@cuda threads=256 blocks=(heads,count,plan.splits) shmem=plan.partial_shared_bytes _flint_long_attention_partials_kernel!(
-                partials,query,key,value,Int32(first_key_position),Int32(query_position),Int32(window),
-                Int32(offset),Int32(plan.tile_keys),scale)
+            if _flint_parallel_attention(query,key) && 0 <= first_key_position <= 262144 &&
+                    0 <= query_position < 262144 && 0 <= window <= 262144
+                live = Int(query_position)-Int(first_key_position)+1
+                upper = Int32(min(size(key,3),live))
+                lower = Int32(window > 0 ? max(1,live-Int(window)+1) : 1)
+                CUDA.@cuda threads=512 blocks=(heads,1,plan.splits) _flint_single_partials_kernel!(
+                    partials,query,key,value,lower,upper,Int32(0),Int32(plan.tile_keys),scale)
+            else
+                CUDA.@cuda threads=256 blocks=(heads,count,plan.splits) shmem=plan.partial_shared_bytes _flint_long_attention_partials_kernel!(
+                    partials,query,key,value,Int32(first_key_position),Int32(query_position),Int32(window),
+                    Int32(offset),Int32(plan.tile_keys),scale)
+            end
             CUDA.@cuda threads=256 blocks=(heads,count) shmem=plan.merge_shared_bytes _flint_long_attention_merge_kernel!(
                 output,partials,sinks,Int32(offset),Int32(plan.splits))
         end

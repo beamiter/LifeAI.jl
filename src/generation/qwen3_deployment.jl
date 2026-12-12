@@ -881,8 +881,7 @@ function init_hf_qwen3_bf16_session(
 
     rope = first(values(model.blocks.layers)).attn.rope
     to_device = _bf16a_device_mover(parameters.token_embedding.weight)
-    cos_table = to_device(BFloat16.(rope.cos_cache[:, 1:context]))
-    sin_table = to_device(BFloat16.(rope.sin_cache[:, 1:context]))
+    cos_table, sin_table = _bf16_rope_tables(rope, context; to_device)
     caches = _qwen3_session_cache(
         parameters.token_embedding.weight,
         model,

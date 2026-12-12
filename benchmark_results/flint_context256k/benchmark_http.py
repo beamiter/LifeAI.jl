@@ -42,6 +42,33 @@ def gpu_sampler(path, stopped, interval, samples, errors):
             stopped.wait(interval)
 
 
+def process_sampler(path, stopped, interval, samples, errors, pid):
+    """Record only the specified worker, even on a shared DSW GPU."""
+    with path.open('w', newline='') as file:
+        writer = csv.writer(file)
+        writer.writerow(['client_monotonic', 'pid', 'memory_used_MiB'])
+        while not stopped.is_set():
+            try:
+                result = subprocess.run(
+                    ['nvidia-smi', '--query-compute-apps=pid,used_gpu_memory',
+                     '--format=csv,noheader,nounits'], capture_output=True, text=True,
+                    check=True, timeout=10)
+                rows = [row for row in csv.reader(result.stdout.splitlines())
+                        if len(row) == 2 and row[0].strip() == str(pid)]
+                if len(rows) != 1:
+                    raise ValueError(f'expected one CUDA device for worker PID {pid}')
+                used = float(rows[0][1])
+                if not math.isfinite(used) or used <= 0:
+                    raise ValueError('invalid GPU memory sample')
+                samples.append({'pid': pid, 'memory_used_MiB': used})
+                writer.writerow([time.monotonic(), pid, used])
+                file.flush()
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                errors.append(str(error))
+                return
+            stopped.wait(interval)
+
+
 def positive_seconds(text):
     value = float(text)
     if not math.isfinite(value) or value <= 0:
@@ -49,9 +76,35 @@ def positive_seconds(text):
     return value
 
 
+def check_progress(packet, expected, previous):
+    total = packet.get('prompt_eval_count')
+    processed = packet.get('prefill_processed')
+    if type(total) is not int or total != expected:
+        raise ValueError('Worker prompt token count differs from calibration.')
+    if type(processed) is not int or not previous < processed <= total:
+        raise ValueError('Invalid prefill progress.')
+    return processed
+
+
+def check_completion(packet, expected, budget, processed):
+    prompt = packet.get('prompt_eval_count')
+    if type(prompt) is not int or prompt != expected:
+        raise ValueError('Worker prompt token count differs from calibration.')
+    if processed and processed != prompt:
+        raise ValueError('Incomplete prefill progress.')
+    count = packet.get('eval_count')
+    if type(count) is not int or not 1 <= count <= budget:
+        raise ValueError('Invalid generated token count.')
+    reason = packet.get('done_reason')
+    if reason not in ('stop', 'length') or (reason == 'length' and count != budget):
+        raise ValueError('Inconsistent completion reason.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--url', default='http://127.0.0.1:11435')
+    parser.add_argument('--model-id', default='RecursiveSI/flint')
+    parser.add_argument('--gpu-pid', type=int, help='sample one worker process on a single GPU')
     parser.add_argument('--prompt', type=Path,
                         default=ROOT / 'flint-261632-prompt-512-output.txt')
     parser.add_argument('--manifest', type=Path, default=ROOT / 'corpus-manifest.json')
@@ -62,19 +115,26 @@ def main():
     parser.add_argument('--no-gpu-sampling', action='store_true')
     parser.add_argument('--dry-run', action='store_true', help='Validate corpus and print request metadata only.')
     args = parser.parse_args()
+    if args.gpu_pid is not None and (args.gpu_pid <= 0 or args.no_gpu_sampling):
+        parser.error('--gpu-pid requires a positive process ID and GPU sampling')
+    if not args.model_id.strip():
+        parser.error('--model-id cannot be empty')
     manifest = json.loads(args.manifest.read_text())
     case = next(case for case in manifest['cases'] if case['file'] == args.prompt.name)
     raw_prompt = args.prompt.read_bytes()
-    assert len(raw_prompt) <= 4 * 1024 * 1024
-    assert hashlib.sha256(raw_prompt).hexdigest() == case['sha256'], 'Corpus content changed.'
+    if len(raw_prompt) > 4 * 1024 * 1024:
+        parser.error('Corpus prompt exceeds 4 MiB.')
+    if hashlib.sha256(raw_prompt).hexdigest() != case['sha256']:
+        parser.error('Corpus content changed.')
     prompt = raw_prompt.decode('utf-8')
     count = args.max_tokens if args.max_tokens is not None else case['requested_output_tokens']
-    assert count >= 1
-    assert count + case['prompt_tokens_official_tokenizers'] <= manifest['context_tokens']
-    payload = {'model': 'RecursiveSI/flint', 'messages': [{'role': 'user', 'content': prompt}],
+    if type(count) is not int or not 1 <= count <= manifest['context_tokens'] - case['prompt_tokens_official_tokenizers']:
+        parser.error('Requested output does not fit in the calibrated context.')
+    payload = {'model': args.model_id, 'messages': [{'role': 'user', 'content': prompt}],
                'stream': True, 'options': {'num_predict': count, 'temperature': 0}}
     body = json.dumps(payload, ensure_ascii=False).encode()
-    assert len(body) <= 16 * 1024 * 1024
+    if len(body) > 16 * 1024 * 1024:
+        parser.error('Request body exceeds 16 MiB.')
     metadata = {'url': args.url, 'prompt_file': str(args.prompt), 'prompt_sha256': case['sha256'],
                 'prompt_utf8_bytes': len(raw_prompt), 'request_body_bytes': len(body),
                 'expected_prompt_tokens': case['prompt_tokens_official_tokenizers'],
@@ -83,6 +143,10 @@ def main():
                 'context_budget': case['prompt_tokens_official_tokenizers'] + count,
                 'expected_answer': manifest['expected_answer'], 'timeout_seconds': args.timeout,
                 'gpu_memory_scope': 'Whole GPU, including all resident processes, sampled every configured interval.'}
+    metadata['model_id'] = args.model_id
+    if args.gpu_pid is not None:
+        metadata['gpu_memory_scope'] = 'One worker process on a single GPU.'
+        metadata['gpu_pid'] = args.gpu_pid
     if args.dry_run:
         print(json.dumps(metadata, indent=2))
         return
@@ -93,19 +157,26 @@ def main():
     with opener.open(args.url.rstrip('/') + '/healthz', timeout=10) as response:
         health = json.load(response)
     (output / 'health-before.json').write_text(json.dumps(health, indent=2) + '\n')
-    assert health.get('ready') is True and health.get('model') == 'RecursiveSI/flint', 'Flint is not resident and ready.'
-    assert health['context_tokens'] >= metadata['context_budget'], 'Published context is too short.'
-    assert health['max_new_tokens'] >= count, 'Published output budget is too short.'
+    if health.get('ready') is not True or health.get('model') != args.model_id:
+        raise ValueError('Flint is not resident and ready.')
+    if health['context_tokens'] < metadata['context_budget']:
+        raise ValueError('Published context is too short.')
+    if health['max_new_tokens'] < count:
+        raise ValueError('Published output budget is too short.')
     stopped = threading.Event()
     samples, sampler_errors = [], []
     sampler = None
     if not args.no_gpu_sampling:
-        sampler = threading.Thread(target=gpu_sampler,
-            args=(output / 'gpu.csv', stopped, args.gpu_interval, samples, sampler_errors), daemon=True)
+        target = gpu_sampler if args.gpu_pid is None else process_sampler
+        sampling = (output / 'gpu.csv', stopped, args.gpu_interval, samples, sampler_errors)
+        if args.gpu_pid is not None:
+            sampling += (args.gpu_pid,)
+        sampler = threading.Thread(target=target, args=sampling, daemon=True)
         sampler.start()
     started = time.monotonic()
     summary = {'status': 'running', **metadata, 'prefill_events': [],
                'first_token_seconds': None, 'prefill_complete_seconds': None}
+    processed = 0
     final_packet = None
     answer = []
     timer = None
@@ -136,12 +207,13 @@ def main():
                 if not record.strip():
                     continue
                 packet = json.loads(record)
+                if 'model' in packet and packet['model'] != args.model_id:
+                    raise ValueError('Worker response model differs from the requested model.')
                 events.write(json.dumps({'client_elapsed_seconds': elapsed, 'packet': packet}, ensure_ascii=False) + '\n')
                 events.flush()
                 if packet.get('phase') == 'prefill':
-                    processed, total = packet['prefill_processed'], packet['prompt_eval_count']
-                    assert total == metadata['expected_prompt_tokens'], 'Worker prompt token count differs from calibration.'
-                    assert 0 <= processed <= total
+                    total = metadata['expected_prompt_tokens']
+                    processed = check_progress(packet, total, processed)
                     progress = {'elapsed_seconds': elapsed, 'processed': processed, 'total': total}
                     summary['prefill_events'].append(progress)
                     print(json.dumps({'phase': 'prefill', **progress}), flush=True)
@@ -158,7 +230,7 @@ def main():
                     (output / 'final-packet.json').write_text(json.dumps(packet, indent=2, ensure_ascii=False) + '\n')
                     if packet.get('error'):
                         raise RuntimeError(str(packet['error']))
-                    assert packet.get('prompt_eval_count') == metadata['expected_prompt_tokens']
+                    check_completion(packet, metadata['expected_prompt_tokens'], count, processed)
                     summary['status'] = 'complete'
                     break
     except HTTPError as error:

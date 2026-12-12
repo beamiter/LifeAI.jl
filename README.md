@@ -512,9 +512,7 @@ CLI 客户端均已实跑。服务进程实测显存 `34,833,694,720` bytes（�
 [完整部署验证报告](benchmark_results/qwen3_8b_pro5000_40k/summary.json) SHA256 为
 `d2d32c47deb1301f073d0a7fcec2566d7e570c7a3a20fcee27da8b60256efbbb`。
 
-启动器默认保持 Julia 的 CPU 编译选项。Linux/x86-64 上，Julia 1.12.6 /
-LLVM 18 的 AVX-512-BF16 批量转换可能在 CPU RoPE 表转换阶段报
-`Cannot select ... v16bf16 ... insert_subvector`。遇到该错误时，可显式启用：
+Qwen3 的 CPU RoPE 表、safetensors 读入和量化存储现在使用[经过逐位验证的 BF16 转换](notes/cpu_bf16.md)。Julia 1.12.6 / LLVM 18 在部分 x86-64 CPU 上编译其他 BF16 广播时仍可能报告 `Cannot select ... v16bf16 ... insert_subvector`。启动器保留默认 CPU 特性。遇到这一错误时可使用下列开关。
 
 ```bash
 scripts/launch_qwen3_xla_server.sh /path/to/Qwen3-8B --cpu-bf16-compat
@@ -828,6 +826,8 @@ julia --project=. test/terrain_grounded_imagination/runtests.jl
 
 DSW 的连续行走评测覆盖平地、三级台阶和单次落差。18 个回合保存了逐步状态、动作和接触力，供 TGI 拟合和八步留出验证。 [G1 行走和预测结果](notes/g1_rollout.md)
 
+在另行仿真的 36 个新回合里，使用当前和上一步记录动作估计双脚接触，垂直力平均绝对误差从线性回归的 19.09 N 降至 9.17 N。该结果用于离线对照，依赖同步的反馈动作。[冻结模型与复核](notes/g1_rollout.md#从记录动作估计双脚接触和垂直力)
+
 ## Flint：原生推理与权重量化
 
 当前 DSW 的 Julia 路径、`-O1` 编译参数及运行命令见 [Flint DSW 说明](notes/flint_dsw.md)。
@@ -919,7 +919,21 @@ BF16 权重的归一化按 CUDA.jl 原有顺序求和，实测单步解码的内
 
 随后复用路由与专家合并所需的缓冲区，单步内存池分配从 208 次降至 23 次。四档解码吞吐中位数变化为 −0.16% 至 +1.98%。[逐档计时和 CUDA 追踪](notes/flint_dsw.md#single-token-router-and-expert-merge-buffers)
 
-启动本地文本 HTTP worker 时可用 `scripts/run_flint_server.jl flint-v1.1-nvfp4 --model-id RecursiveSI/flint-v1.1`。原生 worker 默认把官方打包副本和 GEMM 重排副本保留在 GPU，可用 `--portable-device cpu` 将打包副本放在主机内存。结构化工具调用通过 Julia API 使用。
+SM120 上的 Flint 1.1 原生单 token 解码自动合并专家投影。DSW 实测四档解码吞吐中位数为 67.6–73.9 token/s，相比独立投影提高 44.7%–56.9%。使用 `--grouped-decode off` 可切回独立投影。[分组内核与逐位验证](notes/flint_dsw.md#grouped-sm120-expert-decode)
+
+在上述分组配置上可用 `--routing device` 开启显卡路由。相同权重下，DSW 四档解码吞吐中位数提高 24.9%–40.3%，每步从显卡回传路由数据的次数从 47 次降至 1 次。默认值为 `host`，多 token 预填充保持原路径。[显卡路由、异常处理与计时](notes/flint_dsw.md#device-routing-for-sm120-decode)
+
+Flint 的单 token 注意力在 128 维头、4 个 KV 头和 4 或 32 个查询头时并行处理每个分区内的多组键。官方模型同卡对照中，四档解码吞吐中位数提高 36.7%–56.5%，8K 输入时从 66.97 提高到 104.78 token/s。[完整计时和逐位验证](notes/flint_dsw.md#parallel-split-k-for-one-query)
+
+在 DSW 上运行官方 Flint 1.1 NVFP4 权重时，可按下面的配置同时使用单份存储、逐 token 缩放和显卡路由。模型目录由 `MODEL_DIR` 指定。默认关闭 CUDA 图重放。使用 `--cuda-graph on` 可单独测试建图和重放开销。[分块读取](notes/flint_dsw.md#bounded-checkpoint-staging) · [缓冲区复用](notes/flint_dsw.md#reusing-host-buffers-across-projections) · [图重放](notes/flint_dsw.md#request-local-cuda-graphs)
+
+```sh
+julia -O1 --project=. scripts/run_flint.jl "$MODEL_DIR" --device cuda \
+  --portable-device reconstruct --float-dtype bf16 --activation-scaling token \
+  --routing device --temperature 0 --max-new-tokens 128 --prompt "请简述四季更替的原因。"
+```
+
+启动本地文本 HTTP worker 时可用 `scripts/run_flint_server.jl flint-v1.1-nvfp4 --model-id RecursiveSI/flint-v1.1`。原生 worker 默认把官方打包副本和 GEMM 重排副本保留在 GPU，可用 `--portable-device cpu` 将打包副本放在主机内存。使用 `--portable-device reconstruct --float-dtype bf16` 可直接读取官方文件，仅保留一份原生布局，导出时再逐张量恢复。在相同 BF16 配置下，DSW 实测推理前的常驻显存从 43,414 MiB 降至 22,192 MiB。[加载与导出校验](notes/flint_dsw.md#single-copy-native-nvfp4-import) 结构化工具调用通过 Julia API 使用。
 
 使用 `scheme=:nvfp4` 或命令行 `--scheme nvfp4`。此模式采用 NVIDIA NVFP4
 的 E2M1 数值、每 16 个连续输入维元素一个 E4M3FN 缩放因子，以及每张权重

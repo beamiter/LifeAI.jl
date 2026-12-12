@@ -79,6 +79,30 @@ packed byte matrix. `on_progress`, when supplied, receives a tensor name,
 its one-based index and the total number of model tensors.
 """
 function load_hf_flint_nvfp4(path::AbstractString; dtype::Type=Float32, device=identity, on_progress=nothing)
+    return _load_hf_flint_nvfp4(path, _read_flint_nvfp4_weight; dtype, device, on_progress)
+end
+
+"""
+    load_hf_flint_native_nvfp4(path; dtype=BFloat16, activation_scaling=:token,
+        grouped_decode=true, device_routing=false, staging_bytes=8*1024*1024, on_progress=nothing)
+
+Load a ModelOpt Flint checkpoint directly into native CUDA FP4 layouts.
+Each projection is validated and copied once, without retaining a second
+portable payload on CPU or GPU. `nvfp4_weight` and `save_flint_quantized`
+restore the original bytes one projection at a time. Requires CUDA and a
+native NVFP4 device. Gate and attention sink tensors always use Float32.
+For large matrices `staging_bytes` sets the target size of one payload
+buffer. Float tensors need at least one complete row. Packed projections
+use 128-row groups aligned to the native block-scale layout.
+"""
+load_hf_flint_native_nvfp4(path; kwargs...) =
+    throw(ArgumentError("native Flint loading requires an AbstractString path and the LifeAI CUDA extension"))
+
+function _flint_read_float(io, shard, reader, name, target_dtype, device)
+    return device(_read_flint_nvfp4_tensor(io, shard, reader, name, target_dtype))
+end
+
+function _load_hf_flint_nvfp4(path, read_weight; dtype, device, on_progress, read_float=_flint_read_float)
     dtype in (Float32, BFloat16) || throw(ArgumentError("Flint dtype must be Float32 or BFloat16"))
     model = load_hf_flint_config(path)
     metadata = _hf_flint_quantization_config(joinpath(path, "config.json"))
@@ -105,10 +129,10 @@ function load_hf_flint_nvfp4(path::AbstractString; dtype::Type=Float32, device=i
         open(shard, "r") do io
             for name in names
                 parameters[name] = if _flint_quantizable(name)
-                    _read_flint_nvfp4_weight(io, shard, reader, name, shapes[name][2], device)
+                    read_weight(io, shard, reader, name, shapes[name][2], device)
                 else
                     target_dtype = endswith(name, ".mlp.gate.weight") || endswith(name, ".softmax_offset") ? Float32 : dtype
-                    device(_read_flint_nvfp4_tensor(io, shard, reader, name, target_dtype))
+                    read_float(io, shard, reader, name, target_dtype, device)
                 end
                 index += 1
                 on_progress === nothing || on_progress(name, index, total)

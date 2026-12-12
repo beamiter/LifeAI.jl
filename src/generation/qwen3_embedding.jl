@@ -242,8 +242,7 @@ function hf_qwen3_embedding_forward(
     )
     rope = first(values(model.blocks.layers)).attn.rope
     to_device = _bf16a_device_mover(parameters.token_embedding.weight)
-    cos_table = to_device(BFloat16.(rope.cos_cache))
-    sin_table = to_device(BFloat16.(rope.sin_cache))
+    cos_table, sin_table = _bf16_rope_tables(rope; to_device)
     attention_bias = all(mask) ?
         _bf16a_causal_mask(sequence_length, sequence_length) :
         _bf16a_causal_padding_mask(mask)

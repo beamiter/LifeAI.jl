@@ -31,7 +31,7 @@ function save_flint_step_trace(path, trace, metadata)
     end
 end
 
-function profile_flint_decode(bundle, item, chunk_size, output)
+function profile_flint_decode(bundle, item, chunk_size, output; cuda_graph=false)
     prompt = Int.(item.prompt_ids) .+ 1
     forced = Int.(item.continuation_ids) .+ 1
     length(forced) >= 5 || throw(ArgumentError("fixture requires five forced decode tokens"))
@@ -42,8 +42,10 @@ function profile_flint_decode(bundle, item, chunk_size, output)
         hf_flint_forward(bundle.model, bundle.parameters, view(prompt, start:stop);
             cache, cache_capacity=capacity, last_only=true, output_logits=stop == length(prompt))
     end
-    step!(i) = hf_flint_forward(bundle.model, bundle.parameters, view(forced, i:i);
-        cache, cache_capacity=capacity, last_only=true)
+    graph = cuda_graph ? LifeAI._flint_decode_graph(bundle.model,bundle.parameters,cache,capacity) : nothing
+    step!(i) = cuda_graph ? LifeAI._flint_graph_step!(graph,forced[i]) :
+        hf_flint_forward(bundle.model,bundle.parameters,view(forced,i:i);
+            cache,cache_capacity=capacity,last_only=true)
     for i in 1:4
         step!(i)
     end
@@ -56,7 +58,7 @@ function profile_flint_decode(bundle, item, chunk_size, output)
             CUDA.synchronize()
         end
     end
-    cache.tokens == length(prompt) + 5 || error("unexpected decode cache position")
+    (cuda_graph ? graph.position : cache.tokens) == length(prompt) + 5 || error("unexpected decode cache position")
     save_flint_step_trace(output, trace, (; prompt_tokens=length(prompt), forced_step=5,
         token_id=forced[5]-1, device=CUDA.name(CUDA.device()), julia=string(VERSION),
         cuda_jl=string(pkgversion(CUDA)), precision="W4A4 token scaling, Float32 KV"))

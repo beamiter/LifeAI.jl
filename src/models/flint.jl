@@ -58,33 +58,61 @@ _flint_linear_multi(weights::NTuple{N,AbstractNativeNVFP4Weight}, x) where {N} =
     native_nvfp4_gemm_multi(weights, x; check_finite=false)
 
 """
-    prepare_flint_nvfp4(bundle; kwargs...)
+    prepare_flint_nvfp4(bundle; grouped_decode=true, device_routing=false, kwargs...)
 
 Prepare all CUDA NVFP4 projections for native FP4 GEMM. The returned bundle
 shares floating-point parameters with the input. Native GEMM quantizes each
 activation matrix too (W4A4), so results can differ from reference W4A16 mode.
-Saving the prepared bundle preserves the original portable NVFP4 weights.
+For the released SM120 expert shapes, single-token decode groups FP4 projections
+using native tensor-core instructions. `grouped_decode=false` keeps individual
+cuBLASLt projections. `device_routing=true` also builds a read-only SM120
+expert table for one-token forwards. Saving preserves the portable weights.
 """
-function prepare_flint_nvfp4(bundle; on_progress=nothing, kwargs...)
+function prepare_flint_nvfp4(bundle; on_progress=nothing, device_routing::Bool=false, kwargs...)
+    device_routing && !get(kwargs, :grouped_decode, true) &&
+        throw(ArgumentError("Flint device routing requires grouped decode"))
     parameters = Dict{String,Any}()
     total = length(bundle.parameters)
     for (index, (name, weight)) in enumerate(bundle.parameters)
         parameters[name] = weight isa NVFP4Weight ? prepare_nvfp4_gemm(weight; kwargs...) : weight
         on_progress === nothing || on_progress(name, index, total)
     end
-    return merge(bundle, (parameters=parameters, nvfp4_backend=:native,
-        nvfp4_activation_scaling=get(kwargs,:activation_scaling,:global)))
+    native = merge(bundle, (parameters=parameters, nvfp4_backend=:native,
+        nvfp4_activation_scaling=get(kwargs,:activation_scaling,:global),
+        nvfp4_portable_device=get(kwargs,:portable_device,:cuda)))
+    return device_routing ? prepare_flint_device_routing(native) : native
 end
 
-"""Aggregate evidence of native GEMM use in a prepared Flint bundle."""
+_flint_device_parameters(model, parameters, probe) =
+    throw(ArgumentError("Flint device routing requires prepared native NVFP4 weights on SM120"))
+
+"""
+    prepare_flint_device_routing(native)
+
+Create a read-only parameter map for the 256-expert, top-six Flint geometry.
+Single-token forwards select experts on the GPU and verify the selected IDs
+once before committing any KV updates. Prefill uses the ordinary host router.
+The returned bundle shares the original weight storage. Keep the weights
+unchanged and open during use. Copying the map creates a plain dictionary
+using host routing. The original bundle is unaffected.
+"""
+function prepare_flint_device_routing(native)
+    probe = get(native.parameters, "model.layers.0.self_attn.q_proj.weight", nothing)
+    params = _flint_device_parameters(native.model, native.parameters, probe)
+    return merge(native, (parameters=params, nvfp4_device_routing=true))
+end
+
+"""Count logical native FP4 projections. `grouped_calls` counts projections
+submitted as part of SM120 groups, not the number of GPU launches."""
 function flint_native_fp4_stats(bundle)
-    prepared_weights = native_calls = prepared_weight_bytes = shared_workspace_bytes = 0
+    prepared_weights = native_calls = grouped_calls = prepared_weight_bytes = shared_workspace_bytes = 0
     gpu_weight_bytes = host_portable_weight_bytes = 0
     for weight in values(bundle.parameters)
         weight isa AbstractNativeNVFP4Weight || continue
         stats = native_nvfp4_stats(weight)
         prepared_weights += 1
         native_calls += Int(get(stats, :native_calls, 0))
+        grouped_calls += Int(get(stats, :grouped_calls, 0))
         prepared_weight_bytes += Int(get(stats, :prepared_weight_bytes, 0))
         gpu_weight_bytes += Int(get(stats, :gpu_weight_bytes, 0))
         get(stats,:portable_device,:cuda) === :cpu &&
@@ -93,7 +121,7 @@ function flint_native_fp4_stats(bundle)
     end
     return (
         backend=iszero(prepared_weights) ? :reference : :cublaslt_nvfp4,
-        prepared_weights=prepared_weights, native_calls=native_calls,
+        prepared_weights=prepared_weights, native_calls=native_calls, grouped_calls=grouped_calls,
         prepared_weight_bytes=prepared_weight_bytes, shared_workspace_bytes=shared_workspace_bytes,
         gpu_weight_bytes=gpu_weight_bytes,host_portable_weight_bytes=host_portable_weight_bytes,
     )
@@ -382,27 +410,8 @@ function hf_flint_forward(model::FlintConfig, parameters, token_ids::AbstractVec
     !(cache_capacity isa Bool) && 0 <= cache_capacity <= model.max_position_embeddings ||
         throw(ArgumentError("invalid Flint KV reservation"))
     x = _flint_embed(parameters["model.embed_tokens.weight"], ids)
-    updates = Any[]
     workspace = length(ids) == 1 ? _flint_decode_workspace(model, parameters, x, position) : nothing
-    gate = _flint_gate_workspace(model, workspace)
-    normalized = _flint_norm(x, parameters["model.layers.0.input_layernorm.weight"], model.rms_norm_eps)
-    for layer in 1:model.num_hidden_layers
-        prefix = "model.layers.$(layer-1)."
-        past = cache === nothing ? nothing : cache.layers[layer]
-        attention, updated = _flint_attention(model, parameters, prefix * "self_attn.", normalized, layer, past, position; cache_capacity=Int(cache_capacity), workspace)
-        x, normalized = _flint_residual_norm!(workspace, x, attention,
-            parameters[prefix * "post_attention_layernorm.weight"], model.rms_norm_eps)
-        branch = _flint_feedforward(model, parameters, prefix * "mlp.", normalized, layer; gate)
-        if layer < model.num_hidden_layers
-            # The next layer consumes the normalized sum immediately. The
-            # final layer selects the requested columns before the head norm.
-            x, normalized = _flint_residual_norm!(workspace, x, branch,
-                parameters["model.layers.$(layer).input_layernorm.weight"], model.rms_norm_eps)
-        else
-            x = x .+ branch
-        end
-        push!(updates, updated)
-    end
+    x, updates = _flint_forward_layers(model, parameters, x, cache, position, Int(cache_capacity), workspace)
     if !output_logits
         if cache !== nothing
             cache.layers = updates
@@ -421,6 +430,39 @@ function hf_flint_forward(model::FlintConfig, parameters, token_ids::AbstractVec
     return logits
 end
 
+function _flint_forward_layers(model, parameters, x, cache, position, capacity, workspace)
+    gate = _flint_gate_workspace(model, workspace)
+    return _flint_run_layers(model, parameters, x, cache, position, capacity, workspace, gate)
+end
+
+function _flint_run_layers(model, parameters, x, cache, position, cache_capacity, workspace, gate)
+    updates = Any[]
+    normalized = _flint_norm(x, parameters["model.layers.0.input_layernorm.weight"], model.rms_norm_eps)
+    for layer in 1:model.num_hidden_layers
+        prefix = "model.layers.$(layer-1)."
+        past = cache === nothing ? nothing : cache.layers[layer]
+        attention, updated = _flint_attention(model, parameters, prefix * "self_attn.", normalized, layer, past, position; cache_capacity, workspace)
+        x, normalized = _flint_residual_norm!(workspace, x, attention,
+            parameters[prefix * "post_attention_layernorm.weight"], model.rms_norm_eps)
+        branch = _flint_feedforward(model, parameters, prefix * "mlp.", normalized, layer; gate)
+        if layer < model.num_hidden_layers
+            # The next layer consumes the normalized sum immediately. The
+            # final layer selects the requested columns before the head norm.
+            x, normalized = _flint_residual_norm!(workspace, x, branch,
+                parameters["model.layers.$(layer).input_layernorm.weight"], model.rms_norm_eps)
+        else
+            x = x .+ branch
+        end
+        push!(updates, updated)
+    end
+    return x, updates
+end
+
+_flint_validate_graph(model,parameters) =
+    throw(ArgumentError("Flint CUDA graph generation requires prepared device routing and BF16 norms"))
+function _flint_decode_graph end
+function _flint_graph_step! end
+
 """
 Generate one-based tokens with cached prefill/decode. Temperature zero is greedy.
 `on_token(token_id)` is called immediately after each sampled token (including
@@ -429,8 +471,11 @@ streaming clients can cancel before the next decode step.
 Prefill is processed in bounded `prefill_chunk_size` batches. After each batch,
 `on_prefill(processed,total)` reports progress; returning false cancels before
 sampling. Its exceptions propagate to stop disconnected streaming requests.
+With `cuda_graph=true`, use a private SM120 CUDA graph after prefill. This
+requires BF16 norms and device routing. The first decoded input warms the
+graph, and later steps replay it. Sampling and callbacks remain per-token.
 """
-function generate_flint_tokens(bundle, prompt::AbstractVector{<:Integer}; max_new_tokens::Integer=128, temperature::Real=1f0, top_k=20, top_p=0.95f0, rng=default_rng(), eos_ids=bundle.model.eos_token_id .+ 1, on_token=nothing,prefill_chunk_size::Integer=4096,on_prefill=nothing)
+function generate_flint_tokens(bundle, prompt::AbstractVector{<:Integer}; max_new_tokens::Integer=128, temperature::Real=1f0, top_k=20, top_p=0.95f0, rng=default_rng(), eos_ids=bundle.model.eos_token_id .+ 1, on_token=nothing,prefill_chunk_size::Integer=4096,on_prefill=nothing,cuda_graph::Bool=false)
     max_new_tokens isa Bool && throw(ArgumentError("max_new_tokens cannot be Bool"))
     max_new_tokens >= 0 || throw(ArgumentError("max_new_tokens must be nonnegative"))
     !isempty(prompt) || throw(ArgumentError("Flint prompt must not be empty"))
@@ -442,6 +487,9 @@ function generate_flint_tokens(bundle, prompt::AbstractVector{<:Integer}; max_ne
         throw(ArgumentError("Flint token IDs are out of range"))
     generated = Int[]
     max_new_tokens == 0 && return generated
+    # Reject unsupported configurations before publishing any progress or
+    # sampled output. Keep allocation and capture lazy for early cancellation.
+    cuda_graph && max_new_tokens > 1 && _flint_validate_graph(bundle.model,bundle.parameters)
     cache = FlintKVCache(bundle.model)
     capacity = length(prompt)+Int(max_new_tokens)
     logits = nothing
@@ -452,12 +500,18 @@ function generate_flint_tokens(bundle, prompt::AbstractVector{<:Integer}; max_ne
             last_only=true,cache_capacity=capacity,output_logits=(last == length(prompt)))
         on_prefill === nothing || on_prefill(last,length(prompt)) !== false || return generated
     end
+    graph = nothing
     for step in 1:max_new_tokens
         token = _flint_sample_token(logits, rng; temperature, top_k, top_p)
         push!(generated, token)
         on_token === nothing || on_token(token) !== false || break
         (token in eos_ids || step == max_new_tokens) && break
-        logits = hf_flint_forward(bundle.model, bundle.parameters, [token]; cache, last_only=true,cache_capacity=capacity)
+        # A cancelled or completed request never allocates a replay cache.
+        if cuda_graph && graph === nothing
+            graph = _flint_decode_graph(bundle.model,bundle.parameters,cache,capacity)
+        end
+        logits = cuda_graph ? _flint_graph_step!(graph,token) :
+            hf_flint_forward(bundle.model, bundle.parameters, [token]; cache, last_only=true,cache_capacity=capacity)
     end
     return generated
 end

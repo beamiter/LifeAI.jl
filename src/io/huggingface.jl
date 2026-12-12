@@ -1102,7 +1102,7 @@ function _decode_safetensors_values(
             decoded = reinterpret(BFloat16, reinterpret(UInt16, raw))
             length(shape) > 1 ? decoded : copy(decoded)
         elseif dtype == "F32"
-            BFloat16.(reinterpret(Float32, raw))
+            _bf16_storage(reinterpret(Float32, raw))
         else
             throw(ArgumentError("unsupported safetensors dtype `$dtype`"))
         end
@@ -1145,7 +1145,11 @@ function _decode_safetensors_values!(
         stored = reshape(source_values, Tuple(reverse(shape)))
         PermutedDimsArray(stored, Tuple(reverse(1:length(shape))))
     end
-    copyto!(destination, source)
+    if eltype(destination) === BFloat16 && dtype == "F32" && destination isa StridedArray
+        destination .= _bf16_storage_cast(destination).(source)
+    else
+        copyto!(destination, source)
+    end
     return destination
 end
 

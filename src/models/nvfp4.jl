@@ -155,7 +155,10 @@ abstract type AbstractNativeNVFP4Weight end
 Prepare CUDA NVFP4 weights for native cuBLASLt GEMM without floating expansion.
 With `portable_device=:cpu`, retain the original serialization payload on the
 host and only the prepared GEMM layout on GPU; arithmetic is unchanged. The
-default retains the original CUDA payload. Callers must release their source
+default retains the original CUDA payload. With `:reconstruct`, keep only the
+prepared layout. `nvfp4_weight` reconstructs a new host copy on demand by
+undoing padding, transposition and scale swizzling without dequantizing.
+Callers must release their source
 weight references and reclaim unused CUDA allocations to realize the saving.
 `activation_scaling=:token` quantizes each activation column independently,
 then applies its Float32 scale to the native FP4 output. This keeps one token's
@@ -193,7 +196,7 @@ function native_nvfp4_gemm_multi(weights::Tuple, activations; check_finite::Bool
         throw(ArgumentError("native NVFP4 multi-projection requires prepared native weights"))
     return map(weight -> native_nvfp4_gemm(weight,activations;check_finite), weights)
 end
-"""Return the original portable NVFP4 weight from a prepared native weight."""
+"""Return portable NVFP4 storage. With `:reconstruct` this copies one weight to the host."""
 function nvfp4_weight end
 """Report successful native GEMM calls and backend resource usage."""
 function native_nvfp4_stats end

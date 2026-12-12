@@ -11,6 +11,7 @@ const _FP4_CONTEXTS = Dict{Any,Any}()
 struct _FlintExpertWorkspace{N,G,D,P,S,A}
     hidden::Int
     widths::NTuple{N,Int}
+    sm120::Bool
     gate_up::G
     down::D
     packed::P
@@ -24,6 +25,7 @@ mutable struct _NativeFP4Context
     stream::CUDA.CuStream
     decode_buffers::Dict{Int,Any}
     experts::Union{Nothing,_FlintExpertWorkspace}
+    close_epoch::UInt64
 end
 
 struct _NativeFP4DecodeBuffers
@@ -56,6 +58,8 @@ mutable struct CUDANVFP4Weight{W,P,S,C} <: LifeAI.AbstractNativeNVFP4Weight
     plan::Union{Nothing,_NativeFP4Plan}
     decode_plan::Union{Nothing,_NativeFP4Plan}
     native_calls::Int
+    grouped_decode::Bool
+    grouped_calls::Int
     last_n::Int
     closed::Bool
 end
@@ -192,7 +196,7 @@ function _native_fp4_context()::_NativeFP4Context
         handle = Ref{_FP4_BLAS.cublasLtHandle_t}()
         _FP4_BLAS.cublasLtCreate(handle)
         _NativeFP4Context(handle[], CUDA.CuArray{UInt8}(undef, 8 * 1024 * 1024),
-            CUDA.stream(), Dict{Int,Any}(), nothing)
+            CUDA.stream(), Dict{Int,Any}(), nothing, UInt64(0))
     end
 end
 
@@ -390,16 +394,21 @@ function Base.close(prepared::CUDANVFP4Weight)
             prepared.decode_plan === nothing || _native_fp4_destroy_plan!(prepared.decode_plan)
             prepared.decode_plan = nothing
             prepared.closed = true
+            # Device routing retains a table of packed expert addresses.
+            # Revalidate all owners only when an explicit close occurred.
+            context = get(_FP4_CONTEXTS, prepared.context, nothing)
+            context === nothing || (context.close_epoch += UInt64(1))
         end
     end
     return nothing
 end
 
 function LifeAI.prepare_nvfp4_gemm(weight::LifeAI.NVFP4Weight{P,S}; portable_device::Symbol=:cuda,
-    activation_scaling::Symbol=:global,kwargs...) where {
+    activation_scaling::Symbol=:global, grouped_decode::Bool=true, kwargs...) where {
     P<:CUDA.CuArray{UInt8,2},S<:CUDA.CuArray{UInt8,2}}
     isempty(kwargs) || throw(ArgumentError("native NVFP4 preparation does not accept extra options"))
-    portable_device in (:cuda,:cpu) || throw(ArgumentError("portable_device must be :cuda or :cpu"))
+    portable_device in (:cuda,:cpu,:reconstruct) ||
+        throw(ArgumentError("portable_device must be :cuda, :cpu or :reconstruct"))
     activation_scaling in (:global,:token) || throw(ArgumentError("activation_scaling must be :global or :token"))
     LifeAI.native_nvfp4_supported() || throw(ArgumentError("native NVFP4 requires Blackwell and cuBLASLt >=12.8"))
     CUDA.context(weight.packed) == CUDA.context(weight.block_scales) == CUDA.context() ||
@@ -415,26 +424,35 @@ function LifeAI.prepare_nvfp4_gemm(weight::LifeAI.NVFP4Weight{P,S}; portable_dev
         # tensor's shape/global scale. Keeping its serialization copy on the
         # host frees a second complete set of GPU weight bytes without changing
         # native FP4 arithmetic. The default retains previous storage identity.
-        portable = portable_device === :cpu ? LifeAI.NVFP4Weight(
-            Array(weight.packed),Array(weight.block_scales),weight.global_scale,weight.in_dim) : weight
-        prepared = CUDANVFP4Weight(portable, packed, scales, CUDA.context(),
-            padded_m, padded_k, activation_scaling, nothing, nothing, 0, 0, false)
-        finalizer(prepared) do item
-            if !item.closed
-                for plan in (item.plan, item.decode_plan)
-                    if plan !== nothing
-                        try
-                            _native_fp4_destroy_plan!(plan)
-                        catch
-                        end
+        portable = if portable_device === :reconstruct
+            _NativeFP4Shape(weight)
+        elseif portable_device === :cpu
+            LifeAI.NVFP4Weight(Array(weight.packed),Array(weight.block_scales),weight.global_scale,weight.in_dim)
+        else
+            weight
+        end
+        return _native_fp4_build(portable, packed, scales, activation_scaling, grouped_decode)
+    end
+end
+
+function _native_fp4_build(portable, packed, scales, activation_scaling, grouped_decode)
+    prepared = CUDANVFP4Weight(portable, packed, scales, CUDA.context(),
+        size(packed,2), 2size(packed,1), activation_scaling, nothing, nothing, 0, grouped_decode, 0, 0, false)
+    finalizer(prepared) do item
+        if !item.closed
+            for plan in (item.plan, item.decode_plan)
+                if plan !== nothing
+                    try
+                        _native_fp4_destroy_plan!(plan)
+                    catch
                     end
                 end
-                item.plan = nothing
-                item.decode_plan = nothing
             end
+            item.plan = nothing
+            item.decode_plan = nothing
         end
-        return prepared
     end
+    return prepared
 end
 
 LifeAI.nvfp4_weight(weight::CUDANVFP4Weight) = weight.weight
@@ -621,7 +639,7 @@ end
 
 # Internal callers can provide disjoint padded destinations while holding
 # _FP4_GLOBAL_LOCK and the active stream lease through the last consumer.
-function _native_fp4_decode_matmul!(output, weight, context, stream, packed, scales, alpha, beta)
+function _native_fp4_decode_matmul!(output, weight, context, stream, packed, scales, alpha, beta; record=true)
     plan = _native_fp4_get_plan!(weight, 1, context, scales)
     algorithm = Ref(plan.algorithm)
     GC.@preserve weight packed scales output algorithm begin
@@ -629,12 +647,14 @@ function _native_fp4_decode_matmul!(output, weight, context, stream, packed, sca
             weight.packed, plan.a, packed, plan.b, beta, output, plan.c,
             output, plan.c, algorithm, context.workspace, length(context.workspace), stream)
     end
-    weight.native_calls += 1
-    weight.last_n = 1
+    if record
+        weight.native_calls += 1
+        weight.last_n = 1
+    end
     return nothing
 end
 
-function _native_fp4_decode_multi!(outputs, weights, x, context, stream; check_finite)
+function _native_fp4_decode_multi_input!(weights, x, context)
     padded_k = weights[1].padded_k
     decode = _native_fp4_decode_buffers(context, padded_k)
     weight_scales = map(weight -> weight.weight.global_scale, weights)
@@ -642,10 +662,15 @@ function _native_fp4_decode_multi!(outputs, weights, x, context, stream; check_f
         decode.scalars, decode.multi_alpha, x, weight_scales)
     CUDA.@cuda threads=128 blocks=cld(padded_k ÷ 16,128) _native_fp4_decode_pack_kernel!(
         decode.packed, decode.scales, decode.scalars, x, padded_k)
+    return decode
+end
+
+function _native_fp4_decode_multi!(outputs, weights, x, context, stream; check_finite, record=true)
+    decode = _native_fp4_decode_multi_input!(weights, x, context)
     GC.@preserve decode begin
         for index in eachindex(weights)
             _native_fp4_decode_matmul!(outputs[index], weights[index], context, stream,
-                decode.packed, decode.scales, pointer(decode.multi_alpha,index), pointer(decode.scalars,2))
+                decode.packed, decode.scales, pointer(decode.multi_alpha,index), pointer(decode.scalars,2); record)
         end
         if check_finite
             Array(decode.scalars)[4] == 0f0 || throw(ArgumentError("NVFP4 activations must be finite"))
@@ -684,14 +709,16 @@ end
 
 function LifeAI.native_nvfp4_stats(prepared::CUDANVFP4Weight)
     prepared_bytes = sizeof(prepared.packed)+sizeof(prepared.scales)
-    portable_bytes = sizeof(prepared.weight.packed)+sizeof(prepared.weight.block_scales)
-    portable_gpu = prepared.weight.packed isa CUDA.CuArray
+    compact = prepared.weight isa _NativeFP4Shape
+    portable_bytes = compact ? 0 : sizeof(prepared.weight.packed)+sizeof(prepared.weight.block_scales)
+    portable_gpu = !compact && prepared.weight.packed isa CUDA.CuArray
     return (backend=:cublaslt_nvfp4, native_calls=prepared.native_calls,
+        grouped_calls=prepared.grouped_calls, grouped_decode=prepared.grouped_decode,
         padded_m=prepared.padded_m, padded_k=prepared.padded_k,
         cached_shapes=Int(prepared.plan !== nothing) + Int(prepared.decode_plan !== nothing),
         workspace_bytes=8*1024*1024, shared_workspace=true,
         prepared_weight_bytes=prepared_bytes,
-        portable_device=portable_gpu ? :cuda : :cpu, portable_weight_bytes=portable_bytes,
+        portable_device=compact ? :reconstruct : portable_gpu ? :cuda : :cpu, portable_weight_bytes=portable_bytes,
         gpu_weight_bytes=prepared_bytes+(portable_gpu ? portable_bytes : 0),
         last_tokens=prepared.last_n, activation_quantized=true,
         activation_scaling=prepared.activation_scaling,closed=prepared.closed)

@@ -482,7 +482,7 @@ activation_second_moment(
     layer=nothing,
 ) = copy(_activation_second_moment_ref(calibration, projection; layer))
 
-_bf16_calibration_parameters(array::AbstractArray) = BFloat16.(array)
+_bf16_calibration_parameters(array::AbstractArray) = _bf16_storage(array)
 _bf16_calibration_parameters(values::NamedTuple) =
     NamedTuple{keys(values)}(Tuple(
         _bf16_calibration_parameters(value) for value in Base.values(values)
@@ -550,7 +550,7 @@ function calibrate_hf_qwen3_activations(
     reader = open_safetensors_reader(model_dir)
     _qwen3_validate_tensor_names(model, Set(String.(collect(keys(reader)))))
     tensors = _StreamedTensors(reader)
-    x = BFloat16.(_read_embedding_rows(
+    x = _bf16_storage(_read_embedding_rows(
         reader,
         "model.embed_tokens.weight",
         token_matrix,
@@ -603,7 +603,7 @@ function calibrate_hf_qwen3_activations(
         GC.gc(false)
     end
 
-    final_scale = BFloat16.(reshape(_expect_tensor(
+    final_scale = _bf16_storage(reshape(_expect_tensor(
         tensors,
         "model.norm.weight",
         (model.d_model,),
@@ -972,7 +972,7 @@ end
 _dequantize_bf16(weight::AbstractMatrix) = weight
 
 function _dequantize_bf16(weight::Int8ChannelWeight)
-    return BFloat16.(_bf16a_f32(weight.q) .* reshape(weight.scale, :, 1))
+    return _bf16_storage_cast(weight.q).(_bf16a_f32(weight.q) .* reshape(weight.scale, :, 1))
 end
 
 function _dequantize_bf16(weight::Int4GroupWeight)
@@ -982,10 +982,11 @@ function _dequantize_bf16(weight::Int4GroupWeight)
     # into a single broadcast so no full-width Float32 intermediate exists.
     packed_group_index = ((2 .* (1:(weight.in_dim ÷ 2)) .- 2) .÷ weight.group) .+ 1
     scale_half = weight.scale[:, packed_group_index]
-    low = BFloat16.((
+    cast = _bf16_storage_cast(weight.packed)
+    low = cast.((
         _bf16a_f32(weight.packed .% UInt8(16)) .- 8.0f0
     ) .* scale_half)
-    high = BFloat16.((
+    high = cast.((
         _bf16a_f32(weight.packed .÷ UInt8(16)) .- 8.0f0
     ) .* scale_half)
     stacked = cat(
@@ -1060,7 +1061,7 @@ function _quantize_linear(
             "activation statistics were provided for non-activation calibration",
         ))
     end
-    spec.scheme === :bf16 && return BFloat16.(weight)
+    spec.scheme === :bf16 && return _bf16_storage(weight)
     spec.scheme === :int8 && return _quantize_int8_channel(weight)
     spec.scheme === :int4 && return _quantize_int4_group(
         weight;
@@ -1200,7 +1201,7 @@ function load_hf_qwen3_quantized(
         "model.embed_tokens.weight",
         (model.vocab_size, model.d_model),
     )
-    token_embedding = (; weight=BFloat16.(permutedims(embedding_hf, (2, 1))))
+    token_embedding = (; weight=_bf16_storage(permutedims(embedding_hf, (2, 1))))
     embedding_hf = nothing
     GC.gc(false)
 
@@ -1230,7 +1231,7 @@ function load_hf_qwen3_quantized(
     block_values = Vector{Any}(undef, model.num_layers)
     for index in 1:model.num_layers
         prefix = "model.layers.$(index - 1)"
-        norm_scale(name, dims) = BFloat16.(reshape(
+        norm_scale(name, dims) = _bf16_storage(reshape(
             _expect_tensor(tensors, "$prefix.$name", (dims,)),
             ntuple(i -> i == 1 ? dims : 1, 3)...,
         ))
@@ -1241,10 +1242,10 @@ function load_hf_qwen3_quantized(
                 k_proj=_quantized_projection(prefix, "self_attn.k_proj.weight", (kv_dim, d_model), index, :k_proj),
                 v_proj=_quantized_projection(prefix, "self_attn.v_proj.weight", (kv_dim, d_model), index, :v_proj),
                 o_proj=_quantized_projection(prefix, "self_attn.o_proj.weight", (d_model, q_dim), index, :o_proj),
-                q_norm=(; scale=BFloat16.(_expect_tensor(
+                q_norm=(; scale=_bf16_storage(_expect_tensor(
                     tensors, "$prefix.self_attn.q_norm.weight", (model.head_dim,),
                 ))),
-                k_norm=(; scale=BFloat16.(_expect_tensor(
+                k_norm=(; scale=_bf16_storage(_expect_tensor(
                     tensors, "$prefix.self_attn.k_norm.weight", (model.head_dim,),
                 ))),
             ),
@@ -1259,7 +1260,7 @@ function load_hf_qwen3_quantized(
     block_names = Tuple(Symbol("layer_$layer") for layer in 1:model.num_layers)
     blocks = NamedTuple{block_names}(Tuple(block_values))
 
-    final_norm = (; scale=BFloat16.(reshape(_expect_tensor(
+    final_norm = (; scale=_bf16_storage(reshape(_expect_tensor(
         tensors,
         "model.norm.weight",
         (model.d_model,),

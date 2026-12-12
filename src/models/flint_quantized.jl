@@ -30,7 +30,7 @@ _flint_weight_shape(weight::AbstractArray) = size(weight)
 _flint_weight_shape(weight::Int8ChannelWeight) = size(weight.q)
 _flint_weight_shape(weight::Int4GroupWeight) = (size(weight.packed, 1), weight.in_dim)
 _flint_weight_shape(weight::NVFP4Weight) = (size(weight.packed, 1), weight.in_dim)
-_flint_weight_shape(weight::AbstractNativeNVFP4Weight) = size(nvfp4_weight(weight))
+_flint_weight_shape(weight::AbstractNativeNVFP4Weight) = size(weight)
 
 _flint_weight_to_device(device, weight::AbstractArray) = device(weight)
 _flint_weight_to_device(device, weight::Int8ChannelWeight) = Int8ChannelWeight(

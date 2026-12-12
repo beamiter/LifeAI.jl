@@ -72,12 +72,12 @@ export HFFlintTokenizer, load_hf_flint_tokenizer, apply_flint_chat_template
 export parse_flint_response
 export FlintKVCache, reset_flint_cache!, hf_flint_forward, flint_topk_routing
 export generate_flint_tokens, generate_flint
-export quantize_flint_parameters, load_hf_flint_quantized, is_hf_flint_nvfp4, load_hf_flint_nvfp4
+export quantize_flint_parameters, load_hf_flint_quantized, is_hf_flint_nvfp4, load_hf_flint_nvfp4, load_hf_flint_native_nvfp4
 export NVFP4Weight, NVFP4_BLOCK_SIZE, quantize_nvfp4, dequantize_nvfp4
 export AbstractNativeNVFP4Weight, prepare_nvfp4_gemm, native_nvfp4_gemm
 export native_nvfp4_gemm_multi
 export nvfp4_weight, native_nvfp4_stats, native_nvfp4_supported
-export prepare_flint_nvfp4, flint_native_fp4_stats
+export prepare_flint_nvfp4, prepare_flint_device_routing, flint_native_fp4_stats
 export FLINT_QUANTIZED_FORMAT_VERSION, save_flint_quantized, load_flint_quantized
 export GPTModel, TiedOutputProjection, gpt_config
 export Qwen3DenseSpec, qwen3_dense_specs, qwen3_dense_spec

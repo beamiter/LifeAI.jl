@@ -258,6 +258,38 @@ These six alternating pairs per shape ran separately from the earlier comparison
 
 The archive at `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-gate.NLGlW2AF/` contains the frozen runner, validator, full logits and timing data. The [workspace regression](../test/test_flint_decode_workspace.jl) checks coefficient and output addresses, the 256 × 2,048 projection against ordinary matrix multiplication, nonfinite rejection, task isolation and retention of results without a workspace.
 
+### Grouped SM120 expert decode
+
+On the DSW RTX PRO 5000 72GB, the single-token path now computes the six routed experts and one shared expert with two FP4 projection launches per sparse layer. The first launch evaluates 14 gate and up projections. The second evaluates seven down projections, with the original independent quantizers and scales. All 47 sparse layers use the same prepared packed weights as prefill. No copy of the selected expert weights is needed.
+
+The [CUDA.jl implementation](../ext/flint_sm120.jl) uses the SM120a block-scaled FP4 instruction. Each warp visits consecutive groups of 64 input elements and produces 16 output rows. Each projection applies its own Float32 alpha after the last accumulation. See the [NVIDIA PTX ISA reference](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html) for the m16n8k64 fragment mapping and block scale selectors. The fast path requires SM120, CUDA compiler 12.8 or later, a 2,048-element input, six 512-element expert activations and one 1,024-element shared activation. Other geometries keep the cuBLASLt path.
+
+The paired benchmark kept one resident model, alternated first mode for six pairs per shape and gave each mode its own warmup and fresh caches. Only the projection dispatch changed. Normalization, routing, activation packing, merge, prefill and sampling were shared. All 24 pairs decoded faster. All 132 full-vocabulary logit vectors were bitwise identical and seven greedy generations matched. [Trials, trace and hashes](../benchmark_results/flint_1_1_decode/grouped.json)
+
+| Prompt tokens | Decode before → after (tokens/s) | Throughput change | Prefill + 32 steps before → after (s) |
+| ---: | ---: | ---: | ---: |
+| 128 | 51.05 → 73.88 | +44.7% | 0.996 → 0.803 |
+| 1,024 | 46.99 → 72.84 | +55.0% | 1.314 → 1.093 |
+| 4,096 | 45.35 → 71.06 | +56.7% | 1.944 → 1.703 |
+| 8,192 | 43.08 → 67.59 | +56.9% | 3.852 → 3.833 |
+
+At 8,192 tokens prefill varied considerably on this shared host. Its median rose by 8.4% despite identical prefill code. Total time improved in only three of six pairs at that size. The decode result is the more consistent measurement.
+
+At forced step five after 128 prompt tokens, CUPTI recorded 1,934 → 1,041 kernel launches. Individual cuBLASLt FP4 GEMMs fell from 1,190 to 203 and the trace added 47 grouped gate/up kernels and 47 grouped down kernels. That covers the same 1,190 logical projections. The counters `native_calls` and `grouped_calls` in `flint_native_fp4_stats` count logical projections, with the latter a subset of the former. The 23 pool allocations and 47 device-to-host routing copies were unchanged.
+
+The Julia opt-out is `prepare_flint_nvfp4(bundle; grouped_decode=false)`. The CLI and HTTP worker accept `--grouped-decode off` to force the individual path. Their default is `auto`. The server's `grouped_fp4_calls_delta` counts grouped projections for that request.
+
+With the pinned checkpoint and six-repeat fixture, run these commands in the DSW project. The result directory must have no existing `before` or `after` subdirectories.
+
+```bash
+"$LIFEAI_JULIA" --startup-file=no --compiled-modules=existing --heap-size-hint=1200M -O1 \
+  --threads=1,0 --project=. scripts/benchmark_flint_grouped_decode.jl "$MODEL_DIR" fixture.json grouped
+python3 scripts/compare_flint_decode.py fixture.json grouped/before grouped/after > grouped/comparison.json
+"$LIFEAI_JULIA" --startup-file=no -O1 --project=. test/test_flint_sm120.jl
+```
+
+The DSW archive `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-grouped.GCt9dLBd/` holds the fixture, source snapshot, full logits, device traces, logs and the validator that checks the earlier gate archive.
+
 ## Preparing a quantized checkpoint from floating-point weights
 
 After obtaining the original checkpoint on a filesystem with enough space:
@@ -379,3 +411,180 @@ serves Qwen3-8B and Flint through one endpoint. Model switching
 waits for the previous worker to exit before starting another GPU process.
 The deployed controller is
 `/jfs/application/user/bgl/deployments/lifeai_console/control.py`.
+
+### Device routing for SM120 decode
+
+The optional `--routing device` mode keeps top-six selection and expert dispatch on the GPU for single-token forwards. The default is `--routing host`. Both use grouped projections on the supported SM120 geometry. A 256-way Float32 gate, six routed experts of width 512, a shared expert of width 1,024 and a hidden width of 2,048 are required. Multi-token prefill retains the host router.
+
+Use `prepare_flint_device_routing(native)` to add an address table to an existing native bundle, or use `prepare_flint_nvfp4(raw; device_routing=true)`. The new map owns the underlying packed allocations. Keep the weights open and unchanged during inference. A plain `copy(routed.parameters)` uses host routing. Portable export writes tensor payloads and excludes device addresses.
+
+The [CUDA implementation](../ext/flint_device_routing.jl) matches Julia's Float32 sigmoid, resolves ties by lower expert ID, normalizes in selection order and merges in expert order. It checks all selected IDs in one readback before the caller can commit a KV update. A nonfinite gate sets an error sentinel. A failed forward leaves the logical KV history available for retry. The [tests](../test/test_flint_device_routing.jl) cover underflow, saturated scores, concurrent streams, closed weights and cache recovery.
+
+In the paired run on DSW both paths shared a single set of weights. Six pairs per length alternated the first mode after one warmup per mode. The fifth forced step at 128 input tokens showed 47 → 1 device-to-host transfers, 48,128 → 1,128 bytes and 95 → 3 stream synchronizations. The tradeoff was 1,041 → 1,088 `cuLaunchKernelEx` calls and 23 → 26 pool allocations. Both sides executed 1,190 logical FP4 projections. All 132 vocabulary vectors agreed bitwise and seven greedy generations matched the earlier grouped archive. [Trials and traces](../benchmark_results/flint_1_1_decode/device-routing.json)
+
+| Prompt tokens | Host → device (tokens/s) | Throughput change | Faster decode pairs | Median prefill + 32 steps (s) |
+| ---: | ---: | ---: | ---: | ---: |
+| 128 | 76.53 → 101.06 | +32.1% | 6/6 | 0.789 → 0.686 |
+| 1,024 | 71.57 → 100.41 | +40.3% | 6/6 | 1.053 → 0.931 |
+| 4,096 | 68.42 → 93.70 | +36.9% | 6/6 | 1.678 → 1.557 |
+| 8,192 | 66.94 → 83.64 | +24.9% | 5/6 | 3.487 → 3.400 |
+
+The 8K device run includes one slow 0.961 s decode versus 0.450 s on the host. The total time at that size improved in three of six pairs. The table uses all samples and takes the median of each trial's summed phases. The measured throughput covers forced decode and excludes HTTP, tokenization and sampling.
+
+```sh
+julia --startup-file=no --compiled-modules=existing --heap-size-hint=1200M -O1 \
+  --threads=1,0 --project=. scripts/benchmark_flint_grouped_decode.jl "$MODEL_DIR" fixture.json routed routing
+python3 scripts/compare_flint_decode.py fixture.json routed/before routed/after > routed/comparison.json
+```
+
+The DSW archive `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-device-route.IABz9qac/` contains the fixture, frozen sources, full logits, raw traces, tests and historical comparison.
+
+### Single-copy native NVFP4 import
+
+The Julia entry point `load_hf_flint_native_nvfp4(path; device_routing=true)` reads a ModelOpt checkpoint straight into native projection storage. It defaults to BF16 floating weights and token activation scaling. The Float32 gate and attention sink tensors retain their original precision. Native FP4 projection storage remains independent of the router choice.
+
+Use `--portable-device reconstruct` on the CLI or worker to load a packed checkpoint this way. The scripts keep their existing Float32 default. Use `--float-dtype bf16` for the measured configuration. A saved artifact specifies its own floating type. For a portable bundle already on CUDA, `prepare_flint_nvfp4(raw; portable_device=:reconstruct)` retains only the prepared weight layout. The original bundle continues to own its allocations as long as the caller keeps it.
+
+The [loader and inverse conversion](../ext/flint_nvfp4_compact.jl) reuse the contiguous ModelOpt rows, pad only irregular shapes, and swizzle block scales before upload. The unused bytes in the final partially used block are preserved. `nvfp4_weight(w)` creates a fresh CPU matrix pair by reversing padding, transposition and the scale permutation for one projection. `save_flint_quantized` applies this operation one tensor at a time. Shape queries, accounting and inference use the stored dimensions and scalar directly.
+
+| DSW measurement | Result |
+| --- | ---: |
+| Resident GPU memory after load, two layouts → one | 43,414 → 22,192 MiB (−48.9%) |
+| Native prepared projection payload | 22,192,275,456 bytes |
+| Extra portable projection payload, host and GPU | 0 bytes |
+| Projection exports checked against safetensors | 36,440 / 36,440 |
+| Floating tensors checked at the requested type | 294 / 294 |
+| Logical payload checked, including global scales | 22,906,414,048 bytes |
+
+Resident memory was sampled after garbage collection and pool reclamation, ahead of inference. It excludes later KV growth and prefill workspace peaks. The direct import and earlier dual-layout run used the same DSW GPU, revision, Julia, CUDA.jl, BF16 storage, activation scaling and device routing. The four input lengths matched all 132 vocabulary vectors bitwise. Seven greedy generations also matched. The loopback worker generated 256 tokens in both streaming and ordinary mode. Both returned the same 1,122 UTF-8 bytes and reported the same logical projection counts. The small [GPU tests](../test/test_nvfp4_compact.jl) also check irregular shapes and complete artifact save/load. [Full model verification](../benchmark_results/flint_1_1_decode/compact.json)
+
+```sh
+julia --project=. scripts/run_flint_server.jl "$MODEL_DIR" --model-id RecursiveSI/flint-v1.1 \
+  --portable-device reconstruct --float-dtype bf16 --activation-scaling token --routing device
+```
+
+To repeat verification after the device routing benchmark, use the same fixture and its completed `routed/after` directory. The verifier uses an ephemeral loopback listener and closes it after testing.
+
+```sh
+julia --startup-file=no --compiled-modules=existing --heap-size-hint=1200M -O1 \
+  --threads=1,0 --project=. scripts/verify_flint_compact.jl "$MODEL_DIR" fixture.json routed/after compact
+```
+
+The full DSW run is under `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-compact.hnSDGPoC/`.
+
+### Bounded checkpoint staging
+
+The compact native loader reads large floating matrices in whole rows, transposes 32 by 32 tiles on the GPU and pads FP4 matrices in 128-row groups. The default payload buffer target is 8 MiB. Adjust `staging_bytes` in `load_hf_flint_native_nvfp4` to test another target. A complete row or a complete 128-row FP4 block group is the minimum unit. Scales and any required conversion storage are additional.
+
+On the official checkpoint the only tensor payloads larger than 8 MiB were the 586.5 MiB embedding, 146.625 MiB output head and 18.328125 MiB block scales. The [independent storage check](../scripts/verify_flint_streaming.jl) hashes the original file chunks and the values read back from the GPU. It inverts the scale layout with a five-dimensional permutation. All four hashes, including the output head's global scale, matched for 787,955,716 bytes. A separate Python reader reproduced the same hashes. The process RSS high-water mark rose from 2,518,196,224 to 2,590,982,144 bytes during this isolated import. It measures the change in the process high-water mark across just these four tensors. [Verification record](../benchmark_results/flint_1_1_decode/staging.json)
+
+```sh
+julia -O1 --project=. scripts/verify_flint_streaming.jl "$MODEL_DIR" staging.json
+```
+
+### Request-local CUDA graphs
+
+The opt-in `cuda_graph=true` mode of `generate_flint_tokens` uses a private CUDA graph after prefill. It requires native SM120 device routing, BF16 normalization weights and the supported Flint dimensions. Use `--cuda-graph on --routing device --float-dtype bf16` with the CLI or loopback worker. The default is off.
+
+The [graph](../ext/flint_decode_graph.jl) keeps the token ID and position in a small device buffer. The first input token warms all kernels and captures a graph, and subsequent inputs replay it. Each replay recomputes the live split-K count and sliding KV offsets. The caller checks all routes before advancing the session position. The result buffer belongs to the request and is sampled before its next use. The [GPU tests](../test/test_flint_decode_graph.jl) check KV contents, cache wrapping, changes in attention tiling through 16K, invalid routes, owner checks and cancellation.
+
+The first complete paired experiment used a 700 MiB Julia heap hint to limit host pressure on a shared DSW. Both paths used compact storage and device routing. The 32-step decode timer includes allocation, the initial decode, capture and instantiation. Replay-only rates in the JSON exclude that first step. The reference and graph produced bitwise-identical logits for 132 full-vocabulary vectors and identical token IDs and text in all seven greedy cases. The 4K regression and the slow loading at this heap setting make the heap hint essential context for these numbers. [All trials](../benchmark_results/flint_1_1_decode/graph-700.json)
+
+| Prompt tokens | Eager → graph (tokens/s) | Faster decode pairs | Prefill + 32 steps (s) |
+| ---: | ---: | ---: | ---: |
+| 128 | 31.93 → 85.41 | 6/6 | 1.366 → 0.738 |
+| 1,024 | 27.14 → 83.18 | 6/6 | 3.065 → 2.382 |
+| 4,096 | 76.84 → 72.78 | 1/6 | 7.853 → 7.929 |
+| 8,192 | 28.96 → 65.43 | 6/6 | 18.178 → 17.517 |
+
+On the fifth forced step following the 128-token prompt, the graph had one `cuGraphLaunch`, zero direct `cuLaunchKernelEx` calls and zero memory pool allocations. Eager execution used 1,088 direct launches and 26 pool allocations. Both traces contained all 47 device routes and expert packs, 203 ungrouped FP4 projections, 47 grouped gate/up and 47 grouped down kernels. Both read back 1,128 bytes. The number of GPU events changed only from 1,188 to 1,185.
+
+```sh
+julia --startup-file=no --compiled-modules=existing --heap-size-hint=700M -O1 \\
+  --threads=1,0 --project=. scripts/benchmark_flint_grouped_decode.jl "$MODEL_DIR" fixture.json graph-700 graph
+python3 scripts/compare_flint_decode.py fixture.json graph-700/before graph-700/after
+```
+
+The first complete DSW archive is `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-staging.pQIEzFTf/`. Two earlier processes were killed before the first measured pair. Their logs remain in the separate `flint-v1.1-graph.z55g7E5z` directory. The staging archive used a single process for the storage audit followed by the paired run.
+
+### Reusing host buffers across projections
+
+Direct native loading uses one set of CPU byte vectors for payloads, block scales, padded rows and swizzled scales. They grow to fit the largest tile seen during that import. Each upload finishes before the next read touches the same bytes. Different loads have separate buffers. Prepared weights retain only their own GPU allocations. [Layout and staging tests](../test/test_nvfp4_streaming.jl) cover uneven dimensions, separate shards, truncation, invalid scales, both activation modes and overwriting the scratch after each weight.
+
+The [import comparison](../benchmark_results/flint_1_1_decode/import.json) on the DSW GPU reads all three projections for every fourth routed expert in the first sparse layer, plus the shared expert, in physical file order. Both modes produced the same 116,785,152 bytes of prepared payloads and scales across 195 projections. The digest also covers their global scales. Six timed pairs alternated the first mode after warming both.
+
+| Median per 195 projections | Fresh buffers | Reused buffers |
+| --- | ---: | ---: |
+| Julia heap allocations | 130,431,392 bytes | 2,616,656 bytes |
+| GC time | 7.34 ms | 0.00 ms |
+| Elapsed time | 199.51 ms | 183.11 ms |
+
+Allocated bytes fell by 98.0%. Reuse was faster in only three of six pairs. These timings include file reads and transfers on a shared machine. They cannot establish a consistent full-checkpoint loading speedup.
+
+```sh
+julia -O1 --startup-file=no --compiled-modules=existing --heap-size-hint=1200M \\
+  --threads=1,0 --project=. scripts/benchmark_flint_native_import.jl "$MODEL_DIR" import.json
+```
+
+### CUDA graph comparison at the standard heap setting
+
+A second round used the 1,200 MiB Julia heap hint from the earlier grouped and device-routing experiments. Host staging buffers were reused for import. Each comparison shared one resident model across both modes. The [paired timing report](../benchmark_results/flint_1_1_decode/graph.json) matches all 132 full-vocabulary vectors and seven greedy generations in the earlier device-routing run. Its four lengths show **no consistent benefit from CUDA graphs on a 32-step request**. Eager execution remains the default.
+
+| Prompt tokens | Eager → graph (tokens/s) | Graph setup + first step (ms) | Faster graph decode pairs |
+| ---: | ---: | ---: | ---: |
+| 128 | 85.33 → 82.29 | 18.68 | 1/6 |
+| 1,024 | 86.69 → 83.35 | 18.02 | 1/6 |
+| 4,096 | 77.99 → 75.67 | 21.19 | 0/6 |
+| 8,192 | 65.78 → 65.36 | 21.59 | 2/6 |
+
+The shared machine ran out of host memory during the final trace, after both timing files, all logits and both sets of greedy outputs had been saved. A fresh Julia process with the same sources and flags repeated both traces. It first verified all 33 vocabulary vectors at 128 prompt tokens in each mode. The traces showed 21,245 → 535 host CUDA events, 1,188 → 1,185 GPU events and 26 → 0 pool allocations. These traces describe the submitted work. All reported latencies come from the original unprofiled timed pairs.
+
+The [generation benchmark](../benchmark_results/flint_1_1_decode/generation.json) measured a 34-token Chinese prompt with fresh caches, identical seeds and alternating request order. It disabled EOS stopping for fixed-length measurements. Each mode had a warmup at each length. Token sequences matched on every repeat, including sampling at temperature 0.7. The timer includes prefill, graph construction, sampling and callbacks.
+
+| Generated | Temperature | Median request, eager → graph | Faster graph requests |
+| ---: | ---: | ---: | ---: |
+| 32 | 0 | 497.45 → 495.94 ms | 2/6 |
+| 256 | 0 | 3.144 → 3.050 s | 6/6 |
+| 1,024 | 0 | 12.440 → 12.048 s | 4/4 |
+| 128 | 0.7 | 2.271 → 2.218 s | 2/2 |
+
+For these greedy generations, the graph shortened the median end-to-end time by 3.0% at 256 tokens and 3.1% at 1,024. The sampling case has just two pairs. The four loopback checks used a different 20-token prompt with normal EOS handling. Both streaming and non-streaming responses in both modes matched the original 256-token, 1,122-byte response. A failed or cancelled request never passes a graph session to another client.
+
+```sh
+julia --startup-file=no --compiled-modules=existing --heap-size-hint=1200M -O1 \\
+  --threads=1,0 --project=. scripts/benchmark_flint_grouped_decode.jl "$MODEL_DIR" fixture.json graph graph
+python3 scripts/compare_flint_decode.py fixture.json graph/before graph/after
+julia --startup-file=no --compiled-modules=existing --heap-size-hint=1200M -O1 \\
+  --threads=1,0 --project=. scripts/benchmark_flint_graph_generation.jl "$MODEL_DIR" generation
+```
+
+The DSW archive at `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-reuse.XA1uenOa/` preserves the timing files, the first partial trace, both recaptured traces, their logit checks and the command logs. The verified regression groups contain 37,279 CUDA checks and 18,861 CPU checks. Earlier interrupted groups do not count toward those totals.
+
+### Parallel split-K for one query
+
+The [single-token kernel](../ext/flint_single_attention.jl) handles 128-channel heads with four KV heads and either four or 32 query heads. It computes the scores for up to four groups of 32 keys in parallel. The maxima of preceding groups determine each group's rescaling factor. The kernel combines the probability sums and value vectors in their original order, including the last partial group. The same computation repeats within partitions longer than 128 keys. The original split-K implementation handles other geometries. Multi-token prefill is unchanged.
+
+There were 87 exact checks of the Float32 partials, covering empty groups, shifted starts, ties, large scores, small scores and a full 262,144 keys. The [device timings](../benchmark_results/flint_1_1_decode/attention-kernel.json) use 24 launches per captured graph and 12 pairs at each of 16 lengths. The new kernel was faster in all 192 pairs. At 133 keys the median fell from 19.240 to 5.513 μs. At 262,144 keys it fell from 4.239 to 1.855 ms. Those numbers measure only the partition computation, before the sink and partition merge.
+
+The [full-model comparison](../benchmark_results/flint_1_1_decode/attention.json) used one compact checkpoint with device routing, token activation scaling and eager execution. It changed only the single-query partials kernel using a task-scoped switch. Each mode had a warmup, followed by six alternating pairs per prompt length. All 24 pairs decoded faster. Each of the 132 full-vocabulary vectors matched bitwise, and seven greedy sequences matched the earlier device-routing run.
+
+| Input tokens | Decode rate before → after (tokens/s) | Throughput change | Median prefill + 32 steps (s) |
+| ---: | ---: | ---: | ---: |
+| 128 | 86.49 → 118.20 | +36.7% | 0.738 → 0.636 |
+| 1,024 | 85.82 → 118.33 | +37.9% | 1.008 → 0.912 |
+| 4,096 | 78.20 → 113.02 | +44.5% | 1.647 → 1.518 |
+| 8,192 | 66.97 → 104.78 | +56.5% | 3.372 → 3.213 |
+
+A separate process repeated the first 33 logit vectors for each mode and matched the saved hashes before tracing. All 49 partial kernels changed, while all 49 attention merges, 47 sparse routers and 1,190 logical FP4 projections remained. The timing files precede profiling and are bound to the traces by SHA-256. The complete DSW run is under `/jfs/application/user/bgl/models/lifeai-oracles/flint-v1.1-single-attn.eGAABizk/`.
+
+```sh
+julia -O1 --project=. scripts/benchmark_flint_single_attention.jl attention-kernel.json
+for phase in measure profile; do
+  julia --startup-file=no --compiled-modules=existing --heap-size-hint=1200M -O1 \\
+    --threads=1,0 --project=. scripts/benchmark_flint_grouped_decode.jl \\
+    "$MODEL_DIR" fixture.json attention attention "$phase"
+done
+python3 scripts/compare_flint_decode.py fixture.json attention/before attention/after
+```
+
+The optional final argument also accepts `all`, the default. The two-phase form lets a profiling process resume from complete measurements, even if a previous profiling attempt stopped early. Profiling refuses to replace existing final traces. Archive them before repeating that phase.

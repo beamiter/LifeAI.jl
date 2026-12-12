@@ -29,12 +29,23 @@ jobs:
         with:
           delete-old-caches: "false"
       - name: Instantiate the locked environment and test
+        env:
+          LIFEAI_TEST_PROGRESS: "true"
+          OPENBLAS_NUM_THREADS: "1"
+          JULIA_NUM_PRECOMPILE_TASKS: "2"
         run: |
           set -euo pipefail
           test -f Manifest.toml
-          julia --startup-file=no --project=. \
-            -e 'using Pkg; Pkg.test(; allow_reresolve=false)' \
-            2>&1 | tee week05-test.log
+          # LLVM 18 may abort on vector BF16 conversions on some x86 runners.
+          # Restrict that single CPU feature for third-party broadcasts too.
+          julia --startup-file=no --project=. -e '
+            using Pkg
+            args = Sys.ARCH === :x86_64 && Base.libllvm_version.major == 18 ?
+              `-Cnative,-avx512bf16` : ``
+            Pkg.test(; allow_reresolve=false, julia_args=args)
+          ' 2>&1 | tee week05-test.log
+          julia --startup-file=no --project=. -O2 --cpu-target=native \
+            test/support/bf16_native_smoke.jl 2>&1 | tee -a week05-test.log
           git diff --exit-code -- Project.toml Manifest.toml
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         if: always()

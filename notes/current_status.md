@@ -4,6 +4,40 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-13 G1 动作与接触
+
+固定模型后，在三种地形、12 个新种子的 6,616 次有效转移上，只用当前和上一步记录动作的核岭回归将接触 Brier 从 0.0271 降至 0.0163，垂直力 MAE 从 19.09 降至 9.17 N。对照为双动作线性回归。延迟一步时误差升至 33.49 N。此结果依赖记录的反馈动作。[复现与窗口统计](g1_rollout.md#从记录动作估计双脚接触和垂直力)
+
+## 2026-12-12 Flint 1.1 单查询分块注意力
+
+DSW 上的 24 对解码计时全部缩短。128、1K、4K、8K 输入时中位吞吐分别达到 118.20、118.33、113.02、104.78 token/s。132 个完整词表向量逐位一致，7 组贪心生成相同。8K 预填充占总耗时的大部分，整次请求耗时缩短约 4.7%。[方法与复现](flint_dsw.md#parallel-split-k-for-one-query) · [逐次计时](../benchmark_results/flint_1_1_decode/attention.json)
+
+## 2026-12-12 Flint 1.1 图重放与长生成
+
+在 1,200 MiB Julia 堆提示下，图重放仅在 24 对短请求中的 4 对解码更快，默认仍用常规执行。34 token 中文提示的固定长度贪心生成中，256 和 1,024 token 的请求总耗时中位数分别缩短 3.0% 和 3.1%。两种模式在流式与非流式 HTTP 中输出相同的 1,122 字节。四档短请求共核对 132 个完整词表向量和 7 组贪心生成。[计时和跟踪来源](flint_dsw.md#cuda-graph-comparison-at-the-standard-heap-setting) · [逐轮生成数据](../benchmark_results/flint_1_1_decode/generation.json)
+
+## 2026-12-12 G1 行走轨迹的 32 步预测
+
+只用训练回合的递推状态修正运动模型，在六个留出回合的 962 个滚动窗口上，32 步骨盆位置均方根误差从 47.31 mm 降至 28.49 mm，接触漏报从 465 次降至 179 次。33 个不重叠窗口也有改善。仅用记录动作的线性回归仍能更准确地估计接触和力。这是离线预测评测。[实验和限制](g1_rollout.md#接触垂直受力与状态漂移) · [逐项结果](../benchmark_results/g1_mujoco_rollout/tgi-contact-motion.json)
+
+固定模型后，另用 6 个新种子生成 18 个仿真回合。独立复核 17,274 个离线预测终点。90 个不重叠的 32 步窗口上，骨盆位置误差从 55.01 mm 降至 28.04 mm，关节角误差从 0.1817 rad 降至 0.0777 rad。单步骨盆位置误差增加 0.67%。[新种子复验](g1_rollout.md#固定模型后的新种子复验)
+
+## 2026-12-12 x86 CPU 上的 BF16 量化与导入
+
+DSW 复现了 Julia 1.12.6 / LLVM 18 在默认优化级别下生成 BF16 向量指令失败的问题。修复覆盖量化、反量化、safetensors 导入和 Qwen3 的 RoPE 表。两种 CPU 特性配置各有 1,507,328 个位模式与标量结果一致。原生 `-O2` 专项通过 381 项，独立检查通过 10 项。[复现、实现范围与 CI 配置](cpu_bf16.md)
+
+## 2026-12-12 Flint 1.1 单份 NVFP4 权重加载
+
+DSW 的原生加载器可直接读取 ModelOpt 权重。使用 `--portable-device reconstruct`，同配置进程在推理前的常驻显存从 43,414 MiB 降至 22,192 MiB，减少 48.9%。导出时逐个恢复投影，36,440 个投影和 294 个浮点张量与源文件一致。132 个完整词表向量和 7 组贪心生成均一致。流式和非流式 HTTP 各生成 256 个 token，文本逐字节相同。[使用方法](flint_dsw.md#single-copy-native-nvfp4-import) · [全量校验](../benchmark_results/flint_1_1_decode/compact.json)
+
+## 2026-12-12 Flint 1.1 显卡路由
+
+在同一份分组权重上用 `--routing device` 切换单 token 路由。DSW 实测每步从 GPU 回传 1 次、1,128 字节，原路径为 47 次、48,128 字节。四档解码中位吞吐为 83.64–101.06 token/s。24 对中 23 对解码更快，8K 有一对明显变慢，端到端中位耗时仅下降 2.5%。132 个完整词表向量逐位一致，7 组贪心生成相同。保留主机路由为默认设置。[使用与复现](flint_dsw.md#device-routing-for-sm120-decode) · [全部记录](../benchmark_results/flint_1_1_decode/device-routing.json)
+
+## 2026-12-12 Flint 1.1 SM120 分组专家解码
+
+Blackwell 上每层的 14 个门控和上投影合并为一次启动，7 个下投影合并为另一次。单步内核启动从 1,934 次降至 1,041 次。24 组交替对照的解码耗时均缩短，四档解码吞吐中位数提高 44.7%–56.9%。8K 预填充波动较大，总耗时中位数仅缩短 0.5%。132 个完整词表向量逐位一致，7 组贪心输出相同。[实现与复现](flint_dsw.md#grouped-sm120-expert-decode) · [逐次记录](../benchmark_results/flint_1_1_decode/grouped.json)
+
 ## 2026-12-12 Flint 1.1 路由和专家合并缓冲区
 
 47 个稀疏层在一次前向中复用 cuBLAS 系数、路由分数和专家输出。DSW Blackwell 单步内存池分配从 208 次降至 23 次，主机到 GPU 的复制从 94 次降到 1 次。GPU 到主机的复制仍有 47 次。四档解码吞吐中位数变化为 −0.16% 至 +1.98%，132 个完整词表向量逐位一致，7 组贪心输出相同。[实现和边界](flint_dsw.md#single-token-router-and-expert-merge-buffers) · [逐次报告](../benchmark_results/flint_1_1_decode/gate.json)

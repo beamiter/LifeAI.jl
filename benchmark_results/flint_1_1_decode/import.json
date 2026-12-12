@@ -1,0 +1,102 @@
+{
+    "schema": "flint-import-buffers-v1",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "revision": "cfe46781e18094d2cd010f043dafb67c280e6ff1",
+    "projections": 195,
+    "names_sha256": "b13a3024005a3549aa4aeef14a62747f627269a7e7b502c3c302cd85dc331a00",
+    "prepared_bytes": 116785152,
+    "prepared_sha256": "b2bf86e34709efb51f6272ca4e5fbc47b33542ece4a4536d841000975c266e27",
+    "summary": {
+        "reuse": {
+            "median_s": 0.183107617,
+            "median_gc_s": 0,
+            "median_julia_allocated_bytes": 2616656
+        },
+        "fresh": {
+            "median_s": 0.199505634,
+            "median_gc_s": 0.0073373050000000006,
+            "median_julia_allocated_bytes": 130431392
+        }
+    },
+    "trials": {
+        "reuse": [
+            {
+                "position": 2,
+                "seconds": 0.249786612,
+                "gc_s": 0,
+                "julia_allocated_bytes": 2616512
+            },
+            {
+                "position": 1,
+                "seconds": 0.183342738,
+                "gc_s": 0,
+                "julia_allocated_bytes": 2616800
+            },
+            {
+                "position": 2,
+                "seconds": 0.182872496,
+                "gc_s": 0,
+                "julia_allocated_bytes": 2601920
+            },
+            {
+                "position": 1,
+                "seconds": 0.920032911,
+                "gc_s": 0,
+                "julia_allocated_bytes": 2519152
+            },
+            {
+                "position": 2,
+                "seconds": 0.182119452,
+                "gc_s": 0,
+                "julia_allocated_bytes": 2620368
+            },
+            {
+                "position": 1,
+                "seconds": 0.171193777,
+                "gc_s": 0,
+                "julia_allocated_bytes": 2623024
+            }
+        ],
+        "fresh": [
+            {
+                "position": 1,
+                "seconds": 0.206066301,
+                "gc_s": 0.008321404,
+                "julia_allocated_bytes": 130395784
+            },
+            {
+                "position": 2,
+                "seconds": 0.205579429,
+                "gc_s": 0.009166879,
+                "julia_allocated_bytes": 130431224
+            },
+            {
+                "position": 1,
+                "seconds": 0.181943552,
+                "gc_s": 0.006082275,
+                "julia_allocated_bytes": 130438360
+            },
+            {
+                "position": 2,
+                "seconds": 0.786893801,
+                "gc_s": 0.006423637,
+                "julia_allocated_bytes": 130360056
+            },
+            {
+                "position": 1,
+                "seconds": 0.188506039,
+                "gc_s": 0.008250973,
+                "julia_allocated_bytes": 130431560
+            },
+            {
+                "position": 2,
+                "seconds": 0.193431839,
+                "gc_s": 0.006143256,
+                "julia_allocated_bytes": 130473448
+            }
+        ]
+    },
+    "faster_reuse_pairs": 3
+}

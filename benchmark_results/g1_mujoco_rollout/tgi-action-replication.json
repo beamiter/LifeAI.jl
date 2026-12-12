@@ -1,0 +1,1671 @@
+{
+  "schema": "g1-action-comparison-v1",
+  "fit": {
+    "schema": "g1-action-fit-v1",
+    "identity": {
+      "training_sha256": "20ec06cea63404fc62242143dfd2b4d86eedd28c5dbe08acdb45de0226944adc",
+      "training_seeds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "training_transitions": 2153,
+      "xml_sha256": "91ea7d87815e4b58050fb1a707b01538794f53cae2459e921f4d85da65a48b2c",
+      "policy_sha256": "b0566b821db439518be9e6eab2907181bd18226dcd798e8f4ea703f0a988cd6f",
+      "control_dt": 0.02,
+      "joint_names": [
+        "left_hip_pitch_joint",
+        "left_hip_roll_joint",
+        "left_hip_yaw_joint",
+        "left_knee_joint",
+        "left_ankle_pitch_joint",
+        "left_ankle_roll_joint",
+        "right_hip_pitch_joint",
+        "right_hip_roll_joint",
+        "right_hip_yaw_joint",
+        "right_knee_joint",
+        "right_ankle_pitch_joint",
+        "right_ankle_roll_joint",
+        "waist_yaw_joint",
+        "waist_roll_joint",
+        "waist_pitch_joint",
+        "left_shoulder_pitch_joint",
+        "left_shoulder_roll_joint",
+        "left_shoulder_yaw_joint",
+        "left_elbow_joint",
+        "left_wrist_roll_joint",
+        "left_wrist_pitch_joint",
+        "left_wrist_yaw_joint",
+        "right_shoulder_pitch_joint",
+        "right_shoulder_roll_joint",
+        "right_shoulder_yaw_joint",
+        "right_elbow_joint",
+        "right_wrist_roll_joint",
+        "right_wrist_pitch_joint",
+        "right_wrist_yaw_joint"
+      ]
+    },
+    "checkpoint_sha256": "9a48f8cedad340d83116dd9cc51bf5ce12e49b3e79e17a11bce4ed6fe01c50bf",
+    "rule": "Minimize geometric mean of Brier and Fz MAE ratios to the first candidate, with neither error increasing. Ties go to the first candidate.",
+    "folds": [
+      {
+        "validation_seed": 0,
+        "training_seeds": [
+          1,
+          2,
+          3
+        ],
+        "training": 1533,
+        "validation": 617
+      },
+      {
+        "validation_seed": 1,
+        "training_seeds": [
+          0,
+          2,
+          3
+        ],
+        "training": 1714,
+        "validation": 436
+      },
+      {
+        "validation_seed": 2,
+        "training_seeds": [
+          0,
+          1,
+          3
+        ],
+        "training": 1554,
+        "validation": 596
+      },
+      {
+        "validation_seed": 3,
+        "training_seeds": [
+          0,
+          1,
+          2
+        ],
+        "training": 1658,
+        "validation": 492
+      }
+    ],
+    "choices": [
+      {
+        "mode": "pair",
+        "gamma": 0.0,
+        "penalty": 0.01,
+        "brier": 0.02837485601101741,
+        "force_mae_n": 20.461680228156848,
+        "eligible": true,
+        "geometric_ratio": 1.0
+      },
+      {
+        "mode": "previous",
+        "gamma": 0.0,
+        "penalty": 0.01,
+        "brier": 0.03208912224157149,
+        "force_mae_n": 24.517557421171453,
+        "eligible": false,
+        "geometric_ratio": 1.164072526682971
+      },
+      {
+        "mode": "current",
+        "gamma": 0.0,
+        "penalty": 0.01,
+        "brier": 0.03166160362689816,
+        "force_mae_n": 22.198025831399242,
+        "eligible": false,
+        "geometric_ratio": 1.1002367578273666
+      },
+      {
+        "mode": "pair",
+        "gamma": 0.0,
+        "penalty": 0.0001,
+        "brier": 0.027263665632075815,
+        "force_mae_n": 19.89386307938982,
+        "eligible": true,
+        "geometric_ratio": 0.9665274791112136
+      },
+      {
+        "mode": "pair",
+        "gamma": 0.0,
+        "penalty": 0.001,
+        "brier": 0.02731943287909527,
+        "force_mae_n": 19.860413172548704,
+        "eligible": true,
+        "geometric_ratio": 0.9667017384613196
+      },
+      {
+        "mode": "pair",
+        "gamma": 0.0,
+        "penalty": 0.1,
+        "brier": 0.03132331927635585,
+        "force_mae_n": 22.13060830990058,
+        "eligible": false,
+        "geometric_ratio": 1.0926802280162955
+      },
+      {
+        "mode": "change",
+        "gamma": 0.0,
+        "penalty": 0.0001,
+        "brier": 0.027269108484321215,
+        "force_mae_n": 19.91010065372767,
+        "eligible": true,
+        "geometric_ratio": 0.9670183556113124
+      },
+      {
+        "mode": "change",
+        "gamma": 0.0,
+        "penalty": 0.001,
+        "brier": 0.027231462187461346,
+        "force_mae_n": 19.856608044994754,
+        "eligible": true,
+        "geometric_ratio": 0.9650515940893479
+      },
+      {
+        "mode": "change",
+        "gamma": 0.0,
+        "penalty": 0.01,
+        "brier": 0.027197058582937174,
+        "force_mae_n": 19.672706790939888,
+        "eligible": true,
+        "geometric_ratio": 0.9599653293534933
+      },
+      {
+        "mode": "change",
+        "gamma": 0.0,
+        "penalty": 0.1,
+        "brier": 0.028545056052345447,
+        "force_mae_n": 20.08718475736795,
+        "eligible": false,
+        "geometric_ratio": 0.9937737188749033
+      },
+      {
+        "mode": "absolute",
+        "gamma": 0.0,
+        "penalty": 0.0001,
+        "brier": 0.024591518367166016,
+        "force_mae_n": 18.8121115970476,
+        "eligible": true,
+        "geometric_ratio": 0.8926351113363284
+      },
+      {
+        "mode": "absolute",
+        "gamma": 0.0,
+        "penalty": 0.001,
+        "brier": 0.024557204864939085,
+        "force_mae_n": 18.69392141832851,
+        "eligible": true,
+        "geometric_ratio": 0.8892056083368078
+      },
+      {
+        "mode": "absolute",
+        "gamma": 0.0,
+        "penalty": 0.01,
+        "brier": 0.024534650297997337,
+        "force_mae_n": 18.290381294178896,
+        "eligible": true,
+        "geometric_ratio": 0.8791517316335052
+      },
+      {
+        "mode": "absolute",
+        "gamma": 0.0,
+        "penalty": 0.1,
+        "brier": 0.025354935227349103,
+        "force_mae_n": 18.4371008771899,
+        "eligible": true,
+        "geometric_ratio": 0.8973050022234537
+      },
+      {
+        "mode": "quadratic",
+        "gamma": 0.0,
+        "penalty": 0.0001,
+        "brier": 0.024365677299198443,
+        "force_mae_n": 18.246067100819715,
+        "eligible": true,
+        "geometric_ratio": 0.875057110335144
+      },
+      {
+        "mode": "quadratic",
+        "gamma": 0.0,
+        "penalty": 0.001,
+        "brier": 0.02391226938429652,
+        "force_mae_n": 17.747476185297298,
+        "eligible": true,
+        "geometric_ratio": 0.8549509879754181
+      },
+      {
+        "mode": "quadratic",
+        "gamma": 0.0,
+        "penalty": 0.01,
+        "brier": 0.022848004214804575,
+        "force_mae_n": 16.882715133138316,
+        "eligible": true,
+        "geometric_ratio": 0.8150941976162204
+      },
+      {
+        "mode": "quadratic",
+        "gamma": 0.0,
+        "penalty": 0.1,
+        "brier": 0.023769950238029285,
+        "force_mae_n": 17.059440761152896,
+        "eligible": true,
+        "geometric_ratio": 0.8357166438142193
+      },
+      {
+        "mode": "combined",
+        "gamma": 0.0,
+        "penalty": 0.0001,
+        "brier": 0.025494615534317845,
+        "force_mae_n": 18.42432542863043,
+        "eligible": true,
+        "geometric_ratio": 0.8994614438348498
+      },
+      {
+        "mode": "combined",
+        "gamma": 0.0,
+        "penalty": 0.001,
+        "brier": 0.024585677150255593,
+        "force_mae_n": 17.575907419115875,
+        "eligible": true,
+        "geometric_ratio": 0.8627053384440679
+      },
+      {
+        "mode": "combined",
+        "gamma": 0.0,
+        "penalty": 0.01,
+        "brier": 0.022903226849540857,
+        "force_mae_n": 16.20945248340803,
+        "eligible": true,
+        "geometric_ratio": 0.7996409571544781
+      },
+      {
+        "mode": "combined",
+        "gamma": 0.0,
+        "penalty": 0.1,
+        "brier": 0.023263394584738487,
+        "force_mae_n": 16.5154357682023,
+        "eligible": true,
+        "geometric_ratio": 0.8134747597793832
+      },
+      {
+        "mode": "change",
+        "gamma": 0.5,
+        "penalty": 1e-06,
+        "brier": 0.026323212833125765,
+        "force_mae_n": 12.58541910525592,
+        "eligible": true,
+        "geometric_ratio": 0.7553805689127993
+      },
+      {
+        "mode": "change",
+        "gamma": 0.5,
+        "penalty": 1e-05,
+        "brier": 0.021882118072859395,
+        "force_mae_n": 11.87504110278436,
+        "eligible": true,
+        "geometric_ratio": 0.6689979076430206
+      },
+      {
+        "mode": "change",
+        "gamma": 0.5,
+        "penalty": 0.0001,
+        "brier": 0.021307458669757705,
+        "force_mae_n": 12.992237011471543,
+        "eligible": true,
+        "geometric_ratio": 0.6905105443876868
+      },
+      {
+        "mode": "change",
+        "gamma": 2.0,
+        "penalty": 1e-06,
+        "brier": 0.02607427184040958,
+        "force_mae_n": 14.516207008990344,
+        "eligible": true,
+        "geometric_ratio": 0.8074119839267444
+      },
+      {
+        "mode": "change",
+        "gamma": 2.0,
+        "penalty": 1e-05,
+        "brier": 0.023161206544102253,
+        "force_mae_n": 13.753001602869174,
+        "eligible": true,
+        "geometric_ratio": 0.7406991678084998
+      },
+      {
+        "mode": "change",
+        "gamma": 2.0,
+        "penalty": 0.0001,
+        "brier": 0.022270176006532322,
+        "force_mae_n": 14.435133732723186,
+        "eligible": true,
+        "geometric_ratio": 0.7441059045386096
+      }
+    ],
+    "selected_index": 24
+  },
+  "prediction": {
+    "schema": "g1-action-prediction-v1",
+    "identity": {
+      "training_sha256": "20ec06cea63404fc62242143dfd2b4d86eedd28c5dbe08acdb45de0226944adc",
+      "training_seeds": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "training_transitions": 2153,
+      "xml_sha256": "91ea7d87815e4b58050fb1a707b01538794f53cae2459e921f4d85da65a48b2c",
+      "policy_sha256": "b0566b821db439518be9e6eab2907181bd18226dcd798e8f4ea703f0a988cd6f",
+      "control_dt": 0.02,
+      "joint_names": [
+        "left_hip_pitch_joint",
+        "left_hip_roll_joint",
+        "left_hip_yaw_joint",
+        "left_knee_joint",
+        "left_ankle_pitch_joint",
+        "left_ankle_roll_joint",
+        "right_hip_pitch_joint",
+        "right_hip_roll_joint",
+        "right_hip_yaw_joint",
+        "right_knee_joint",
+        "right_ankle_pitch_joint",
+        "right_ankle_roll_joint",
+        "waist_yaw_joint",
+        "waist_roll_joint",
+        "waist_pitch_joint",
+        "left_shoulder_pitch_joint",
+        "left_shoulder_roll_joint",
+        "left_shoulder_yaw_joint",
+        "left_elbow_joint",
+        "left_wrist_roll_joint",
+        "left_wrist_pitch_joint",
+        "left_wrist_yaw_joint",
+        "right_shoulder_pitch_joint",
+        "right_shoulder_roll_joint",
+        "right_shoulder_yaw_joint",
+        "right_elbow_joint",
+        "right_wrist_roll_joint",
+        "right_wrist_pitch_joint",
+        "right_wrist_yaw_joint"
+      ]
+    },
+    "seeds": {
+      "train": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "test": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ]
+    },
+    "trace_sha256": "ccdee3fa5f38f377fd5d5929087c2de6d6f7f1b28ac93984efeadc64e4ba0862",
+    "checkpoint_sha256": "9a48f8cedad340d83116dd9cc51bf5ce12e49b3e79e17a11bce4ed6fe01c50bf",
+    "spec": {
+      "mode": "change",
+      "gamma": 0.5,
+      "penalty": 1e-05
+    },
+    "transitions": 3203,
+    "predictions_sha256": "069c1c8588ae32a36e4856d8de75ec28e4124590b182541cc2d0861dd3482e99"
+  },
+  "motion_checkpoint_sha256": "c3649d1e47a0011c6a73d1c50ac75a40edf1b1ca3488a1590063590a88459349",
+  "motion_forecast_sha256": "a763adb8fdd0f20157477d306550f501f6fbb1d5ac0ca96fd605a05a318ec557",
+  "verified_endpoints": 17274,
+  "scope": "Offline estimates from recorded feedback actions. Readout uses current and previous actions only. Delayed uses the same frozen mapping one transition earlier. No change to world-model states or physical wrenches. Stride-one 32-step windows overlap.",
+  "cases": [
+    {
+      "window": 1,
+      "stride": 1,
+      "step": 1,
+      "windows": 3203,
+      "contacts": 4351,
+      "pair": {
+        "brier": 0.02581233760285856,
+        "force_mae_n": 19.134338267492087,
+        "misses": 86,
+        "false_contacts": 74
+      },
+      "previous": {
+        "brier": 0.030145459675232855,
+        "force_mae_n": 23.402207699401508,
+        "misses": 92,
+        "false_contacts": 78
+      },
+      "current": {
+        "brier": 0.029599901912678604,
+        "force_mae_n": 21.4446424177354,
+        "misses": 110,
+        "false_contacts": 76
+      },
+      "readout": {
+        "brier": 0.01741474711834814,
+        "force_mae_n": 9.899014792835361,
+        "misses": 85,
+        "false_contacts": 54
+      },
+      "delayed": {
+        "brier": 0.05731614962803072,
+        "force_mae_n": 33.366073170677495,
+        "misses": 260,
+        "false_contacts": 210
+      },
+      "motion": {
+        "brier": 0.03882713768126637,
+        "force_mae_n": 31.035621960963585,
+        "misses": 148,
+        "false_contacts": 36
+      }
+    },
+    {
+      "window": 8,
+      "stride": 8,
+      "step": 8,
+      "windows": 396,
+      "contacts": 550,
+      "pair": {
+        "brier": 0.022759331338703274,
+        "force_mae_n": 18.830764129320738,
+        "misses": 11,
+        "false_contacts": 8
+      },
+      "previous": {
+        "brier": 0.027394551016343104,
+        "force_mae_n": 23.580997023036407,
+        "misses": 11,
+        "false_contacts": 5
+      },
+      "current": {
+        "brier": 0.027055665337900436,
+        "force_mae_n": 21.57533779493032,
+        "misses": 13,
+        "false_contacts": 9
+      },
+      "readout": {
+        "brier": 0.017102133105624192,
+        "force_mae_n": 10.260454792697221,
+        "misses": 12,
+        "false_contacts": 5
+      },
+      "delayed": {
+        "brier": 0.04166098953203591,
+        "force_mae_n": 33.648292198824045,
+        "misses": 32,
+        "false_contacts": 15
+      },
+      "motion": {
+        "brier": 0.05637257253968653,
+        "force_mae_n": 43.066247947524325,
+        "misses": 28,
+        "false_contacts": 8
+      }
+    },
+    {
+      "window": 32,
+      "stride": 32,
+      "step": 1,
+      "windows": 90,
+      "contacts": 126,
+      "pair": {
+        "brier": 0.03885555074331703,
+        "force_mae_n": 44.94556433265902,
+        "misses": 1,
+        "false_contacts": 1
+      },
+      "previous": {
+        "brier": 0.03513050484532231,
+        "force_mae_n": 54.63676683322502,
+        "misses": 2,
+        "false_contacts": 5
+      },
+      "current": {
+        "brier": 0.03223220250573651,
+        "force_mae_n": 48.979873686075955,
+        "misses": 2,
+        "false_contacts": 1
+      },
+      "readout": {
+        "brier": 0.015979090560643092,
+        "force_mae_n": 10.083299886136762,
+        "misses": 3,
+        "false_contacts": 2
+      },
+      "delayed": {
+        "brier": 0.2764853472263822,
+        "force_mae_n": 105.51177269008559,
+        "misses": 39,
+        "false_contacts": 15
+      },
+      "motion": {
+        "brier": 0.06313125368484206,
+        "force_mae_n": 55.42929421397876,
+        "misses": 7,
+        "false_contacts": 1
+      }
+    },
+    {
+      "window": 32,
+      "stride": 32,
+      "step": 4,
+      "windows": 90,
+      "contacts": 127,
+      "pair": {
+        "brier": 0.01796011115168735,
+        "force_mae_n": 21.4719581330645,
+        "misses": 0,
+        "false_contacts": 2
+      },
+      "previous": {
+        "brier": 0.02290086282587584,
+        "force_mae_n": 23.497938185676666,
+        "misses": 1,
+        "false_contacts": 2
+      },
+      "current": {
+        "brier": 0.025173304092516568,
+        "force_mae_n": 23.1840550338859,
+        "misses": 1,
+        "false_contacts": 4
+      },
+      "readout": {
+        "brier": 0.005482663831865695,
+        "force_mae_n": 7.600705341851169,
+        "misses": 0,
+        "false_contacts": 0
+      },
+      "delayed": {
+        "brier": 0.03658254309140304,
+        "force_mae_n": 33.37464216040379,
+        "misses": 7,
+        "false_contacts": 2
+      },
+      "motion": {
+        "brier": 0.036425975358921066,
+        "force_mae_n": 45.24830319683525,
+        "misses": 2,
+        "false_contacts": 0
+      }
+    },
+    {
+      "window": 32,
+      "stride": 32,
+      "step": 8,
+      "windows": 90,
+      "contacts": 118,
+      "pair": {
+        "brier": 0.017032334002094394,
+        "force_mae_n": 15.84167391949643,
+        "misses": 3,
+        "false_contacts": 0
+      },
+      "previous": {
+        "brier": 0.01988903678475701,
+        "force_mae_n": 19.392459872677435,
+        "misses": 3,
+        "false_contacts": 0
+      },
+      "current": {
+        "brier": 0.020988905020881257,
+        "force_mae_n": 18.59389192748476,
+        "misses": 3,
+        "false_contacts": 0
+      },
+      "readout": {
+        "brier": 0.020384234510395803,
+        "force_mae_n": 10.56987431692255,
+        "misses": 5,
+        "false_contacts": 0
+      },
+      "delayed": {
+        "brier": 0.046617251912655436,
+        "force_mae_n": 23.844679281932386,
+        "misses": 6,
+        "false_contacts": 6
+      },
+      "motion": {
+        "brier": 0.060891624379223803,
+        "force_mae_n": 45.98514510912417,
+        "misses": 7,
+        "false_contacts": 1
+      }
+    },
+    {
+      "window": 32,
+      "stride": 32,
+      "step": 16,
+      "windows": 90,
+      "contacts": 125,
+      "pair": {
+        "brier": 0.026825275707075047,
+        "force_mae_n": 16.507639522940472,
+        "misses": 4,
+        "false_contacts": 3
+      },
+      "previous": {
+        "brier": 0.02930609846601843,
+        "force_mae_n": 23.752025467458548,
+        "misses": 4,
+        "false_contacts": 2
+      },
+      "current": {
+        "brier": 0.030253854850715287,
+        "force_mae_n": 18.134001643985858,
+        "misses": 5,
+        "false_contacts": 3
+      },
+      "readout": {
+        "brier": 0.020188133319751764,
+        "force_mae_n": 9.78775574956306,
+        "misses": 3,
+        "false_contacts": 3
+      },
+      "delayed": {
+        "brier": 0.022882020918034637,
+        "force_mae_n": 22.93298476896158,
+        "misses": 3,
+        "false_contacts": 1
+      },
+      "motion": {
+        "brier": 0.06765266912716048,
+        "force_mae_n": 49.13618563190721,
+        "misses": 10,
+        "false_contacts": 0
+      }
+    },
+    {
+      "window": 32,
+      "stride": 32,
+      "step": 32,
+      "windows": 90,
+      "contacts": 122,
+      "pair": {
+        "brier": 0.026576691313952776,
+        "force_mae_n": 18.144516254984655,
+        "misses": 3,
+        "false_contacts": 1
+      },
+      "previous": {
+        "brier": 0.030120014676531543,
+        "force_mae_n": 22.186667325985866,
+        "misses": 3,
+        "false_contacts": 1
+      },
+      "current": {
+        "brier": 0.02641952194216589,
+        "force_mae_n": 21.034609493350843,
+        "misses": 3,
+        "false_contacts": 2
+      },
+      "readout": {
+        "brier": 0.024036057341999328,
+        "force_mae_n": 9.948347037216148,
+        "misses": 3,
+        "false_contacts": 2
+      },
+      "delayed": {
+        "brier": 0.05026434573743877,
+        "force_mae_n": 45.531772048945996,
+        "misses": 10,
+        "false_contacts": 5
+      },
+      "motion": {
+        "brier": 0.0990418600394152,
+        "force_mae_n": 62.88069973299904,
+        "misses": 18,
+        "false_contacts": 4
+      },
+      "by_seed": {
+        "6": {
+          "windows": 15,
+          "contacts": 21,
+          "pair": {
+            "brier": 0.018195451572688728,
+            "force_mae_n": 15.220172109680101,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "previous": {
+            "brier": 0.02456462784554955,
+            "force_mae_n": 17.197474752497307,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "current": {
+            "brier": 0.018787451700032556,
+            "force_mae_n": 18.14277994634063,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "readout": {
+            "brier": 0.017174212016048525,
+            "force_mae_n": 6.2899533403609205,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "delayed": {
+            "brier": 0.06016134927854818,
+            "force_mae_n": 60.58124280858168,
+            "misses": 1,
+            "false_contacts": 2
+          },
+          "motion": {
+            "brier": 0.09917850395486573,
+            "force_mae_n": 62.765287760230805,
+            "misses": 4,
+            "false_contacts": 0
+          }
+        },
+        "7": {
+          "windows": 15,
+          "contacts": 19,
+          "pair": {
+            "brier": 0.02087651789889404,
+            "force_mae_n": 21.370191231444583,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "previous": {
+            "brier": 0.02159438871366035,
+            "force_mae_n": 21.496156691247467,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "current": {
+            "brier": 0.017229840430779908,
+            "force_mae_n": 16.58518920083816,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "readout": {
+            "brier": 0.014367628490330428,
+            "force_mae_n": 18.256706846486058,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "delayed": {
+            "brier": 0.0004878235732984271,
+            "force_mae_n": 31.307712421790345,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "motion": {
+            "brier": 0.06485869102629785,
+            "force_mae_n": 49.41461242903267,
+            "misses": 1,
+            "false_contacts": 1
+          }
+        },
+        "8": {
+          "windows": 12,
+          "contacts": 16,
+          "pair": {
+            "brier": 0.011657116204656854,
+            "force_mae_n": 15.800319048691128,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "previous": {
+            "brier": 0.02095698549733424,
+            "force_mae_n": 18.197644640291376,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "current": {
+            "brier": 0.020180781093681523,
+            "force_mae_n": 21.3270513850477,
+            "misses": 0,
+            "false_contacts": 1
+          },
+          "readout": {
+            "brier": 0.010988235926096454,
+            "force_mae_n": 9.714612499848126,
+            "misses": 0,
+            "false_contacts": 1
+          },
+          "delayed": {
+            "brier": 0.12230564229582863,
+            "force_mae_n": 40.64443353478514,
+            "misses": 3,
+            "false_contacts": 1
+          },
+          "motion": {
+            "brier": 0.10185398477698666,
+            "force_mae_n": 54.10675613341616,
+            "misses": 2,
+            "false_contacts": 1
+          }
+        },
+        "9": {
+          "windows": 12,
+          "contacts": 17,
+          "pair": {
+            "brier": 0.027202213892886504,
+            "force_mae_n": 16.371156981265614,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "previous": {
+            "brier": 0.02827857714880048,
+            "force_mae_n": 21.596123099952212,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "current": {
+            "brier": 0.030511648366876337,
+            "force_mae_n": 18.145347227555934,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "readout": {
+            "brier": 0.04194786987078808,
+            "force_mae_n": 11.273871855401426,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "delayed": {
+            "brier": 0.07814278142428087,
+            "force_mae_n": 50.71589883968564,
+            "misses": 3,
+            "false_contacts": 1
+          },
+          "motion": {
+            "brier": 0.13674048430717112,
+            "force_mae_n": 64.54193583391839,
+            "misses": 4,
+            "false_contacts": 0
+          }
+        },
+        "10": {
+          "windows": 18,
+          "contacts": 25,
+          "pair": {
+            "brier": 0.04998300431116258,
+            "force_mae_n": 17.427840221192426,
+            "misses": 1,
+            "false_contacts": 1
+          },
+          "previous": {
+            "brier": 0.051036772332136195,
+            "force_mae_n": 24.745132800090094,
+            "misses": 1,
+            "false_contacts": 1
+          },
+          "current": {
+            "brier": 0.049249984696648236,
+            "force_mae_n": 22.537477658373582,
+            "misses": 1,
+            "false_contacts": 1
+          },
+          "readout": {
+            "brier": 0.05669594871898869,
+            "force_mae_n": 9.90100026234357,
+            "misses": 1,
+            "false_contacts": 1
+          },
+          "delayed": {
+            "brier": 0.05127858853012706,
+            "force_mae_n": 50.16273478441592,
+            "misses": 2,
+            "false_contacts": 1
+          },
+          "motion": {
+            "brier": 0.12659471172043507,
+            "force_mae_n": 63.982088449186804,
+            "misses": 5,
+            "false_contacts": 1
+          }
+        },
+        "11": {
+          "windows": 18,
+          "contacts": 24,
+          "pair": {
+            "brier": 0.024434257633920094,
+            "force_mae_n": 21.355120916155787,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "previous": {
+            "brier": 0.028273745487090145,
+            "force_mae_n": 27.41433246655621,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "current": {
+            "brier": 0.019038261931465603,
+            "force_mae_n": 27.380663110662567,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "readout": {
+            "brier": 0.0019087337044357887,
+            "force_mae_n": 5.392861864531652,
+            "misses": 0,
+            "false_contacts": 0
+          },
+          "delayed": {
+            "brier": 0.01586988030045498,
+            "force_mae_n": 40.0151078520235,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "motion": {
+            "brier": 0.07285394660289933,
+            "force_mae_n": 77.8390320798658,
+            "misses": 2,
+            "false_contacts": 1
+          }
+        }
+      },
+      "by_terrain": {
+        "drop": {
+          "windows": 30,
+          "contacts": 41,
+          "pair": {
+            "brier": 0.028180182034813057,
+            "force_mae_n": 16.243198236018532,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "previous": {
+            "brier": 0.03025931133684284,
+            "force_mae_n": 20.811458043153443,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "current": {
+            "brier": 0.02683883905639271,
+            "force_mae_n": 18.65514906739978,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "readout": {
+            "brier": 0.02260610786088758,
+            "force_mae_n": 9.187501235528156,
+            "misses": 1,
+            "false_contacts": 0
+          },
+          "delayed": {
+            "brier": 0.04995337760127562,
+            "force_mae_n": 48.304210106709675,
+            "misses": 3,
+            "false_contacts": 2
+          },
+          "motion": {
+            "brier": 0.10795264244886547,
+            "force_mae_n": 70.25175653594505,
+            "misses": 7,
+            "false_contacts": 0
+          }
+        },
+        "flat": {
+          "windows": 30,
+          "contacts": 42,
+          "pair": {
+            "brier": 0.025130866690219075,
+            "force_mae_n": 17.339350943370835,
+            "misses": 2,
+            "false_contacts": 0
+          },
+          "previous": {
+            "brier": 0.02643770728800113,
+            "force_mae_n": 21.098306632379334,
+            "misses": 2,
+            "false_contacts": 0
+          },
+          "current": {
+            "brier": 0.022005861543006454,
+            "force_mae_n": 18.779664306825868,
+            "misses": 2,
+            "false_contacts": 0
+          },
+          "readout": {
+            "brier": 0.026653550198171696,
+            "force_mae_n": 8.003253788349566,
+            "misses": 2,
+            "false_contacts": 0
+          },
+          "delayed": {
+            "brier": 0.02228232970413145,
+            "force_mae_n": 42.80213125606426,
+            "misses": 3,
+            "false_contacts": 0
+          },
+          "motion": {
+            "brier": 0.057463363137995924,
+            "force_mae_n": 38.22378333546844,
+            "misses": 4,
+            "false_contacts": 0
+          }
+        },
+        "steps": {
+          "windows": 30,
+          "contacts": 39,
+          "pair": {
+            "brier": 0.02641902521682619,
+            "force_mae_n": 20.850999585564594,
+            "misses": 0,
+            "false_contacts": 1
+          },
+          "previous": {
+            "brier": 0.03366302540475067,
+            "force_mae_n": 24.650237302424834,
+            "misses": 0,
+            "false_contacts": 1
+          },
+          "current": {
+            "brier": 0.030413865227098522,
+            "force_mae_n": 25.669015105826887,
+            "misses": 0,
+            "false_contacts": 2
+          },
+          "readout": {
+            "brier": 0.02284851396693871,
+            "force_mae_n": 12.654286087770723,
+            "misses": 0,
+            "false_contacts": 2
+          },
+          "delayed": {
+            "brier": 0.07855732990690925,
+            "force_mae_n": 45.48897478406404,
+            "misses": 4,
+            "false_contacts": 3
+          },
+          "motion": {
+            "brier": 0.13170957453138413,
+            "force_mae_n": 80.16655932758364,
+            "misses": 7,
+            "false_contacts": 4
+          }
+        }
+      }
+    },
+    {
+      "window": 32,
+      "stride": 1,
+      "step": 1,
+      "windows": 2645,
+      "contacts": 3653,
+      "pair": {
+        "brier": 0.02664629509223397,
+        "force_mae_n": 20.27276249367457,
+        "misses": 75,
+        "false_contacts": 65
+      },
+      "previous": {
+        "brier": 0.030957121435287307,
+        "force_mae_n": 24.81111502157498,
+        "misses": 78,
+        "false_contacts": 69
+      },
+      "current": {
+        "brier": 0.03077905038753718,
+        "force_mae_n": 22.754396941424066,
+        "misses": 97,
+        "false_contacts": 68
+      },
+      "readout": {
+        "brier": 0.018053105370927237,
+        "force_mae_n": 10.88360717814037,
+        "misses": 75,
+        "false_contacts": 47
+      },
+      "delayed": {
+        "brier": 0.05909413087547182,
+        "force_mae_n": 34.42043788163109,
+        "misses": 225,
+        "false_contacts": 171
+      },
+      "motion": {
+        "brier": 0.04098019444865401,
+        "force_mae_n": 33.51304779747988,
+        "misses": 125,
+        "false_contacts": 31
+      }
+    },
+    {
+      "window": 32,
+      "stride": 1,
+      "step": 4,
+      "windows": 2645,
+      "contacts": 3613,
+      "pair": {
+        "brier": 0.026462673247608506,
+        "force_mae_n": 19.35899572048833,
+        "misses": 79,
+        "false_contacts": 65
+      },
+      "previous": {
+        "brier": 0.031354680362364655,
+        "force_mae_n": 23.704850774203944,
+        "misses": 82,
+        "false_contacts": 69
+      },
+      "current": {
+        "brier": 0.030741991762437533,
+        "force_mae_n": 21.721822392608786,
+        "misses": 101,
+        "false_contacts": 68
+      },
+      "readout": {
+        "brier": 0.018418836562447048,
+        "force_mae_n": 10.913050389442063,
+        "misses": 77,
+        "false_contacts": 47
+      },
+      "delayed": {
+        "brier": 0.05327976620974692,
+        "force_mae_n": 31.669331971098337,
+        "misses": 191,
+        "false_contacts": 176
+      },
+      "motion": {
+        "brier": 0.04717014872549042,
+        "force_mae_n": 38.18301269908516,
+        "misses": 162,
+        "false_contacts": 38
+      }
+    },
+    {
+      "window": 32,
+      "stride": 1,
+      "step": 8,
+      "windows": 2645,
+      "contacts": 3549,
+      "pair": {
+        "brier": 0.026830298532968568,
+        "force_mae_n": 18.971820276251286,
+        "misses": 79,
+        "false_contacts": 66
+      },
+      "previous": {
+        "brier": 0.031796713505746005,
+        "force_mae_n": 23.308323841261238,
+        "misses": 83,
+        "false_contacts": 70
+      },
+      "current": {
+        "brier": 0.031152809444314155,
+        "force_mae_n": 21.37124736519826,
+        "misses": 102,
+        "false_contacts": 69
+      },
+      "readout": {
+        "brier": 0.01859020553439839,
+        "force_mae_n": 10.981271950482242,
+        "misses": 77,
+        "false_contacts": 48
+      },
+      "delayed": {
+        "brier": 0.05412229662226631,
+        "force_mae_n": 31.598185253523244,
+        "misses": 193,
+        "false_contacts": 179
+      },
+      "motion": {
+        "brier": 0.054066884255750645,
+        "force_mae_n": 42.94396355141149,
+        "misses": 197,
+        "false_contacts": 71
+      }
+    },
+    {
+      "window": 32,
+      "stride": 1,
+      "step": 16,
+      "windows": 2645,
+      "contacts": 3458,
+      "pair": {
+        "brier": 0.028217598401600888,
+        "force_mae_n": 19.68612750594548,
+        "misses": 82,
+        "false_contacts": 68
+      },
+      "previous": {
+        "brier": 0.03340028571848036,
+        "force_mae_n": 24.034808753846967,
+        "misses": 88,
+        "false_contacts": 73
+      },
+      "current": {
+        "brier": 0.03260215971913519,
+        "force_mae_n": 22.053085604090125,
+        "misses": 105,
+        "false_contacts": 71
+      },
+      "readout": {
+        "brier": 0.01948531305574911,
+        "force_mae_n": 11.209884194087557,
+        "misses": 81,
+        "false_contacts": 49
+      },
+      "delayed": {
+        "brier": 0.057542452669811686,
+        "force_mae_n": 33.418526409624775,
+        "misses": 207,
+        "false_contacts": 190
+      },
+      "motion": {
+        "brier": 0.06825154436756721,
+        "force_mae_n": 50.78500561765974,
+        "misses": 291,
+        "false_contacts": 95
+      }
+    },
+    {
+      "window": 32,
+      "stride": 1,
+      "step": 32,
+      "windows": 2645,
+      "contacts": 3328,
+      "pair": {
+        "brier": 0.028626667159802808,
+        "force_mae_n": 19.333862414220853,
+        "misses": 84,
+        "false_contacts": 65
+      },
+      "previous": {
+        "brier": 0.03340486369303287,
+        "force_mae_n": 23.2520243626965,
+        "misses": 85,
+        "false_contacts": 72
+      },
+      "current": {
+        "brier": 0.03169727192361302,
+        "force_mae_n": 21.67569686051054,
+        "misses": 100,
+        "false_contacts": 62
+      },
+      "readout": {
+        "brier": 0.020710130540618574,
+        "force_mae_n": 10.917177058065064,
+        "misses": 85,
+        "false_contacts": 54
+      },
+      "delayed": {
+        "brier": 0.058549872301702485,
+        "force_mae_n": 33.78721391107895,
+        "misses": 212,
+        "false_contacts": 192
+      },
+      "motion": {
+        "brier": 0.09844594772300971,
+        "force_mae_n": 61.827894839142395,
+        "misses": 447,
+        "false_contacts": 191
+      },
+      "by_seed": {
+        "6": {
+          "windows": 437,
+          "contacts": 547,
+          "pair": {
+            "brier": 0.03259494723996919,
+            "force_mae_n": 20.17668603589713,
+            "misses": 14,
+            "false_contacts": 16
+          },
+          "previous": {
+            "brier": 0.03724483644541296,
+            "force_mae_n": 23.78044770769714,
+            "misses": 18,
+            "false_contacts": 14
+          },
+          "current": {
+            "brier": 0.036214578269301724,
+            "force_mae_n": 22.356890321107315,
+            "misses": 18,
+            "false_contacts": 14
+          },
+          "readout": {
+            "brier": 0.021507798412978788,
+            "force_mae_n": 11.104518416871237,
+            "misses": 15,
+            "false_contacts": 10
+          },
+          "delayed": {
+            "brier": 0.05295247890943407,
+            "force_mae_n": 34.341452770713964,
+            "misses": 33,
+            "false_contacts": 31
+          },
+          "motion": {
+            "brier": 0.08738304899739507,
+            "force_mae_n": 60.80860231357871,
+            "misses": 65,
+            "false_contacts": 27
+          }
+        },
+        "7": {
+          "windows": 470,
+          "contacts": 595,
+          "pair": {
+            "brier": 0.02830027981217327,
+            "force_mae_n": 19.174495608583474,
+            "misses": 18,
+            "false_contacts": 7
+          },
+          "previous": {
+            "brier": 0.03271584098284713,
+            "force_mae_n": 23.291736358021296,
+            "misses": 18,
+            "false_contacts": 8
+          },
+          "current": {
+            "brier": 0.031097816005497613,
+            "force_mae_n": 21.558888209772316,
+            "misses": 18,
+            "false_contacts": 7
+          },
+          "readout": {
+            "brier": 0.021617734950879427,
+            "force_mae_n": 11.999032672701754,
+            "misses": 16,
+            "false_contacts": 10
+          },
+          "delayed": {
+            "brier": 0.05919900697597207,
+            "force_mae_n": 32.98136573497401,
+            "misses": 38,
+            "false_contacts": 34
+          },
+          "motion": {
+            "brier": 0.10299185422627037,
+            "force_mae_n": 61.298621634089564,
+            "misses": 90,
+            "false_contacts": 33
+          }
+        },
+        "8": {
+          "windows": 365,
+          "contacts": 449,
+          "pair": {
+            "brier": 0.02541169814442042,
+            "force_mae_n": 19.23874410939688,
+            "misses": 6,
+            "false_contacts": 11
+          },
+          "previous": {
+            "brier": 0.03062550303747134,
+            "force_mae_n": 21.554097018156728,
+            "misses": 7,
+            "false_contacts": 15
+          },
+          "current": {
+            "brier": 0.02812604021942907,
+            "force_mae_n": 20.653729096526273,
+            "misses": 9,
+            "false_contacts": 11
+          },
+          "readout": {
+            "brier": 0.01659095607882172,
+            "force_mae_n": 10.216990279794901,
+            "misses": 8,
+            "false_contacts": 6
+          },
+          "delayed": {
+            "brier": 0.0648258467276194,
+            "force_mae_n": 35.56632163999937,
+            "misses": 33,
+            "false_contacts": 31
+          },
+          "motion": {
+            "brier": 0.0943462764137431,
+            "force_mae_n": 58.036374387309735,
+            "misses": 45,
+            "false_contacts": 29
+          }
+        },
+        "9": {
+          "windows": 365,
+          "contacts": 447,
+          "pair": {
+            "brier": 0.024375501640652303,
+            "force_mae_n": 18.746206275390346,
+            "misses": 9,
+            "false_contacts": 10
+          },
+          "previous": {
+            "brier": 0.02851206840735423,
+            "force_mae_n": 21.07591827649457,
+            "misses": 7,
+            "false_contacts": 12
+          },
+          "current": {
+            "brier": 0.026959635565104376,
+            "force_mae_n": 20.041614551803963,
+            "misses": 11,
+            "false_contacts": 9
+          },
+          "readout": {
+            "brier": 0.016850685778349965,
+            "force_mae_n": 10.054720246251707,
+            "misses": 8,
+            "false_contacts": 5
+          },
+          "delayed": {
+            "brier": 0.06052918984207072,
+            "force_mae_n": 35.205158758074084,
+            "misses": 31,
+            "false_contacts": 28
+          },
+          "motion": {
+            "brier": 0.09071789505455562,
+            "force_mae_n": 61.31456323073273,
+            "misses": 49,
+            "false_contacts": 26
+          }
+        },
+        "10": {
+          "windows": 487,
+          "contacts": 621,
+          "pair": {
+            "brier": 0.029679386427531044,
+            "force_mae_n": 19.226283735444834,
+            "misses": 18,
+            "false_contacts": 7
+          },
+          "previous": {
+            "brier": 0.03469062677952625,
+            "force_mae_n": 24.07622161718448,
+            "misses": 18,
+            "false_contacts": 6
+          },
+          "current": {
+            "brier": 0.03252175438193846,
+            "force_mae_n": 22.359770501708383,
+            "misses": 23,
+            "false_contacts": 7
+          },
+          "readout": {
+            "brier": 0.024350607870307454,
+            "force_mae_n": 11.639467041025979,
+            "misses": 18,
+            "false_contacts": 14
+          },
+          "delayed": {
+            "brier": 0.05789252634925491,
+            "force_mae_n": 32.67082864529313,
+            "misses": 35,
+            "false_contacts": 34
+          },
+          "motion": {
+            "brier": 0.10709498518272999,
+            "force_mae_n": 62.48222600007792,
+            "misses": 102,
+            "false_contacts": 37
+          }
+        },
+        "11": {
+          "windows": 521,
+          "contacts": 669,
+          "pair": {
+            "brier": 0.029839197831729905,
+            "force_mae_n": 19.34958595447966,
+            "misses": 19,
+            "false_contacts": 14
+          },
+          "previous": {
+            "brier": 0.03497865040402629,
+            "force_mae_n": 24.71661649267184,
+            "misses": 17,
+            "false_contacts": 17
+          },
+          "current": {
+            "brier": 0.03349937421560263,
+            "force_mae_n": 22.431038389944298,
+            "misses": 21,
+            "false_contacts": 14
+          },
+          "readout": {
+            "brier": 0.021409033849987855,
+            "force_mae_n": 10.203682578220489,
+            "misses": 20,
+            "false_contacts": 9
+          },
+          "delayed": {
+            "brier": 0.05749020536631377,
+            "force_mae_n": 32.85305209790685,
+            "misses": 42,
+            "false_contacts": 34
+          },
+          "motion": {
+            "brier": 0.10382588763768405,
+            "force_mae_n": 65.56455696324797,
+            "misses": 96,
+            "false_contacts": 39
+          }
+        }
+      },
+      "by_terrain": {
+        "drop": {
+          "windows": 889,
+          "contacts": 1102,
+          "pair": {
+            "brier": 0.028103668847642104,
+            "force_mae_n": 19.790521736385347,
+            "misses": 27,
+            "false_contacts": 24
+          },
+          "previous": {
+            "brier": 0.03243852911675013,
+            "force_mae_n": 23.49704376418109,
+            "misses": 26,
+            "false_contacts": 21
+          },
+          "current": {
+            "brier": 0.03047931450224104,
+            "force_mae_n": 21.05947183130692,
+            "misses": 28,
+            "false_contacts": 23
+          },
+          "readout": {
+            "brier": 0.022026322418613867,
+            "force_mae_n": 11.34469506321379,
+            "misses": 28,
+            "false_contacts": 18
+          },
+          "delayed": {
+            "brier": 0.05498150596051616,
+            "force_mae_n": 33.286495422206315,
+            "misses": 65,
+            "false_contacts": 59
+          },
+          "motion": {
+            "brier": 0.11361898215746202,
+            "force_mae_n": 65.96311800670372,
+            "misses": 189,
+            "false_contacts": 54
+          }
+        },
+        "flat": {
+          "windows": 875,
+          "contacts": 1106,
+          "pair": {
+            "brier": 0.02349962014306741,
+            "force_mae_n": 15.236770250541674,
+            "misses": 17,
+            "false_contacts": 22
+          },
+          "previous": {
+            "brier": 0.028349015548953277,
+            "force_mae_n": 18.595697729272775,
+            "misses": 17,
+            "false_contacts": 22
+          },
+          "current": {
+            "brier": 0.025872645410833034,
+            "force_mae_n": 16.93233619941598,
+            "misses": 19,
+            "false_contacts": 17
+          },
+          "readout": {
+            "brier": 0.013605262083084251,
+            "force_mae_n": 6.009914064160151,
+            "misses": 15,
+            "false_contacts": 16
+          },
+          "delayed": {
+            "brier": 0.053940443327346696,
+            "force_mae_n": 31.029656986552368,
+            "misses": 62,
+            "false_contacts": 67
+          },
+          "motion": {
+            "brier": 0.0631947096729293,
+            "force_mae_n": 47.204926964838855,
+            "misses": 95,
+            "false_contacts": 23
+          }
+        },
+        "steps": {
+          "windows": 881,
+          "contacts": 1120,
+          "pair": {
+            "brier": 0.03424654416224813,
+            "force_mae_n": 22.94224550822204,
+            "misses": 40,
+            "false_contacts": 19
+          },
+          "previous": {
+            "brier": 0.03940138873773775,
+            "force_mae_n": 27.629395028219733,
+            "misses": 42,
+            "false_contacts": 29
+          },
+          "current": {
+            "brier": 0.038711247345045684,
+            "force_mae_n": 27.008573851906416,
+            "misses": 53,
+            "false_contacts": 22
+          },
+          "readout": {
+            "brier": 0.02643846802166821,
+            "force_mae_n": 15.35961929766731,
+            "misses": 42,
+            "false_contacts": 20
+          },
+          "delayed": {
+            "brier": 0.06672867823799757,
+            "force_mae_n": 37.03125596053244,
+            "misses": 85,
+            "false_contacts": 66
+          },
+          "motion": {
+            "brier": 0.11814629469417001,
+            "force_mae_n": 72.17850039425427,
+            "misses": 163,
+            "false_contacts": 114
+          }
+        }
+      }
+    }
+  ]
+}

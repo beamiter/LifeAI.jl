@@ -1,3 +1,13 @@
+const LIFEAI_TEST_STARTED = time_ns()
+const LIFEAI_TEST_PROGRESS = get(ENV,"LIFEAI_TEST_PROGRESS","false") == "true"
+
+if LIFEAI_TEST_PROGRESS
+    println(stderr, "[LifeAI tests] Loading dependencies with Julia ",VERSION,
+        ", LLVM ",Base.libllvm_version,", CPU ",Sys.CPU_NAME,
+        ", threads ",Threads.nthreads(),", optimization level ",Base.JLOptions().opt_level)
+    flush(stderr)
+end
+
 using Test
 using Random
 using Lux
@@ -10,41 +20,58 @@ const LIFEAI_REPO_ROOT = dirname(LIFEAI_TEST_ROOT)
 const LIFEAI_TEST_SUPPORT = joinpath(LIFEAI_TEST_ROOT, "support")
 const LIFEAI_TEST_EPISODES = joinpath(LIFEAI_TEST_ROOT, "episodes")
 
+# Flush each boundary before entering a new file. The last completed
+# testset alone cannot identify a file interrupted during compilation.
+function lifeai_test_path(parts...)
+    path = joinpath(LIFEAI_TEST_ROOT, parts...)
+    if LIFEAI_TEST_PROGRESS
+        elapsed = round((time_ns()-LIFEAI_TEST_STARTED)/1e9; digits=1)
+        peak = round(Int, Sys.maxrss() / 2^20)
+        flush(stdout)
+        println(stderr, "[LifeAI tests] ",elapsed," s, peak RSS ",peak,
+            " MiB, starting ",relpath(path,LIFEAI_TEST_ROOT))
+        flush(stderr)
+    end
+    return path
+end
+
 include(joinpath(LIFEAI_TEST_SUPPORT, "repository_test_assets.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_diffusion_sampling.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_sampling_core.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_memory_core.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_semantic_memory_ranking.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "supermimic", "runtests.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "watch_your_step", "runtests.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "terrain_grounded_imagination", "runtests.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_qwen3_xla_chat.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_qwen3_xla_client_limits.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_io.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_inkling2_mini.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_quantization.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_streaming.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_prefill_chunks.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_decode_optimized.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_routing.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_kv_decode.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_server.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_device_quantization.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_flint_bf16_device_quantization.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "test_nvfp4.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "flint", "test_flint.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_offload.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_device_reader.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_int4_gemv.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_tensor_parallel.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_prefix.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_jobs.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_http_admission.jl"))
-include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_streaming_and_tools.jl"))
+include(lifeai_test_path("test_diffusion_sampling.jl"))
+include(lifeai_test_path("test_sampling_core.jl"))
+include(lifeai_test_path("test_memory_core.jl"))
+include(lifeai_test_path("test_semantic_memory_ranking.jl"))
+include(lifeai_test_path("supermimic", "runtests.jl"))
+include(lifeai_test_path("watch_your_step", "runtests.jl"))
+include(lifeai_test_path("terrain_grounded_imagination", "runtests.jl"))
+include(lifeai_test_path("test_qwen3_xla_chat.jl"))
+include(lifeai_test_path("test_qwen3_xla_client_limits.jl"))
+include(lifeai_test_path("test_flint_io.jl"))
+include(lifeai_test_path("test_inkling2_mini.jl"))
+include(lifeai_test_path("test_bf16_storage.jl"))
+include(lifeai_test_path("test_flint_quantization.jl"))
+include(lifeai_test_path("test_flint_streaming.jl"))
+include(lifeai_test_path("test_flint_prefill_chunks.jl"))
+include(lifeai_test_path("test_flint_decode_optimized.jl"))
+include(lifeai_test_path("test_flint_routing.jl"))
+include(lifeai_test_path("test_flint_kv_decode.jl"))
+include(lifeai_test_path("test_flint_server.jl"))
+include(lifeai_test_path("test_flint_cli.jl"))
+include(lifeai_test_path("test_flint_device_quantization.jl"))
+include(lifeai_test_path("test_flint_bf16_device_quantization.jl"))
+include(lifeai_test_path("test_nvfp4.jl"))
+include(lifeai_test_path("flint", "test_flint.jl"))
+include(lifeai_test_path("ripple", "test_ripple.jl"))
+include(lifeai_test_path("ripple", "test_ripple_offload.jl"))
+include(lifeai_test_path("ripple", "test_ripple_device_reader.jl"))
+include(lifeai_test_path("ripple", "test_ripple_int4_gemv.jl"))
+include(lifeai_test_path("ripple", "test_ripple_tensor_parallel.jl"))
+include(lifeai_test_path("ripple", "test_ripple_prefix.jl"))
+include(lifeai_test_path("ripple", "test_ripple_jobs.jl"))
+include(lifeai_test_path("ripple", "test_ripple_http_admission.jl"))
+include(lifeai_test_path("ripple", "test_ripple_streaming_and_tools.jl"))
 
 chapter_test(episode, chapter, filename) =
-    joinpath(LIFEAI_TEST_EPISODES, episode, chapter, filename)
+    lifeai_test_path("episodes", episode, chapter, filename)
 
 @testset "Episode 01 — Transformer and training foundations" begin
     @testset "Chapter 01 — Transformer foundations" begin
@@ -146,7 +173,7 @@ end
 
     @testset "Chapter 21 — Resident HTTP service" begin
         include(chapter_test("episode05_deployment_memory_and_sampling", "chapter21_qwen3_xla_resident_service", "test_qwen3_resident_http_service.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_qwen3_xla_startup.jl"))
+        include(lifeai_test_path("test_qwen3_xla_startup.jl"))
     end
 
     @testset "Chapter 22 — Embedding and semantic memory" begin
@@ -565,8 +592,8 @@ end
             "test_mujoco_visual_ipc.jl",
         ))
     end
-    include(joinpath(LIFEAI_TEST_ROOT, "test_visual_grounding.jl"))
-    include(joinpath(LIFEAI_TEST_ROOT, "test_mujoco_visual_push.jl"))
+    include(lifeai_test_path("test_visual_grounding.jl"))
+    include(lifeai_test_path("test_mujoco_visual_push.jl"))
 end
 
 if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
@@ -587,11 +614,12 @@ end
 
 if lowercase(get(ENV, "LIFEAI_TEST_CUDA", "false")) in ("1", "true", "yes")
     @testset "CUDA episode extensions" begin
-        include(joinpath(LIFEAI_TEST_ROOT, "test_flint_decode_kernels.jl"))
+        include(lifeai_test_path("test_flint_decode_kernels.jl"))
         flint_kv_decode_checks(CUDA.cu)
-        include(joinpath(LIFEAI_TEST_ROOT, "test_flint_kv_long.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_flint_long_attention.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_flint_prefill_cuda.jl"))
+        include(lifeai_test_path("test_flint_kv_long.jl"))
+        include(lifeai_test_path("test_flint_long_attention.jl"))
+        include(lifeai_test_path("test_flint_single_attention.jl"))
+        include(lifeai_test_path("test_flint_prefill_cuda.jl"))
         include(joinpath(LIFEAI_REPO_ROOT, "scripts", "verify_flint_cuda.jl"))
         @testset "Ripple native CUDA parity" begin
             ripple_numerical_checks(CUDA.cu)
@@ -617,13 +645,18 @@ end
 if lowercase(get(ENV, "LIFEAI_TEST_NATIVE_FP4", "false")) in ("1", "true", "yes")
     @testset "Native NVFP4 CUDA GEMM" begin
         include(joinpath(LIFEAI_REPO_ROOT, "scripts", "verify_flint_nvfp4_native.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_nvfp4_decode_optimized.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_nvfp4_multi_projection.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_flint_decode_experts.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_flint_decode_workspace.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_flint_prefill_experts.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_nvfp4_host_portable.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "test_nvfp4_token_activation.jl"))
-        include(joinpath(LIFEAI_TEST_ROOT, "ripple", "test_ripple_nvfp4_native.jl"))
+        include(lifeai_test_path("test_nvfp4_decode_optimized.jl"))
+        include(lifeai_test_path("test_nvfp4_multi_projection.jl"))
+        include(lifeai_test_path("test_flint_decode_experts.jl"))
+        include(lifeai_test_path("test_flint_decode_workspace.jl"))
+        include(lifeai_test_path("test_flint_sm120.jl"))
+        include(lifeai_test_path("test_flint_device_routing.jl"))
+        include(lifeai_test_path("test_flint_decode_graph.jl"))
+        include(lifeai_test_path("test_flint_prefill_experts.jl"))
+        include(lifeai_test_path("test_nvfp4_host_portable.jl"))
+        include(lifeai_test_path("test_nvfp4_compact.jl"))
+        include(lifeai_test_path("test_nvfp4_streaming.jl"))
+        include(lifeai_test_path("test_nvfp4_token_activation.jl"))
+        include(lifeai_test_path("ripple", "test_ripple_nvfp4_native.jl"))
     end
 end

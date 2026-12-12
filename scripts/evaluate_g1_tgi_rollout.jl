@@ -4,26 +4,7 @@ using JSON3, LinearAlgebra, Lux, Random, Serialization, SHA, Statistics
 using LifeAI: SuperMimic
 using LifeAI.TerrainGroundedImagination
 
-function read_episodes(path)
-    episodes = Dict{String, Vector{JSON3.Object}}()
-    for line in eachline(path)
-        r = JSON3.read(line)
-        rows = get!(episodes, String(r.episode), JSON3.Object[])
-        (r.split in ("train", "test") && r.t == length(rows)) || error("invalid split or step in $(r.episode)")
-        if !isempty(rows)
-            p = last(rows)
-            (r.split == p.split && r.terrain == p.terrain && r.state == p.next_state &&
-                r.previous_action == p.action) || error("broken transition chain in $(r.episode)")
-        end
-        for (x, n) in ((r.state,71), (r.next_state,71), (r.action,29), (r.previous_action,29), (r.contact,2))
-            (length(x) == n && all(isfinite, x)) || error("invalid vector in $(r.episode)")
-        end
-        length(r.force) == 2 && all(v -> length(v) == 3 && all(isfinite, v), r.force) ||
-            error("invalid contact force in $(r.episode)")
-        push!(rows, r)
-    end
-    return [episodes[k] for k in sort!(collect(keys(episodes)))]
-end
+include("g1_tgi_episodes.jl")
 
 function walk_terrain(edges)
     # Extrude the measured X profile across Y. Both Y grid columns are identical.
@@ -36,6 +17,24 @@ end
 
 function stack(rows, field)
     return hcat((Float32.(getproperty(row, field)) for row in rows)...)
+end
+
+# Avoid one temporary vector per sample and timestep when replaying
+# overlapping windows. Each column follows the original Float32 conversion.
+stack(rows::AbstractVector{G1ContactTransition}, field::Symbol) =
+    _g1_stack_field(rows, Val(field))
+
+function _g1_stack_field(rows, ::Val{field}) where field
+    width = length(getproperty(first(rows),field))
+    out = Matrix{Float32}(undef,width,length(rows))
+    for (j,row) in enumerate(rows)
+        v = getproperty(row,field)
+        length(v)==width || throw(DimensionMismatch("inconsistent transition field $field"))
+        @inbounds for i in 1:width
+            out[i,j] = v[i]
+        end
+    end
+    return out
 end
 
 function step_inputs(kin, states, actions, previous, context)

@@ -1,0 +1,633 @@
+{
+  "schema": "flint-cuda-graph-comparison-v1",
+  "configuration": {
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "backend": "LifeAI w4a4",
+    "kv_dtype": "Float32",
+    "activation_dtype": "FP4",
+    "weight_dtype": "NVFP4",
+    "nvfp4_revision": "cfe46781e18094d2cd010f043dafb67c280e6ff1",
+    "vocab_size": 150144,
+    "fixture_sha256": "9e5340bacf28e66b9285e9f5644ed76a4071fd16660805822be741d4ffa5edef",
+    "prompt_chunk_size": 4096
+  },
+  "forced_steps": 32,
+  "report_sha256": {
+    "before": "2d2afeb6b935a90b6e72ad5caa336d6568517905101bd6b59d0abce6548bbd38",
+    "after": "4467b127b1e68b67410f83a1b477e21ea89838ec2dcdba9da4823b5edb2bbe20"
+  },
+  "identical_greedy_sequences": 7,
+  "cases": [
+    {
+      "prompt_tokens": 128,
+      "bitwise_equal_vectors": 33,
+      "logits_sha256": "b1c12f55dabfb5516889b61ea83f0a1bd99b6f2790c61d7585bc8864305fd244",
+      "before": {
+        "prefill_ms": 365.478,
+        "decode_tokens_per_second": 31.9279,
+        "total_ms": 1366.21,
+        "trials": [
+          {
+            "prefill_s": 0.363541175,
+            "decode_s": 1.005172395,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.36436063,
+            "decode_s": 0.999345717,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.364787503,
+            "decode_s": 1.025877235,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.366168221,
+            "decode_s": 0.989064593,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.366978527,
+            "decode_s": 0.973001231,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.367384829,
+            "decode_s": 1.005582497,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          }
+        ]
+      },
+      "after": {
+        "prefill_ms": 363.846,
+        "decode_tokens_per_second": 85.4054,
+        "total_ms": 738.422,
+        "trials": [
+          {
+            "prefill_s": 0.362490308,
+            "decode_s": 0.372460571,
+            "setup_and_first_s": 0.018055644,
+            "replay_s": 0.354404927,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.36444823,
+            "decode_s": 0.376046044,
+            "setup_and_first_s": 0.01901412,
+            "replay_s": 0.357031924,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.362008895,
+            "decode_s": 0.374689345,
+            "setup_and_first_s": 0.018410367,
+            "replay_s": 0.356278978,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.364558401,
+            "decode_s": 0.386255008,
+            "setup_and_first_s": 0.017648041,
+            "replay_s": 0.368606967,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.365467557,
+            "decode_s": 0.374677605,
+            "setup_and_first_s": 0.01900912,
+            "replay_s": 0.355668485,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          },
+          {
+            "prefill_s": 0.363244742,
+            "decode_s": 0.371983848,
+            "setup_and_first_s": 0.018089035,
+            "replay_s": 0.353894813,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 64653,
+            "process_vram_mib": 23384
+          }
+        ],
+        "setup_and_first_ms": 18.249701,
+        "replay_tokens_per_second": 87.08507751224334
+      },
+      "faster_decode_pairs": 6,
+      "paired_wins": {
+        "prefill": 5,
+        "decode": 6,
+        "total": 6
+      }
+    },
+    {
+      "prompt_tokens": 1024,
+      "bitwise_equal_vectors": 33,
+      "logits_sha256": "2988d347055b7898a237822c0178998dcd59dcfe11fa457a849b692f014502a0",
+      "before": {
+        "prefill_ms": 1891.035,
+        "decode_tokens_per_second": 27.1421,
+        "total_ms": 3065.312,
+        "trials": [
+          {
+            "prefill_s": 1.880216958,
+            "decode_s": 1.176746297,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 1.891862211,
+            "decode_s": 1.193476796,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 1.887840135,
+            "decode_s": 0.9837652,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 2.042043229,
+            "decode_s": 1.017163242,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 1.890207329,
+            "decode_s": 1.181210466,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 2.286051223,
+            "decode_s": 1.270370782,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          }
+        ]
+      },
+      "after": {
+        "prefill_ms": 1992.84,
+        "decode_tokens_per_second": 83.1773,
+        "total_ms": 2381.918,
+        "trials": [
+          {
+            "prefill_s": 2.229739666,
+            "decode_s": 0.381541769,
+            "setup_and_first_s": 0.021263667,
+            "replay_s": 0.360278102,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 2.106541046,
+            "decode_s": 0.387899009,
+            "setup_and_first_s": 0.023913841,
+            "replay_s": 0.363985168,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 1.879139748,
+            "decode_s": 0.374254712,
+            "setup_and_first_s": 0.017854102,
+            "replay_s": 0.35640061,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 1.856341274,
+            "decode_s": 0.413055534,
+            "setup_and_first_s": 0.019123268,
+            "replay_s": 0.393932266,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 2.131042446,
+            "decode_s": 0.380900494,
+            "setup_and_first_s": 0.021237566,
+            "replay_s": 0.359662928,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          },
+          {
+            "prefill_s": 1.857219305,
+            "decode_s": 0.395545224,
+            "setup_and_first_s": 0.018239389,
+            "replay_s": 0.377305835,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 71769,
+            "process_vram_mib": 25688
+          }
+        ],
+        "setup_and_first_ms": 20.180417,
+        "replay_tokens_per_second": 85.60423062735184
+      },
+      "faster_decode_pairs": 6,
+      "paired_wins": {
+        "prefill": 3,
+        "decode": 6,
+        "total": 6
+      }
+    },
+    {
+      "prompt_tokens": 4096,
+      "bitwise_equal_vectors": 33,
+      "logits_sha256": "98cc62cb47f457f8a63353ae2fd59b6c378da958dd03fa911dc9303f70fe6815",
+      "before": {
+        "prefill_ms": 7418.575,
+        "decode_tokens_per_second": 76.8418,
+        "total_ms": 7852.578,
+        "trials": [
+          {
+            "prefill_s": 7.69488063,
+            "decode_s": 0.41639897,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 7.413349615,
+            "decode_s": 0.44784289,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 7.814074781,
+            "decode_s": 0.41648111,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 6.680239806,
+            "decode_s": 0.410111504,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 7.423799908,
+            "decode_s": 0.420164466,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 6.906508951,
+            "decode_s": 0.408808338,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          }
+        ]
+      },
+      "after": {
+        "prefill_ms": 7490.274,
+        "decode_tokens_per_second": 72.7813,
+        "total_ms": 7929.024,
+        "trials": [
+          {
+            "prefill_s": 7.595307247,
+            "decode_s": 0.42132919,
+            "setup_and_first_s": 0.020751665,
+            "replay_s": 0.400577525,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 6.865703902,
+            "decode_s": 0.443457182,
+            "setup_and_first_s": 0.022079751,
+            "replay_s": 0.421377431,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 7.417906564,
+            "decode_s": 0.434769236,
+            "setup_and_first_s": 0.037395384,
+            "replay_s": 0.397373852,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 7.817138753,
+            "decode_s": 0.436615153,
+            "setup_and_first_s": 0.01934843,
+            "replay_s": 0.417266723,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 7.394224998,
+            "decode_s": 0.44784706,
+            "setup_and_first_s": 0.019918082,
+            "replay_s": 0.427928978,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          },
+          {
+            "prefill_s": 7.562640822,
+            "decode_s": 0.442731669,
+            "setup_and_first_s": 0.020285373,
+            "replay_s": 0.422446296,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 73503,
+            "process_vram_mib": 27512
+          }
+        ],
+        "setup_and_first_ms": 20.518518999999998,
+        "replay_tokens_per_second": 73.9288525464401
+      },
+      "faster_decode_pairs": 1,
+      "paired_wins": {
+        "prefill": 4,
+        "decode": 1,
+        "total": 4
+      }
+    },
+    {
+      "prompt_tokens": 8192,
+      "bitwise_equal_vectors": 33,
+      "logits_sha256": "1719fc5c6d3b0e200bcf1402ed409fcbbeb49a562cdbb7604a0736fcc3e792f9",
+      "before": {
+        "prefill_ms": 16998.158,
+        "decode_tokens_per_second": 28.9564,
+        "total_ms": 18177.997,
+        "trials": [
+          {
+            "prefill_s": 16.17025024,
+            "decode_s": 1.099924924,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 17.187660773,
+            "decode_s": 1.110296966,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 17.032716473,
+            "decode_s": 1.085909866,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 17.908037459,
+            "decode_s": 1.133332322,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 15.480679681,
+            "decode_s": 1.067026378,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 16.963599408,
+            "decode_s": 1.273769062,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          }
+        ]
+      },
+      "after": {
+        "prefill_ms": 17029.232,
+        "decode_tokens_per_second": 65.4253,
+        "total_ms": 17516.807,
+        "trials": [
+          {
+            "prefill_s": 17.420804126,
+            "decode_s": 0.485745797,
+            "setup_and_first_s": 0.022167152,
+            "replay_s": 0.463578645,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 16.637659601,
+            "decode_s": 0.489404871,
+            "setup_and_first_s": 0.02423155,
+            "replay_s": 0.465173321,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 18.11149835,
+            "decode_s": 0.488428907,
+            "setup_and_first_s": 0.022927125,
+            "replay_s": 0.465501782,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 16.024838241,
+            "decode_s": 0.521455274,
+            "setup_and_first_s": 0.054818636,
+            "replay_s": 0.466636638,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 17.635075441,
+            "decode_s": 0.488810139,
+            "setup_and_first_s": 0.02169204,
+            "replay_s": 0.467118099,
+            "position": 1,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          },
+          {
+            "prefill_s": 16.161260493,
+            "decode_s": 0.52045762,
+            "setup_and_first_s": 0.056979185,
+            "replay_s": 0.463478435,
+            "position": 2,
+            "grouped": 31584,
+            "logical": 108175,
+            "process_vram_mib": 27576
+          }
+        ],
+        "setup_and_first_ms": 23.579337499999998,
+        "replay_tokens_per_second": 66.6183072912825
+      },
+      "faster_decode_pairs": 6,
+      "paired_wins": {
+        "prefill": 3,
+        "decode": 6,
+        "total": 3
+      }
+    }
+  ],
+  "trace": {
+    "metadata": {
+      "prompt_tokens": 128,
+      "forced_step": 5,
+      "token_id": 18,
+      "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+      "julia": "1.12.6",
+      "cuda_jl": "6.2.1",
+      "precision": "W4A4 token scaling, Float32 KV"
+    },
+    "before": {
+      "sha256": "fac7ee17689557666ddcba0b15fce12321417ddbea237cbd69b945d542346c18",
+      "cuLaunchKernelEx": 1088,
+      "cuMemAllocFromPoolAsync": 26,
+      "fused_expert_packs": 47,
+      "cuGraphLaunch": 0,
+      "cuStreamSynchronize": 3,
+      "cuMemcpyHtoDAsync_v2": 1,
+      "cuMemcpyDtoHAsync_v2": 1,
+      "device_routes": 47,
+      "device_gate_up": 47,
+      "device_down": 47,
+      "cuda_host_events": 21627,
+      "gpu_events": 1188,
+      "packed_gemm": 203,
+      "gate_gemv": 47,
+      "dtoh_bytes": 1128
+    },
+    "after": {
+      "sha256": "28a2ba5bf7b394d9906bf934e59707d2ca1b179c3f613cdf5bcd0be292be790b",
+      "cuLaunchKernelEx": 0,
+      "cuMemAllocFromPoolAsync": 0,
+      "fused_expert_packs": 47,
+      "cuGraphLaunch": 1,
+      "cuStreamSynchronize": 3,
+      "cuMemcpyHtoDAsync_v2": 1,
+      "cuMemcpyDtoHAsync_v2": 1,
+      "device_routes": 47,
+      "device_gate_up": 47,
+      "device_down": 47,
+      "cuda_host_events": 535,
+      "gpu_events": 1185,
+      "packed_gemm": 203,
+      "gate_gemv": 47,
+      "dtoh_bytes": 1128
+    }
+  },
+  "timing": "One resident model. One warmup per mode and shape. Fresh cache, alternating first mode, full GC before each request. Synchronized phases.",
+  "source_sha256": {
+    "src/models/flint.jl": "321784efb1958785a31a4e4fb452504473bdf91a9cc24b21193cd1f5753d1336",
+    "ext/flint_nvfp4_native.jl": "9cecdafe966634df3dd3ec533e5a0b04ab92a3c7fba28aadd8b56da9246f43ff",
+    "ext/flint_long_attention.jl": "422aebf380e71249b239ed16c1091026d4238190a66d2833de9de580f6a6bdf2",
+    "ext/flint_device_routing.jl": "64ae6ff433fc3a16deb238c13c54bc0ff177aece68849c783c740ec9d151b5b8",
+    "ext/flint_decode_graph.jl": "e8e951b62a1082de9b18403eb5f75d07afc5c0c9a7a04d783e41fa70f96490ec",
+    "ext/flint_nvfp4_streaming.jl": "f91b82cebb8070df793f7844e6078285aebd523bdd4240504f284dd8f6d98914",
+    "scripts/benchmark_flint_grouped_decode.jl": "8b47531c30b7efec8f89d17c6da67188e58ed9034ef877320471de076c12ca13",
+    "scripts/benchmark_flint_1_1.jl": "f599d0a961884bc14e43c6fad2a6e45dd243c886b9c2684e8c08a4bc05dcfe3f",
+    "scripts/profile_flint_decode.jl": "c2eee9ec41c7ded14479b1840b7e47c880f19462c4ae0a29bcdeed33e9787ab3",
+    "scripts/compare_flint_decode.py": "b49ddb515f7a5adf1cc0ec72d0f23dce282b10006383af8f1da844ba171ab4b4"
+  },
+  "base_commit": "bd969ac611ef94ef0edf71a533e2796a329874fa",
+  "previous_report_sha256": "659d026cd86d0234c59787dc908326e8db8bdd79957a19c421985d1aa4b07055",
+  "compact_report_sha256": "23052f54a489e2ea5f793e96af20c430de4c91e35ae9449ef6ac1a6ce1d89a11",
+  "heap_size_hint_mib": 700,
+  "protocol": "Device routing and a shared compact model on both sides. Each measured graph request includes fresh session allocation, first decode, capture, instantiation and 31 replays. Existing process warmed for each path and shape.",
+  "resident_vram_mib": {
+    "before": 22192,
+    "after": 22192
+  }
+}

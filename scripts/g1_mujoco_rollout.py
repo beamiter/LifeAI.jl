@@ -213,7 +213,11 @@ def main():
     parser.add_argument("outdir", type=Path)
     parser.add_argument("--julia", default="julia")
     parser.add_argument("--max-steps", type=int, default=300)
+    parser.add_argument("--test-seeds", type=int, nargs="+", default=[4, 5],
+                        help="held-out seeds per terrain, disjoint from training seeds 0 through 3")
     args = parser.parse_args()
+    if min(args.test_seeds) < 4 or len(set(args.test_seeds)) != len(args.test_seeds):
+        parser.error("--test-seeds must be unique integers of at least 4")
     if args.max_steps < 1:
         parser.error("--max-steps must be positive")
     repo = Path(__file__).resolve().parents[1]
@@ -231,7 +235,7 @@ def main():
             metadata = json.loads(worker.stdout.readline())
             with trace_path.open("x") as trace:
                 for terrain in TERRAINS:
-                    for seed in range(6):
+                    for seed in (*range(4), *args.test_seeds):
                         e = episode(args.xml, terrain, seed, worker, metadata, trace, args.max_steps)
                         episodes.append(e)
                         trace.flush()
@@ -251,6 +255,9 @@ def main():
                    joint_names=metadata["joint_names"], terrain_profiles=PROFILES, results=summarize(episodes), episodes=episodes,
                    foot_error_definition="at lift-off to next measured same-foot ankle origin, pelvis-frame XY, swing >= 2 ticks",
                    completion_definition="2 m forward within 1 m of centerline before falling or timing out")
+    if args.test_seeds != [4, 5]:
+        # Preserve the historical report format for the original six seeds.
+        summary["test_seeds"] = args.test_seeds
     summary_path.write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
 
 

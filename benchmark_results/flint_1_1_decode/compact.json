@@ -1,0 +1,86 @@
+{
+    "cuda_jl": "6.2.1",
+    "export": {
+        "projections": 36440,
+        "floating": 294,
+        "payload_bytes": 22906414048
+    },
+    "greedy_sequences": 7,
+    "revision": "cfe46781e18094d2cd010f043dafb67c280e6ff1",
+    "fixture_sha256": "9e5340bacf28e66b9285e9f5644ed76a4071fd16660805822be741d4ffa5edef",
+    "reference_resident_vram_mib": 43414,
+    "resident_vram_mib": 22192,
+    "load_s": 58.448684156,
+    "http": [
+        {
+            "stream": false,
+            "eval_count": 256,
+            "prompt_tokens": 20,
+            "done_reason": "length",
+            "text_sha256": "0699ed464e697e60620c5da04669844aa3e5ec5793f70a4448f3b24c26bc94de",
+            "utf8_bytes": 1122,
+            "native_calls": 313016,
+            "grouped_calls": 251685,
+            "tokens_per_second": 93.8829255552945,
+            "events": 1
+        },
+        {
+            "stream": true,
+            "eval_count": 256,
+            "prompt_tokens": 20,
+            "done_reason": "length",
+            "text_sha256": "0699ed464e697e60620c5da04669844aa3e5ec5793f70a4448f3b24c26bc94de",
+            "utf8_bytes": 1122,
+            "native_calls": 313016,
+            "grouped_calls": 251685,
+            "tokens_per_second": 97.51476855146741,
+            "events": 258
+        }
+    ],
+    "schema": "flint-compact-verification-v1",
+    "activation_scaling": "token",
+    "reference_sha256": "0df87e99a84190025fc4facb7da824d3f7ac131d19a880e880489f91cb30c085",
+    "julia": "1.12.6",
+    "routing": "device",
+    "kv_dtype": "Float32",
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "native": {
+        "backend": "cublaslt_nvfp4",
+        "prepared_weights": 36440,
+        "native_calls": 0,
+        "grouped_calls": 0,
+        "prepared_weight_bytes": 22192275456,
+        "shared_workspace_bytes": 8388608,
+        "gpu_weight_bytes": 22192275456,
+        "host_portable_weight_bytes": 0
+    },
+    "complete": true,
+    "storage": "reconstruct",
+    "cases": [
+        {
+            "name": "p128",
+            "prompt_tokens": 128,
+            "vectors": 33,
+            "logits_sha256": "b1c12f55dabfb5516889b61ea83f0a1bd99b6f2790c61d7585bc8864305fd244"
+        },
+        {
+            "name": "p1024",
+            "prompt_tokens": 1024,
+            "vectors": 33,
+            "logits_sha256": "2988d347055b7898a237822c0178998dcd59dcfe11fa457a849b692f014502a0"
+        },
+        {
+            "name": "p4096",
+            "prompt_tokens": 4096,
+            "vectors": 33,
+            "logits_sha256": "98cc62cb47f457f8a63353ae2fd59b6c378da958dd03fa911dc9303f70fe6815"
+        },
+        {
+            "name": "p8192",
+            "prompt_tokens": 8192,
+            "vectors": 33,
+            "logits_sha256": "1719fc5c6d3b0e200bcf1402ed409fcbbeb49a562cdbb7604a0736fcc3e792f9"
+        }
+    ],
+    "floating_dtype": "BFloat16"
+}

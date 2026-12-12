@@ -82,21 +82,11 @@ end
     @test !haskey(flint_expected_tensor_shapes(tied), "lm_head.weight")
 end
 
+include(joinpath(@__DIR__,"flint_tokenizer_fixture.jl"))
+
 @testset "Flint tokenizer byte preservation and chat rendering" begin
     mktempdir() do directory
-        alphabet = hf_byte_unicode_alphabet().byte_to_char
-        vocabulary = Dict(string(alphabet[UInt8(byte)]) => byte for byte in 0:255)
-        added = [Dict("id" => 255+i, "content" => token, "single_word" => false,
-            "lstrip" => false, "rstrip" => false, "normalized" => false, "special" => true)
-            for (i,token) in enumerate(["<|begin_of_text|>", "<|end_of_text|>", "<|user|>", "<|assistant|>"])]
-        tokenizer_json = Dict("normalizer" => nothing, "post_processor" => nothing,
-            "model" => Dict("type" => "BPE", "vocab" => vocabulary, "merges" => []),
-            "added_tokens" => added, "pre_tokenizer" => Dict("type" => "Sequence", "pretokenizers" => [
-                Dict("type" => "Split", "pattern" => Dict("Regex" => "[一-龥]+"), "behavior" => "Isolated", "invert" => false),
-                Dict("type" => "ByteLevel", "add_prefix_space" => false, "use_regex" => false)]),
-            "decoder" => Dict("type" => "ByteLevel"))
-        write(joinpath(directory, "tokenizer.json"), JSON3.write(tokenizer_json))
-        write(joinpath(directory, "tokenizer_config.json"), JSON3.write(Dict("bos_token"=>"<|begin_of_text|>", "eos_token"=>"<|end_of_text|>")))
+        _write_flint_test_tokenizer(directory)
         tokenizer = load_hf_flint_tokenizer(directory)
         @test vocab_size(tokenizer) == 260
         for text in ("Hello, world!", "你好，世界！12345", "Café cafe\u0301", "\0\n\t", "<|user|>hi<|assistant|>")

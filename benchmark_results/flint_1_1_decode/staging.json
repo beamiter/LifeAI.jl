@@ -1,0 +1,46 @@
+{
+    "schema": "flint-staged-import-v1",
+    "staging_bytes": 8388608,
+    "records": [
+        {
+            "name": "model.embed_tokens.weight",
+            "shape": [
+                150144,
+                2048
+            ],
+            "bytes": 614989824,
+            "sha256": "d25f25d271ad942c548ee9ee53fc59a293f7f3cdb7359dfd5a4736c4af093e1a"
+        },
+        {
+            "name": "lm_head.weight",
+            "shape": [
+                150144,
+                1024
+            ],
+            "bytes": 153747456,
+            "sha256": "671ffcdf66b520062160865b5e4b0ea16f3ca8dfce1c29d4e415cc13dd2686ef"
+        },
+        {
+            "name": "lm_head.weight_scale",
+            "shape": [
+                150144,
+                128
+            ],
+            "bytes": 19218432,
+            "sha256": "9dc3bd42cf72d4399c9bc4c99171558bd7fa30ee3c4cba9fc844b5011af065e7"
+        },
+        {
+            "name": "lm_head.weight_scale_2",
+            "shape": [
+            ],
+            "bytes": 4,
+            "sha256": "d6d5aed2c7d3802a00ad5b1da3a3558bb584bd1df5e43cbfdc8b5183f2e0054f"
+        }
+    ],
+    "revision": "cfe46781e18094d2cd010f043dafb67c280e6ff1",
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "process_peak_rss_before_import": 2518196224,
+    "process_peak_rss_after_import": 2590982144
+}

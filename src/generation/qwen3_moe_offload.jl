@@ -1978,8 +1978,7 @@ function load_hf_qwen3_moe_offload_session(
     final_scale_host = nothing
     logits_weight_host = nothing
     rope = first(values(model.blocks.layers)).attn.rope
-    cos_table = to_device(BFloat16.(rope.cos_cache[:, 1:context]))
-    sin_table = to_device(BFloat16.(rope.sin_cache[:, 1:context]))
+    cos_table, sin_table = _bf16_rope_tables(rope, context; to_device)
     caches = _qwen3_session_cache(final_scale, model, context)
     GC.gc()
     expert_pinned_upload &&

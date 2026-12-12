@@ -23,7 +23,8 @@ def main():
     manifest = json.loads(args.manifest.read_text())
     case = next(case for case in manifest['cases'] if case['prompt_tokens_official_tokenizers'] == 262143)
     content = args.prompt.read_bytes()
-    assert hashlib.sha256(content).hexdigest() == case['sha256'], 'Corpus content changed.'
+    if hashlib.sha256(content).hexdigest() != case['sha256']:
+        parser.error('Corpus content changed.')
     request = {'model': 'RecursiveSI/flint', 'messages': [{'role': 'user', 'content': content.decode()}],
                'stream': True, 'options': {'num_predict': 2, 'temperature': 0}}
     body = json.dumps(request).encode()
@@ -41,9 +42,12 @@ def main():
     # be mistaken for a successful 256K boundary check.
     for url in (args.router_url, args.worker_url):
         value = health(url)
-        assert value.get('ready') is True and value.get('model') == 'RecursiveSI/flint'
-        assert value.get('context_tokens') == 262144, 'Refusing POST: deployed context is not exactly 262144.'
-        assert value.get('active_requests', 0) == 0, 'Refusing POST while another request is active.'
+        if value.get('ready') is not True or value.get('model') != 'RecursiveSI/flint':
+            raise ValueError('Refusing POST because the requested model is not ready.')
+        if value.get('context_tokens') != 262144:
+            raise ValueError('Refusing POST because deployed context is not exactly 262144.')
+        if value.get('active_requests', 0) != 0:
+            raise ValueError('Refusing POST while another request is active.')
     for label, url in (('worker', args.worker_url), ('router', args.router_url)):
         started = time.monotonic()
         post = Request(url.rstrip('/') + '/api/chat', body,
@@ -53,16 +57,19 @@ def main():
                 raise AssertionError(f'{label} unexpectedly accepted overflow: HTTP {response.status}')
         except HTTPError as error:
             payload = json.load(error)
-            assert error.code == 400, payload
-            if label == 'worker':
-                assert payload.get('code') == 'context_length_exceeded', payload
+            if error.code != 400:
+                raise ValueError(f'{label} returned HTTP {error.code}, expected HTTP 400') from error
+            if label == 'worker' and payload.get('code') != 'context_length_exceeded':
+                raise ValueError('Worker did not report context_length_exceeded.') from error
             message = payload.get('error', '')
-            assert all(value in message for value in
-                       ('Prompt (262143 tokens)', 'output (2)', 'exceeds 262144 tokens')), payload
+            expected = ('Prompt (262143 tokens)', 'output (2)', 'exceeds 262144 tokens')
+            if not isinstance(message, str) or not all(term in message for term in expected):
+                raise ValueError(f'Unexpected {label} overflow message.') from error
             summary['results'].append({'service': label, 'status': error.code,
                 'seconds': time.monotonic() - started, 'payload': payload})
     after = health(args.router_url)
-    assert after.get('ready') is True and after.get('active_requests') == 0
+    if after.get('ready') is not True or after.get('active_requests') != 0:
+        raise ValueError('Router did not return to its ready and idle state.')
     summary['status'] = 'passed'
     summary['inference_started'] = False
     summary['no_inference_evidence'] = ('Worker returned context_length_exceeded from prepare_request, '

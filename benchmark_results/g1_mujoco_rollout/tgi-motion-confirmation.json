@@ -1,0 +1,1675 @@
+{
+  "xml_sha256": "91ea7d87815e4b58050fb1a707b01538794f53cae2459e921f4d85da65a48b2c",
+  "trace_sha256": "c6469a012948501810b0461364c491fd24fca7b3c889d0f770b4f44df9e26d3c",
+  "seeds": {
+    "train": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "test": [
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23
+    ]
+  },
+  "fit": {
+    "seed": 546,
+    "width": 96,
+    "ridge_penalty": 0.01,
+    "train_episodes": 12,
+    "train_transitions": 2153,
+    "prior": {
+      "probability": [
+        0.6776590803529958,
+        0.6706920575940548
+      ],
+      "fz": [
+        187.755149634807,
+        206.06918355782577
+      ]
+    }
+  },
+  "test_episodes": 36,
+  "test_transitions": 6652,
+  "dt_s": 0.02,
+  "schema": "g1-tgi-motion-comparison-v1",
+  "paired_endpoints": 35883,
+  "forecast_sha256": [
+    "16b4a0b6222a8d3ae65b0a44c4feca227dd3edf55cccad83cb271a02eaf83d42",
+    "2bb32fd7ab13b7c3aa55db60765268ec76266ad6f5859336e814fd9c607c314c"
+  ],
+  "training": {
+    "kind": "detached rollouts, frozen contact and force outputs",
+    "rule": "Minimize geometric mean of validation error ratios to the baseline across 4 metrics at 3 endpoints. Require one-step validation position and joint RMS at most 1.05 times baseline.",
+    "steps": [
+      1,
+      8,
+      32
+    ],
+    "rollout_length": 32,
+    "fitting_stride": 8,
+    "validation_stride": 4,
+    "clean_samples": 2153,
+    "rollout_samples": 7006,
+    "validation_windows": 447,
+    "folds": [
+      {
+        "validation_seed": 0,
+        "training_seeds": [
+          1,
+          2,
+          3
+        ],
+        "training_episodes": 9,
+        "validation_episodes": 3,
+        "windows": 132
+      },
+      {
+        "validation_seed": 1,
+        "training_seeds": [
+          0,
+          2,
+          3
+        ],
+        "training_episodes": 9,
+        "validation_episodes": 3,
+        "windows": 87
+      },
+      {
+        "validation_seed": 2,
+        "training_seeds": [
+          0,
+          1,
+          3
+        ],
+        "training_episodes": 9,
+        "validation_episodes": 3,
+        "windows": 127
+      },
+      {
+        "validation_seed": 3,
+        "training_seeds": [
+          0,
+          1,
+          2
+        ],
+        "training_episodes": 9,
+        "validation_episodes": 3,
+        "windows": 101
+      }
+    ],
+    "choices": [
+      {
+        "mass": 0,
+        "recovery": 0,
+        "eligible": true,
+        "geometric_ratio": 1,
+        "root_rms_m": [
+          0.0018386396302099265,
+          0.012297008250652311,
+          0.07362205365557245
+        ],
+        "joint_rms_rad": [
+          0.00860572674520406,
+          0.04690688110946265,
+          0.21666538747889671
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.05375737308795573,
+          0.27547521522629403
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          52.27610969918564,
+          114.24273691774016
+        ]
+      },
+      {
+        "mass": 0.005,
+        "recovery": 0.125,
+        "eligible": true,
+        "geometric_ratio": 0.9044511534649636,
+        "root_rms_m": [
+          0.001860744439709421,
+          0.012149391582042758,
+          0.058854006192666466
+        ],
+        "joint_rms_rad": [
+          0.008594500020038377,
+          0.044059546283287884,
+          0.15121801376495786
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.052051549091468405,
+          0.19707288024395084
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          50.97834970403887,
+          96.84199691324648
+        ]
+      },
+      {
+        "mass": 0.005,
+        "recovery": 0.25,
+        "eligible": true,
+        "geometric_ratio": 0.8593450141261729,
+        "root_rms_m": [
+          0.001867447366751878,
+          0.012114905255179208,
+          0.05394304381471467
+        ],
+        "joint_rms_rad": [
+          0.008611599818324673,
+          0.042651079176542005,
+          0.12859777486920337
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.05101241118954329,
+          0.16066091698362348
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          50.25401454528104,
+          87.95748646609835
+        ]
+      },
+      {
+        "mass": 0.005,
+        "recovery": 0.5,
+        "eligible": true,
+        "geometric_ratio": 0.7948673465581197,
+        "root_rms_m": [
+          0.0018890463512319271,
+          0.0121225331673713,
+          0.048384864954791586
+        ],
+        "joint_rms_rad": [
+          0.008676335340157255,
+          0.04040075806936257,
+          0.09974426907179304
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.049342139560516037,
+          0.1160702704552363
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          49.17382564998304,
+          75.07125332347432
+        ]
+      },
+      {
+        "mass": 0.01,
+        "recovery": 0.125,
+        "eligible": true,
+        "geometric_ratio": 0.8485587369036105,
+        "root_rms_m": [
+          0.0018797752587892066,
+          0.012124771869029646,
+          0.05255322584128904
+        ],
+        "joint_rms_rad": [
+          0.008611066905036597,
+          0.042252473545995664,
+          0.12296219244540649
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.05082944081225854,
+          0.15281828250078272
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          50.107443419408916,
+          86.04002378569054
+        ]
+      },
+      {
+        "mass": 0.01,
+        "recovery": 0.25,
+        "eligible": true,
+        "geometric_ratio": 0.7920309227262117,
+        "root_rms_m": [
+          0.001897669712159946,
+          0.0121327025947849,
+          0.04807640936664344
+        ],
+        "joint_rms_rad": [
+          0.008667382624959785,
+          0.040259160664847055,
+          0.09827855743011037
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04930025520843919,
+          0.11418361607807499
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          49.119724258969995,
+          74.75585224289824
+        ]
+      },
+      {
+        "mass": 0.01,
+        "recovery": 0.5,
+        "eligible": false,
+        "geometric_ratio": 0.7252593603451803,
+        "root_rms_m": [
+          0.0019571061073792844,
+          0.012274452431352483,
+          0.044453538223993554
+        ],
+        "joint_rms_rad": [
+          0.008867911461536352,
+          0.03743871370776069,
+          0.07135843015238236
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04692543510371327,
+          0.07472561679446993
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          47.6725077367981,
+          64.48133102020515
+        ]
+      },
+      {
+        "mass": 0.025,
+        "recovery": 0.125,
+        "eligible": true,
+        "geometric_ratio": 0.7651387248018378,
+        "root_rms_m": [
+          0.001924304605009596,
+          0.012208692675442164,
+          0.04667656797422551
+        ],
+        "joint_rms_rad": [
+          0.008697945243652585,
+          0.03911694767963321,
+          0.0867420217726872
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04847422989830244,
+          0.09656434733239115
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          48.57577823668217,
+          70.44525055506637
+        ]
+      },
+      {
+        "mass": 0.025,
+        "recovery": 0.25,
+        "eligible": false,
+        "geometric_ratio": 0.705456470463619,
+        "root_rms_m": [
+          0.0019790532819192806,
+          0.012356962425198475,
+          0.044178094847092904
+        ],
+        "joint_rms_rad": [
+          0.008886577758790431,
+          0.03656135465348105,
+          0.06429265230063179
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04624515383481634,
+          0.06501447763942556
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          47.28610712565821,
+          60.968920933434475
+        ]
+      },
+      {
+        "mass": 0.025,
+        "recovery": 0.5,
+        "eligible": false,
+        "geometric_ratio": 0.6671566956727609,
+        "root_rms_m": [
+          0.002160505222150848,
+          0.012795002578651932,
+          0.04255457025440344
+        ],
+        "joint_rms_rad": [
+          0.009525748587847578,
+          0.03379106520109854,
+          0.04770420956918688
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04342641322187889,
+          0.05146350231308053
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          45.43601732310304,
+          54.582209090170835
+        ]
+      },
+      {
+        "mass": 0.05,
+        "recovery": 0.125,
+        "eligible": false,
+        "geometric_ratio": 0.7068155270792962,
+        "root_rms_m": [
+          0.0019748321709227275,
+          0.012422050071252468,
+          0.04478065800196049
+        ],
+        "joint_rms_rad": [
+          0.008846184779482904,
+          0.03653918353615101,
+          0.06436656601735173
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.0464631813716384,
+          0.06634686775379856
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          47.27789939824108,
+          60.098882453350896
+        ]
+      },
+      {
+        "mass": 0.05,
+        "recovery": 0.25,
+        "eligible": false,
+        "geometric_ratio": 0.6669257846318882,
+        "root_rms_m": [
+          0.002082227581215932,
+          0.012723905589678152,
+          0.04313332860095618
+        ],
+        "joint_rms_rad": [
+          0.009213519432738985,
+          0.03395210294493352,
+          0.04894785978712819
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04388137382094067,
+          0.05247246388905009
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          45.627685594577066,
+          54.234110646870434
+        ]
+      },
+      {
+        "mass": 0.05,
+        "recovery": 0.5,
+        "eligible": false,
+        "geometric_ratio": 0.6510300502697528,
+        "root_rms_m": [
+          0.0024287887299571454,
+          0.013483120694200532,
+          0.042539969515071746
+        ],
+        "joint_rms_rad": [
+          0.01041506996314714,
+          0.03175879041271741,
+          0.039509120582253955
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.041602149901393215,
+          0.04668831737721833
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          43.66737918887742,
+          48.33932031339869
+        ]
+      },
+      {
+        "mass": 0.1,
+        "recovery": 0.125,
+        "eligible": false,
+        "geometric_ratio": 0.6726799495415583,
+        "root_rms_m": [
+          0.0020391624581614924,
+          0.012769479924975876,
+          0.04417554565604356
+        ],
+        "joint_rms_rad": [
+          0.009089005735874274,
+          0.03413738670909288,
+          0.05074008476652827
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04446665838383859,
+          0.055000628919917166
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          45.8863304765029,
+          54.38530954870148
+        ]
+      },
+      {
+        "mass": 0.1,
+        "recovery": 0.25,
+        "eligible": false,
+        "geometric_ratio": 0.6460749390542012,
+        "root_rms_m": [
+          0.0022233638269831494,
+          0.013287151764449303,
+          0.0431591409638328
+        ],
+        "joint_rms_rad": [
+          0.009691460438237572,
+          0.031832642119158046,
+          0.040252461918130096
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04194811969545609,
+          0.04756094154560934
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          43.945242226271624,
+          49.059197367001325
+        ]
+      },
+      {
+        "mass": 0.1,
+        "recovery": 0.5,
+        "eligible": false,
+        "geometric_ratio": 0.6531085497258053,
+        "root_rms_m": [
+          0.0027953892678659474,
+          0.014464336750057268,
+          0.043603971970692004
+        ],
+        "joint_rms_rad": [
+          0.011600486455624517,
+          0.03078937321329282,
+          0.03525984805696009
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04099564218766152,
+          0.04488206597066802
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          42.146688397484674,
+          45.039770436021655
+        ]
+      },
+      {
+        "mass": 0.2,
+        "recovery": 0.125,
+        "eligible": false,
+        "geometric_ratio": 0.6543135979377702,
+        "root_rms_m": [
+          0.002120355374906691,
+          0.013275591284296279,
+          0.044451841779951096
+        ],
+        "joint_rms_rad": [
+          0.009456220467878643,
+          0.032289672170476375,
+          0.042671678714104794
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.042924778838972784,
+          0.05120316835514231
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          44.70503185930223,
+          49.49563308847978
+        ]
+      },
+      {
+        "mass": 0.2,
+        "recovery": 0.25,
+        "eligible": false,
+        "geometric_ratio": 0.6405858009687699,
+        "root_rms_m": [
+          0.0024071298780802635,
+          0.014064131993920967,
+          0.04409533761785764
+        ],
+        "joint_rms_rad": [
+          0.010333470769582909,
+          0.030639065429285038,
+          0.035316168216517285
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04126799683757908,
+          0.04564385044901546
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          42.54851291009025,
+          45.95336270901277
+        ]
+      },
+      {
+        "mass": 0.2,
+        "recovery": 0.5,
+        "eligible": false,
+        "geometric_ratio": 0.6748756844126109,
+        "root_rms_m": [
+          0.003260611485487405,
+          0.015705831516193303,
+          0.04660707341929236
+        ],
+        "joint_rms_rad": [
+          0.013049959996799344,
+          0.031145558058023347,
+          0.03524540877335822
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04132126529064975,
+          0.04447390903148678
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          42.32950346449317,
+          43.21292820288578
+        ]
+      },
+      {
+        "mass": 0.5,
+        "recovery": 0.125,
+        "eligible": false,
+        "geometric_ratio": 0.6636595130614488,
+        "root_rms_m": [
+          0.0023012129452193155,
+          0.014325935326303847,
+          0.046980021719954544
+        ],
+        "joint_rms_rad": [
+          0.010297198482661118,
+          0.03192047639736426,
+          0.03827716998868306
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.0443559483872261,
+          0.04949291647669484
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          45.1457266136748,
+          48.672217527572414
+        ]
+      },
+      {
+        "mass": 0.5,
+        "recovery": 0.25,
+        "eligible": false,
+        "geometric_ratio": 0.6755482565516933,
+        "root_rms_m": [
+          0.0027929634830039084,
+          0.015554624885326288,
+          0.04911108289940948
+        ],
+        "joint_rms_rad": [
+          0.011629141883379745,
+          0.03174277308169282,
+          0.03621815186352648
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04398871366305659,
+          0.046743923787254255
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          43.6210449818333,
+          45.46330382105151
+        ]
+      },
+      {
+        "mass": 0.5,
+        "recovery": 0.5,
+        "eligible": false,
+        "geometric_ratio": 0.7677672338633353,
+        "root_rms_m": [
+          0.00416503596358808,
+          0.018232342630983195,
+          0.057864920465745366
+        ],
+        "joint_rms_rad": [
+          0.01569954553280559,
+          0.03494811146857981,
+          0.04242135130762179
+        ],
+        "brier": [
+          0.04521936137277738,
+          0.04355394082456949,
+          0.05333880213731292
+        ],
+        "force_mae_n": [
+          37.80934193874417,
+          44.9436172786789,
+          50.584137495647525
+        ]
+      }
+    ],
+    "selected": {
+      "mass": 0.025,
+      "recovery": 0.125,
+      "eligible": true,
+      "geometric_ratio": 0.7651387248018378,
+      "root_rms_m": [
+        0.001924304605009596,
+        0.012208692675442164,
+        0.04667656797422551
+      ],
+      "joint_rms_rad": [
+        0.008697945243652585,
+        0.03911694767963321,
+        0.0867420217726872
+      ],
+      "brier": [
+        0.04521936137277738,
+        0.04847422989830244,
+        0.09656434733239115
+      ],
+      "force_mae_n": [
+        37.80934193874417,
+        48.57577823668217,
+        70.44525055506637
+      ]
+    }
+  },
+  "scope": "Action-conditioned offline evaluation. Rolling windows overlap and contain feedback actions from the measured policy.",
+  "controls": {
+    "observed_state": "One-step world model from the measured state at the endpoint action.",
+    "recorded_actions": "Training-only linear regression on current and previous recorded actions. Contact clipped to [0,1], vertical force clipped below at zero."
+  },
+  "cases": [
+    {
+      "step": 1,
+      "window": 1,
+      "stride": 1,
+      "duration_s": 0.02,
+      "windows": 6616,
+      "contacts": 9036,
+      "foot_observations": 13232,
+      "hold": {
+        "brier": 0.0804111245465538,
+        "force_mae_n": 32.93560441706552
+      },
+      "train_only": {
+        "brier": 0.21666145088585437,
+        "force_mae_n": 116.50391989157764
+      },
+      "constant_velocity": {
+        "root_position_m": 0.0007995628683596439,
+        "joint_rad": 0.011430664040025334
+      },
+      "recorded_actions": {
+        "brier": 0.027067187972901474,
+        "force_mae_n": 19.091290540405673
+      },
+      "observed_state": {
+        "brier": 0.03859197137682444,
+        "force_mae_n": 30.16296179933397
+      },
+      "before": {
+        "root_position_m": 0.001215217050257368,
+        "joint_rad": 0.006929176491641205,
+        "brier": 0.03859197137682441,
+        "force_mae_n": 30.16296179933397,
+        "contact_misses": 304,
+        "misses_above_4cm": 10,
+        "misses_above_4cm_only_in_rollout": 0,
+        "gap_mae_mm": 0.0
+      },
+      "after": {
+        "root_position_m": 0.0012307493744767983,
+        "joint_rad": 0.006971604567589495,
+        "brier": 0.03859197137682441,
+        "force_mae_n": 30.16296179933397,
+        "contact_misses": 304,
+        "misses_above_4cm": 10,
+        "misses_above_4cm_only_in_rollout": 0,
+        "gap_mae_mm": 0.0
+      }
+    },
+    {
+      "step": 8,
+      "window": 8,
+      "stride": 8,
+      "duration_s": 0.16,
+      "windows": 812,
+      "contacts": 1137,
+      "foot_observations": 1624,
+      "hold": {
+        "brier": 0.5745073891625616,
+        "force_mae_n": 179.86482374310094
+      },
+      "train_only": {
+        "brier": 0.2106747460507251,
+        "force_mae_n": 114.0414548479363
+      },
+      "constant_velocity": {
+        "root_position_m": 0.019677066731635256,
+        "joint_rad": 0.20796087172940914
+      },
+      "recorded_actions": {
+        "brier": 0.022272512793290972,
+        "force_mae_n": 19.555905787844242
+      },
+      "observed_state": {
+        "brier": 0.03591265944624374,
+        "force_mae_n": 32.07821290361696
+      },
+      "before": {
+        "root_position_m": 0.008116967483216303,
+        "joint_rad": 0.03682533194966354,
+        "brier": 0.049114739541740594,
+        "force_mae_n": 46.34414647654108,
+        "contact_misses": 53,
+        "misses_above_4cm": 11,
+        "misses_above_4cm_only_in_rollout": 10,
+        "gap_mae_mm": 5.751799676209468
+      },
+      "after": {
+        "root_position_m": 0.007531127917426549,
+        "joint_rad": 0.030639222611338956,
+        "brier": 0.04716648022439512,
+        "force_mae_n": 43.17145656068866,
+        "contact_misses": 46,
+        "misses_above_4cm": 13,
+        "misses_above_4cm_only_in_rollout": 12,
+        "gap_mae_mm": 5.0469620332231955
+      }
+    },
+    {
+      "step": 1,
+      "window": 32,
+      "stride": 32,
+      "duration_s": 0.02,
+      "windows": 191,
+      "contacts": 264,
+      "foot_observations": 382,
+      "hold": {
+        "brier": 0.2591623036649215,
+        "force_mae_n": 95.63513957094352
+      },
+      "train_only": {
+        "brier": 0.21319591865673856,
+        "force_mae_n": 144.49463074273316
+      },
+      "constant_velocity": {
+        "root_position_m": 0.00134528142489235,
+        "joint_rad": 0.013221913927910812
+      },
+      "recorded_actions": {
+        "brier": 0.03660650917602901,
+        "force_mae_n": 42.379625205503366
+      },
+      "observed_state": {
+        "brier": 0.06175776809133798,
+        "force_mae_n": 53.77373854294887
+      },
+      "before": {
+        "root_position_m": 0.0011294564240275954,
+        "joint_rad": 0.008317211272274841,
+        "brier": 0.061757768091337976,
+        "force_mae_n": 53.77373854294884,
+        "contact_misses": 16,
+        "misses_above_4cm": 3,
+        "misses_above_4cm_only_in_rollout": 0,
+        "gap_mae_mm": 0.0
+      },
+      "after": {
+        "root_position_m": 0.001126341245843844,
+        "joint_rad": 0.008362356151100238,
+        "brier": 0.061757768091337976,
+        "force_mae_n": 53.77373854294884,
+        "contact_misses": 16,
+        "misses_above_4cm": 3,
+        "misses_above_4cm_only_in_rollout": 0,
+        "gap_mae_mm": 0.0
+      }
+    },
+    {
+      "step": 4,
+      "window": 32,
+      "stride": 32,
+      "duration_s": 0.08,
+      "windows": 191,
+      "contacts": 278,
+      "foot_observations": 382,
+      "hold": {
+        "brier": 0.468586387434555,
+        "force_mae_n": 116.2605036051186
+      },
+      "train_only": {
+        "brier": 0.20057502926096057,
+        "force_mae_n": 99.1123694915756
+      },
+      "constant_velocity": {
+        "root_position_m": 0.0062035915010875565,
+        "joint_rad": 0.10363712634944118
+      },
+      "recorded_actions": {
+        "brier": 0.02086079407472064,
+        "force_mae_n": 19.186334464998904
+      },
+      "observed_state": {
+        "brier": 0.02969377362107229,
+        "force_mae_n": 30.613874676451594
+      },
+      "before": {
+        "root_position_m": 0.003653460084322868,
+        "joint_rad": 0.02071469029483683,
+        "brier": 0.03190390691022738,
+        "force_mae_n": 37.40586628804026,
+        "contact_misses": 6,
+        "misses_above_4cm": 1,
+        "misses_above_4cm_only_in_rollout": 1,
+        "gap_mae_mm": 2.5160949121361007
+      },
+      "after": {
+        "root_position_m": 0.0037461726522876005,
+        "joint_rad": 0.019026286997052996,
+        "brier": 0.03184630597913538,
+        "force_mae_n": 37.916313336743514,
+        "contact_misses": 6,
+        "misses_above_4cm": 1,
+        "misses_above_4cm_only_in_rollout": 1,
+        "gap_mae_mm": 2.5546681916058374
+      }
+    },
+    {
+      "step": 8,
+      "window": 32,
+      "stride": 32,
+      "duration_s": 0.16,
+      "windows": 191,
+      "contacts": 256,
+      "foot_observations": 382,
+      "hold": {
+        "brier": 0.7094240837696335,
+        "force_mae_n": 172.64628392727718
+      },
+      "train_only": {
+        "brier": 0.2210383788304155,
+        "force_mae_n": 117.8444949382787
+      },
+      "constant_velocity": {
+        "root_position_m": 0.01773594721713756,
+        "joint_rad": 0.24547385613430192
+      },
+      "recorded_actions": {
+        "brier": 0.013933218209554519,
+        "force_mae_n": 16.366218573446844
+      },
+      "observed_state": {
+        "brier": 0.029667272155528234,
+        "force_mae_n": 29.79519193845481
+      },
+      "before": {
+        "root_position_m": 0.008090841192462242,
+        "joint_rad": 0.036547831910756584,
+        "brier": 0.054018968676154654,
+        "force_mae_n": 52.45664260500067,
+        "contact_misses": 14,
+        "misses_above_4cm": 5,
+        "misses_above_4cm_only_in_rollout": 4,
+        "gap_mae_mm": 5.9896445057857095
+      },
+      "after": {
+        "root_position_m": 0.007949625248133784,
+        "joint_rad": 0.029915488074148712,
+        "brier": 0.048651838836350915,
+        "force_mae_n": 48.79027606832429,
+        "contact_misses": 10,
+        "misses_above_4cm": 5,
+        "misses_above_4cm_only_in_rollout": 4,
+        "gap_mae_mm": 5.043294344155888
+      }
+    },
+    {
+      "step": 16,
+      "window": 32,
+      "stride": 32,
+      "duration_s": 0.32,
+      "windows": 191,
+      "contacts": 273,
+      "foot_observations": 382,
+      "hold": {
+        "brier": 0.7329842931937173,
+        "force_mae_n": 201.0742364180997
+      },
+      "train_only": {
+        "brier": 0.2061377045004292,
+        "force_mae_n": 108.06201954561831
+      },
+      "constant_velocity": {
+        "root_position_m": 0.041832407294286944,
+        "joint_rad": 0.5063442702271076
+      },
+      "recorded_actions": {
+        "brier": 0.02543302909625379,
+        "force_mae_n": 20.925725322999625
+      },
+      "observed_state": {
+        "brier": 0.031993061241257725,
+        "force_mae_n": 28.182025792619566
+      },
+      "before": {
+        "root_position_m": 0.019288384481387,
+        "joint_rad": 0.07516486125512371,
+        "brier": 0.07719578196838953,
+        "force_mae_n": 59.934193971212316,
+        "contact_misses": 30,
+        "misses_above_4cm": 13,
+        "misses_above_4cm_only_in_rollout": 13,
+        "gap_mae_mm": 13.752368483594887
+      },
+      "after": {
+        "root_position_m": 0.013555558378348558,
+        "joint_rad": 0.044150008162038484,
+        "brier": 0.05455774369195863,
+        "force_mae_n": 48.871431989534564,
+        "contact_misses": 14,
+        "misses_above_4cm": 7,
+        "misses_above_4cm_only_in_rollout": 7,
+        "gap_mae_mm": 9.103933710078294
+      }
+    },
+    {
+      "step": 32,
+      "window": 32,
+      "stride": 32,
+      "duration_s": 0.64,
+      "windows": 191,
+      "contacts": 246,
+      "foot_observations": 382,
+      "hold": {
+        "brier": 0.6884816753926701,
+        "force_mae_n": 178.6966900362305
+      },
+      "train_only": {
+        "brier": 0.23001161233146006,
+        "force_mae_n": 125.43904561502035
+      },
+      "constant_velocity": {
+        "root_position_m": 0.11625194613779107,
+        "joint_rad": 0.9475371062301531
+      },
+      "recorded_actions": {
+        "brier": 0.023407188434549378,
+        "force_mae_n": 20.436031702514875
+      },
+      "observed_state": {
+        "brier": 0.04124540087438915,
+        "force_mae_n": 32.28981808043033
+      },
+      "before": {
+        "root_position_m": 0.04867195867654297,
+        "joint_rad": 0.17595881735063437,
+        "brier": 0.24624913317964275,
+        "force_mae_n": 100.00899427435043,
+        "contact_misses": 101,
+        "misses_above_4cm": 81,
+        "misses_above_4cm_only_in_rollout": 81,
+        "gap_mae_mm": 36.8737759024724
+      },
+      "after": {
+        "root_position_m": 0.029342868284791296,
+        "joint_rad": 0.0730339487924001,
+        "brier": 0.0724967552486611,
+        "force_mae_n": 60.441108439456315,
+        "contact_misses": 18,
+        "misses_above_4cm": 4,
+        "misses_above_4cm_only_in_rollout": 4,
+        "gap_mae_mm": 14.00490764391984
+      }
+    },
+    {
+      "step": 1,
+      "window": 32,
+      "stride": 1,
+      "duration_s": 0.02,
+      "windows": 5500,
+      "contacts": 7608,
+      "foot_observations": 11000,
+      "hold": {
+        "brier": 0.08045454545454546,
+        "force_mae_n": 33.56157819466595
+      },
+      "train_only": {
+        "brier": 0.213583651214144,
+        "force_mae_n": 115.70509876461765
+      },
+      "constant_velocity": {
+        "root_position_m": 0.000829498933023226,
+        "joint_rad": 0.0116444921939837
+      },
+      "recorded_actions": {
+        "brier": 0.027853861527761887,
+        "force_mae_n": 19.953011657686453
+      },
+      "observed_state": {
+        "brier": 0.04033062364917083,
+        "force_mae_n": 32.15062004262586
+      },
+      "before": {
+        "root_position_m": 0.001308966441644433,
+        "joint_rad": 0.00742312831212615,
+        "brier": 0.040330623649170824,
+        "force_mae_n": 32.15062004262585,
+        "contact_misses": 261,
+        "misses_above_4cm": 10,
+        "misses_above_4cm_only_in_rollout": 0,
+        "gap_mae_mm": 0.0
+      },
+      "after": {
+        "root_position_m": 0.0013244363894171461,
+        "joint_rad": 0.007464892348862638,
+        "brier": 0.040330623649170824,
+        "force_mae_n": 32.15062004262585,
+        "contact_misses": 261,
+        "misses_above_4cm": 10,
+        "misses_above_4cm_only_in_rollout": 0,
+        "gap_mae_mm": 0.0
+      }
+    },
+    {
+      "step": 4,
+      "window": 32,
+      "stride": 1,
+      "duration_s": 0.08,
+      "windows": 5500,
+      "contacts": 7525,
+      "foot_observations": 11000,
+      "hold": {
+        "brier": 0.29545454545454547,
+        "force_mae_n": 104.93324357550726
+      },
+      "train_only": {
+        "brier": 0.21623682015388973,
+        "force_mae_n": 116.2006870217619
+      },
+      "constant_velocity": {
+        "root_position_m": 0.007678756810244237,
+        "joint_rad": 0.08445080153297069
+      },
+      "recorded_actions": {
+        "brier": 0.027722030435552443,
+        "force_mae_n": 19.091707618967664
+      },
+      "observed_state": {
+        "brier": 0.03965950081826349,
+        "force_mae_n": 31.179848864377483
+      },
+      "before": {
+        "root_position_m": 0.004548214547483529,
+        "joint_rad": 0.02270978421180143,
+        "brier": 0.04391670953912623,
+        "force_mae_n": 37.9047322869677,
+        "contact_misses": 310,
+        "misses_above_4cm": 32,
+        "misses_above_4cm_only_in_rollout": 23,
+        "gap_mae_mm": 2.98247307297689
+      },
+      "after": {
+        "root_position_m": 0.004533267984410194,
+        "joint_rad": 0.021374018461176182,
+        "brier": 0.043753081540844514,
+        "force_mae_n": 37.47793064143786,
+        "contact_misses": 300,
+        "misses_above_4cm": 34,
+        "misses_above_4cm_only_in_rollout": 25,
+        "gap_mae_mm": 2.943769349970601
+      }
+    },
+    {
+      "step": 8,
+      "window": 32,
+      "stride": 1,
+      "duration_s": 0.16,
+      "windows": 5500,
+      "contacts": 7422,
+      "foot_observations": 11000,
+      "hold": {
+        "brier": 0.5637272727272727,
+        "force_mae_n": 181.21955718331452
+      },
+      "train_only": {
+        "brier": 0.21951448767911866,
+        "force_mae_n": 118.51559577793076
+      },
+      "constant_velocity": {
+        "root_position_m": 0.020117701783628143,
+        "joint_rad": 0.20358175484953656
+      },
+      "recorded_actions": {
+        "brier": 0.02836602524842659,
+        "force_mae_n": 18.938281320847675
+      },
+      "observed_state": {
+        "brier": 0.0394266159469847,
+        "force_mae_n": 30.978612147736957
+      },
+      "before": {
+        "root_position_m": 0.00851867927170142,
+        "joint_rad": 0.03839116593967309,
+        "brier": 0.051141358521297225,
+        "force_mae_n": 44.622066664792634,
+        "contact_misses": 368,
+        "misses_above_4cm": 60,
+        "misses_above_4cm_only_in_rollout": 53,
+        "gap_mae_mm": 6.157567846758122
+      },
+      "after": {
+        "root_position_m": 0.008017760736246288,
+        "joint_rad": 0.032551559874804,
+        "brier": 0.04861833254118802,
+        "force_mae_n": 41.770821794306464,
+        "contact_misses": 347,
+        "misses_above_4cm": 55,
+        "misses_above_4cm_only_in_rollout": 48,
+        "gap_mae_mm": 5.519359545274215
+      }
+    },
+    {
+      "step": 16,
+      "window": 32,
+      "stride": 1,
+      "duration_s": 0.32,
+      "windows": 5500,
+      "contacts": 7212,
+      "foot_observations": 11000,
+      "hold": {
+        "brier": 0.6106363636363636,
+        "force_mae_n": 195.13807126214144
+      },
+      "train_only": {
+        "brier": 0.22611035813471955,
+        "force_mae_n": 123.10539767371053
+      },
+      "constant_velocity": {
+        "root_position_m": 0.04466581315405347,
+        "joint_rad": 0.41476289384862486
+      },
+      "recorded_actions": {
+        "brier": 0.02945075028833917,
+        "force_mae_n": 19.52915938986821
+      },
+      "observed_state": {
+        "brier": 0.03901271176090965,
+        "force_mae_n": 31.223871083782786
+      },
+      "before": {
+        "root_position_m": 0.018603258509932778,
+        "joint_rad": 0.07308878980218256,
+        "brier": 0.08691751360160975,
+        "force_mae_n": 57.73127568475197,
+        "contact_misses": 781,
+        "misses_above_4cm": 354,
+        "misses_above_4cm_only_in_rollout": 347,
+        "gap_mae_mm": 13.880813074044205
+      },
+      "after": {
+        "root_position_m": 0.013890420347476357,
+        "joint_rad": 0.04786978185232332,
+        "brier": 0.060527385485446034,
+        "force_mae_n": 48.61485331319895,
+        "contact_misses": 505,
+        "misses_above_4cm": 140,
+        "misses_above_4cm_only_in_rollout": 133,
+        "gap_mae_mm": 9.335908358239315
+      }
+    },
+    {
+      "step": 32,
+      "window": 32,
+      "stride": 1,
+      "duration_s": 0.64,
+      "windows": 5500,
+      "contacts": 6983,
+      "foot_observations": 11000,
+      "hold": {
+        "brier": 0.5798181818181818,
+        "force_mae_n": 182.635544078087
+      },
+      "train_only": {
+        "brier": 0.2332984255248304,
+        "force_mae_n": 126.53217250940538
+      },
+      "constant_velocity": {
+        "root_position_m": 0.10446632445009874,
+        "joint_rad": 0.7260113735887113
+      },
+      "recorded_actions": {
+        "brier": 0.03026183883680029,
+        "force_mae_n": 19.278374440369088
+      },
+      "observed_state": {
+        "brier": 0.039023530867934496,
+        "force_mae_n": 30.1573032236213
+      },
+      "before": {
+        "root_position_m": 0.054150370949546285,
+        "joint_rad": 0.1854176421220955,
+        "brier": 0.2464426064690949,
+        "force_mae_n": 100.54565248150607,
+        "contact_misses": 2621,
+        "misses_above_4cm": 1980,
+        "misses_above_4cm_only_in_rollout": 1978,
+        "gap_mae_mm": 37.53619932366366
+      },
+      "after": {
+        "root_position_m": 0.0279180726243521,
+        "joint_rad": 0.07179183839660813,
+        "brier": 0.09090200591644251,
+        "force_mae_n": 61.50869442937303,
+        "contact_misses": 857,
+        "misses_above_4cm": 365,
+        "misses_above_4cm_only_in_rollout": 362,
+        "gap_mae_mm": 15.430975334380161
+      },
+      "by_phase": {
+        "landing": {
+          "feet": 452,
+          "recorded_actions": {
+            "brier": 0.17991828946813196,
+            "force_mae_n": 50.694952253280775
+          },
+          "observed_state": {
+            "brier": 0.19344548363241434,
+            "force_mae_n": 86.35307778608333
+          },
+          "before": {
+            "brier": 0.5228855031191394,
+            "force_mae_n": 123.65818151597979
+          },
+          "after": {
+            "brier": 0.3256700522409845,
+            "force_mae_n": 95.10162073325763
+          }
+        },
+        "liftoff": {
+          "feet": 473,
+          "recorded_actions": {
+            "brier": 0.08733397050090624,
+            "force_mae_n": 20.967559147747412
+          },
+          "observed_state": {
+            "brier": 0.06854517899477311,
+            "force_mae_n": 7.243651247297829
+          },
+          "before": {
+            "brier": 0.17894789952034026,
+            "force_mae_n": 36.09067508097444
+          },
+          "after": {
+            "brier": 0.11963602226710897,
+            "force_mae_n": 15.55592237529086
+          }
+        },
+        "stance": {
+          "feet": 6531,
+          "recorded_actions": {
+            "brier": 0.015601093572132064,
+            "force_mae_n": 20.477931239696783
+          },
+          "observed_state": {
+            "brier": 0.038349465891213234,
+            "force_mae_n": 43.50753169577078
+          },
+          "before": {
+            "brier": 0.28982997049252757,
+            "force_mae_n": 141.76598041384668
+          },
+          "after": {
+            "brier": 0.0930989867685845,
+            "force_mae_n": 91.51476092658956
+          }
+        },
+        "swing": {
+          "feet": 3544,
+          "recorded_actions": {
+            "brier": 0.03057490129759718,
+            "force_mae_n": 12.835489848259842
+          },
+          "observed_state": {
+            "brier": 0.01663071375434166,
+            "force_mae_n": 1.4460518497386807
+          },
+          "before": {
+            "brier": 0.14023773419593183,
+            "force_mae_n": 30.238197476075182
+          },
+          "after": {
+            "brier": 0.053076151340287196,
+            "force_mae_n": 8.061188277822188
+          }
+        }
+      },
+      "by_terrain": {
+        "drop": {
+          "feet": 3704,
+          "recorded_actions": {
+            "brier": 0.03270479493940035,
+            "force_mae_n": 21.11156870973705
+          },
+          "observed_state": {
+            "brier": 0.04199372118658678,
+            "force_mae_n": 34.193054145507645
+          },
+          "before": {
+            "brier": 0.24244202179960503,
+            "force_mae_n": 99.05472459362164
+          },
+          "after": {
+            "brier": 0.09582515439373343,
+            "force_mae_n": 65.19221659085687
+          }
+        },
+        "flat": {
+          "feet": 3638,
+          "recorded_actions": {
+            "brier": 0.022810112892610902,
+            "force_mae_n": 15.006690900778748
+          },
+          "observed_state": {
+            "brier": 0.032301801034433086,
+            "force_mae_n": 21.73356973578003
+          },
+          "before": {
+            "brier": 0.1979639150825457,
+            "force_mae_n": 87.61908182565733
+          },
+          "after": {
+            "brier": 0.06703106246214147,
+            "force_mae_n": 49.38019134347492
+          }
+        },
+        "steps": {
+          "feet": 3658,
+          "recorded_actions": {
+            "brier": 0.035199145993970976,
+            "force_mae_n": 21.670455671449115
+          },
+          "observed_state": {
+            "brier": 0.042700968865198044,
+            "force_mae_n": 34.44847900659002
+          },
+          "before": {
+            "brier": 0.2987071348671442,
+            "force_mae_n": 114.91122408968039
+          },
+          "after": {
+            "brier": 0.10965737779366089,
+            "force_mae_n": 69.84104219874456
+          }
+        }
+      },
+      "by_seed": {
+        "seed_12": {
+          "feet": 960,
+          "recorded_actions": {
+            "brier": 0.029281216460885492,
+            "force_mae_n": 19.85598138547326
+          },
+          "observed_state": {
+            "brier": 0.03761093908969025,
+            "force_mae_n": 30.002039239836474
+          },
+          "before": {
+            "brier": 0.2486213719205195,
+            "force_mae_n": 102.71982113650483
+          },
+          "after": {
+            "brier": 0.09426133612039642,
+            "force_mae_n": 61.28984779453444
+          }
+        },
+        "seed_13": {
+          "feet": 920,
+          "recorded_actions": {
+            "brier": 0.03194051523311858,
+            "force_mae_n": 19.207852922005877
+          },
+          "observed_state": {
+            "brier": 0.03911123964605479,
+            "force_mae_n": 29.661241137607313
+          },
+          "before": {
+            "brier": 0.23253173219661347,
+            "force_mae_n": 96.16669730423762
+          },
+          "after": {
+            "brier": 0.08871992835802447,
+            "force_mae_n": 59.70698617961645
+          }
+        },
+        "seed_14": {
+          "feet": 706,
+          "recorded_actions": {
+            "brier": 0.025473705282680073,
+            "force_mae_n": 19.001389757444294
+          },
+          "observed_state": {
+            "brier": 0.03934210946658501,
+            "force_mae_n": 30.71252469963551
+          },
+          "before": {
+            "brier": 0.2582494446696539,
+            "force_mae_n": 112.02565633175972
+          },
+          "after": {
+            "brier": 0.0953292676789196,
+            "force_mae_n": 64.82123655898631
+          }
+        },
+        "seed_15": {
+          "feet": 1030,
+          "recorded_actions": {
+            "brier": 0.031107793736232434,
+            "force_mae_n": 18.71971285373769
+          },
+          "observed_state": {
+            "brier": 0.039806102607852493,
+            "force_mae_n": 29.000628446389488
+          },
+          "before": {
+            "brier": 0.24554227191329672,
+            "force_mae_n": 100.35043574748872
+          },
+          "after": {
+            "brier": 0.09569990518266491,
+            "force_mae_n": 60.387705787897715
+          }
+        },
+        "seed_16": {
+          "feet": 884,
+          "recorded_actions": {
+            "brier": 0.029811494156907137,
+            "force_mae_n": 20.104674590458004
+          },
+          "observed_state": {
+            "brier": 0.03818283232601941,
+            "force_mae_n": 29.442951129131373
+          },
+          "before": {
+            "brier": 0.23393774717250299,
+            "force_mae_n": 98.10282392121951
+          },
+          "after": {
+            "brier": 0.08771563231004936,
+            "force_mae_n": 61.95507442400105
+          }
+        },
+        "seed_17": {
+          "feet": 878,
+          "recorded_actions": {
+            "brier": 0.02934397912792292,
+            "force_mae_n": 18.450096393769307
+          },
+          "observed_state": {
+            "brier": 0.0373273278845216,
+            "force_mae_n": 29.661733873792084
+          },
+          "before": {
+            "brier": 0.23952577494459903,
+            "force_mae_n": 95.36843534049792
+          },
+          "after": {
+            "brier": 0.08359082393875691,
+            "force_mae_n": 62.59651287419587
+          }
+        },
+        "seed_18": {
+          "feet": 1006,
+          "recorded_actions": {
+            "brier": 0.03279947422096676,
+            "force_mae_n": 18.95852633678082
+          },
+          "observed_state": {
+            "brier": 0.04135634981203293,
+            "force_mae_n": 29.652490332344307
+          },
+          "before": {
+            "brier": 0.24570094251350968,
+            "force_mae_n": 97.27481782421827
+          },
+          "after": {
+            "brier": 0.09028167267615471,
+            "force_mae_n": 60.411803935742334
+          }
+        },
+        "seed_19": {
+          "feet": 1022,
+          "recorded_actions": {
+            "brier": 0.030628915283441676,
+            "force_mae_n": 19.35718189224879
+          },
+          "observed_state": {
+            "brier": 0.03919524720681533,
+            "force_mae_n": 30.42199395904725
+          },
+          "before": {
+            "brier": 0.2561228910562815,
+            "force_mae_n": 100.99395597795606
+          },
+          "after": {
+            "brier": 0.08484638546119291,
+            "force_mae_n": 61.8941586671291
+          }
+        },
+        "seed_20": {
+          "feet": 816,
+          "recorded_actions": {
+            "brier": 0.028575732833627087,
+            "force_mae_n": 18.883461398617744
+          },
+          "observed_state": {
+            "brier": 0.03777276809402475,
+            "force_mae_n": 31.37465818709239
+          },
+          "before": {
+            "brier": 0.23090382552616429,
+            "force_mae_n": 98.27920867816083
+          },
+          "after": {
+            "brier": 0.06991215135344443,
+            "force_mae_n": 59.433229779437404
+          }
+        },
+        "seed_21": {
+          "feet": 1012,
+          "recorded_actions": {
+            "brier": 0.02890409454137265,
+            "force_mae_n": 19.155663591999264
+          },
+          "observed_state": {
+            "brier": 0.038920270567109484,
+            "force_mae_n": 31.00269990582163
+          },
+          "before": {
+            "brier": 0.26307813690617676,
+            "force_mae_n": 101.64200595816125
+          },
+          "after": {
+            "brier": 0.11290991780150793,
+            "force_mae_n": 64.94514430783937
+          }
+        },
+        "seed_22": {
+          "feet": 770,
+          "recorded_actions": {
+            "brier": 0.03205891369882068,
+            "force_mae_n": 20.08549115681344
+          },
+          "observed_state": {
+            "brier": 0.0400817830521087,
+            "force_mae_n": 31.190949002955662
+          },
+          "before": {
+            "brier": 0.25006270796054825,
+            "force_mae_n": 105.74045303809956
+          },
+          "after": {
+            "brier": 0.08056815540641445,
+            "force_mae_n": 60.14632690032812
+          }
+        },
+        "seed_23": {
+          "feet": 996,
+          "recorded_actions": {
+            "brier": 0.031816284838152166,
+            "force_mae_n": 19.62406426722789
+          },
+          "observed_state": {
+            "brier": 0.039289426539623584,
+            "force_mae_n": 30.221493823100147
+          },
+          "before": {
+            "brier": 0.25079527053214196,
+            "force_mae_n": 100.8618070573924
+          },
+          "after": {
+            "brier": 0.100517188735047,
+            "force_mae_n": 60.81428244838699
+          }
+        }
+      }
+    }
+  ]
+}

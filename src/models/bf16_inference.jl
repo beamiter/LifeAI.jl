@@ -292,7 +292,15 @@ end
 
 function _bf16_rope_tables(model::GPTModel)
     rope = first(values(model.blocks.layers)).attn.rope
-    return BFloat16.(rope.cos_cache), BFloat16.(rope.sin_cache)
+    return _bf16_rope_tables(rope)
+end
+
+function _bf16_rope_tables(rope::RoPE, context=rope.max_seq_len; to_device=identity)
+    # Narrow the requested CPU prefix before transferring it. Views avoid
+    # full-size Float32 copies of the cosine and sine caches.
+    cosine = to_device(_bf16_storage(view(rope.cos_cache,:,1:context)))
+    sine = to_device(_bf16_storage(view(rope.sin_cache,:,1:context)))
+    return cosine, sine
 end
 
 function _bf16_forward_pass(model, ps, tokens, caches, cos_table, sin_table; start_pos)

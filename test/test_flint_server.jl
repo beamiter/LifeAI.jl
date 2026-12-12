@@ -65,6 +65,8 @@ end
         @test object.response == "你!" && object.done
         @test object.eval_count == 4 && object.prompt_eval_count == 2
         @test object.native_fp4_calls_delta == 0
+        @test object.grouped_fp4_calls_delta == 0
+        @test object.routing == "host" && !object.cuda_graph
         @test object.prompt_eval_duration == object.time_to_first_token
         @test object.prompt_eval_duration + object.decode_duration == object.total_duration
         @test 0 < object.prompt_eval_duration < object.total_duration
@@ -97,6 +99,8 @@ end
         end
         @test chunks[end].done
         @test chunks[end].native_fp4_calls_delta == 0
+        @test chunks[end].grouped_fp4_calls_delta == 0
+        @test chunks[end].routing == "host"
         @test first(chunks).phase == "prefill"
         @test first(chunks).prefill_processed == first(chunks).prompt_eval_count == 2
         @test join(String(chunk.response) for chunk in chunks) == "你!"
@@ -158,4 +162,24 @@ end
     finally
         close(server)
     end
+end
+
+@testset "Flint grouped decode option validation" begin
+    @test_throws ErrorException FHW.main(["--grouped-decode","unknown","dummy"])
+    @test_throws ErrorException FHW.main(["--routing","unknown","dummy"])
+    @test_throws ErrorException FHW.main(["--routing","device","--grouped-decode","off","dummy"])
+    @test_throws ErrorException FHW.main(["--routing","device","--backend","reference","dummy"])
+    worker = FHW.Worker()
+    @test FHW.status(worker).routing == "host"
+    @test FHW.status(worker).portable_device == "none"
+    @test !FHW.status(worker).cuda_graph
+    @test FHW.status(FHW.Worker(cuda_graph=true)).cuda_graph
+    @test_throws ErrorException FHW.main(["--cuda-graph","unknown","dummy"])
+    @test_throws ErrorException FHW.main(["--cuda-graph","on","dummy"])
+    @test_throws ErrorException FHW.main(["--portable-device","unknown","dummy"])
+    @test_throws ErrorException FHW.main(["--portable-device","reconstruct","--backend","reference","dummy"])
+    @test_throws ErrorException FHW.main(["--float-dtype","unknown","dummy"])
+    worker.bundle = (; nvfp4_device_routing=true, nvfp4_portable_device=:reconstruct)
+    @test FHW.status(worker).portable_device == "reconstruct"
+    @test FHW.status(worker).routing == "device"
 end

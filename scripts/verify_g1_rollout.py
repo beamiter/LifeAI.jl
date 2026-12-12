@@ -35,21 +35,28 @@ def read_episodes(path):
     return episodes, digest.hexdigest()
 
 
-def verify(directory):
+def verify(directory, training_reference=None):
     summary = json.loads((directory / "summary.json").read_text())
     episodes, checksum = read_episodes(directory / "trajectory.jsonl")
     if checksum != summary["trace_sha256"]:
         raise ValueError("trajectory checksum differs from report")
-    expected = {f"{terrain}-{seed}" for terrain in ("flat", "steps", "drop") for seed in range(6)}
+    test_seeds = summary.get("test_seeds", [4, 5])
+    if (not isinstance(test_seeds, list) or not test_seeds
+            or any(type(s) is not int or s < 4 for s in test_seeds)
+            or len(set(test_seeds)) != len(test_seeds)):
+        raise ValueError("invalid held-out seeds")
+    expected = {f"{terrain}-{seed}" for terrain in ("flat", "steps", "drop")
+                for seed in (*range(4), *test_seeds)}
     if set(episodes) != expected or {e["episode"] for e in summary["episodes"]} != expected or len(summary["episodes"]) != len(expected):
-        raise ValueError("expected six distinct seeds for each course")
+        raise ValueError("episode list differs from the training and held-out seeds")
     for e in summary["episodes"]:
         records = episodes[e["episode"]]
         if len(records) != e["frames"] or not 0 < len(records) <= summary["max_steps"]:
             raise ValueError("invalid episode length")
         errors, takeoffs = [], [None, None]
         for t, r in enumerate(records):
-            if (r["t"] != t or r["split"] != ("test" if r["seed"] in (4, 5) else "train")
+            if (r["t"] != t or r["split"] != ("test" if r["seed"] in test_seeds else "train")
+                    or any(r[key] != e[key] for key in ("episode", "seed", "split", "terrain"))
                     or r["episode"] != f"{r['terrain']}-{r['seed']}"):
                 raise ValueError("invalid frame index or split")
             if (len(r["state"]), len(r["next_state"]), len(r["action"]), len(r["previous_action"])) != (71, 71, 29, 29):
@@ -94,11 +101,30 @@ def verify(directory):
             np.testing.assert_allclose(np.mean(errors), stored["mean_placement_error_m"])
         elif stored["mean_placement_error_m"] is not None:
             raise ValueError("undefined placement error must be null")
+    if training_reference is not None:
+        reference = json.loads((training_reference / "summary.json").read_text())
+        rows, digest = read_episodes(training_reference / "trajectory.jsonl")
+        if digest != reference["trace_sha256"]:
+            raise ValueError("training reference checksum mismatch")
+        for key in ("mujoco", "xml_sha256", "checkpoint_sha256", "physics_dt", "control_dt",
+                    "joint_names", "terrain_profiles"):
+            if summary[key] != reference[key]:
+                raise ValueError(f"training reference mismatch for {key}")
+        expected_train = {name for name, ep in rows.items() if ep[0]["split"] == "train"}
+        actual_train = {name for name, ep in episodes.items() if ep[0]["split"] == "train"}
+        if expected_train != actual_train or any(episodes[k] != rows[k] for k in expected_train):
+            raise ValueError("training transitions have changed")
+        previous_seeds = {ep[0]["seed"] for ep in rows.values()}
+        if not previous_seeds.isdisjoint(test_seeds):
+            raise ValueError("held-out seeds overlap the reference run")
     return len(episodes), sum(map(len, episodes.values()))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    n, steps = verify(parser.parse_args().directory)
+    parser.add_argument("--training-reference", type=Path,
+                        help="require identical training records and new held-out seeds")
+    args = parser.parse_args()
+    n, steps = verify(args.directory, args.training_reference)
     print(f"Verified {n} episodes, {steps} contiguous transitions and their touchdown errors.")

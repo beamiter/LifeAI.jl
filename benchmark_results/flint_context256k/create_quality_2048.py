@@ -5,7 +5,7 @@ import hashlib
 import json
 import struct
 from pathlib import Path
-from create_quality_corpus import MARKERS, TAIL, render, build_varied, Tokenizer
+from create_quality_corpus import MARKERS, build_varied, calibrate, Tokenizer
 
 
 def main():
@@ -19,20 +19,7 @@ def main():
     tokenizer = Tokenizer.from_file(str(tokenizer_path))
     target, reserve = 260096, 2048
     prefix, record_count, first, last = build_varied(tokenizer, target)
-    base = len(tokenizer.encode(render(prefix + TAIL)).ids)
-    pad = target - base
-    assert 0 <= pad < 256
-    for _ in range(8):
-        text = prefix + ' filler' * pad + TAIL
-        rendered = render(text)
-        encoded = tokenizer.encode(rendered)
-        difference = target - len(encoded.ids)
-        if not difference:
-            break
-        pad += difference
-    assert len(encoded.ids) == target
-    raw = text.encode()
-    assert len(raw) <= 4 * 1024 * 1024
+    raw, rendered, encoded, pad = calibrate(tokenizer, prefix, target)
     name = 'quality-262144-varied-prompt-260096-reserve-2048'
     (root / (name + '.txt')).write_bytes(raw)
     ids_bytes = struct.pack('<' + 'I' * len(encoded.ids), *encoded.ids)

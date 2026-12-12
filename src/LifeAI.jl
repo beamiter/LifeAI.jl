@@ -21,6 +21,7 @@ include("generation/xla_sampling.jl")
 include("generation/token_inputs.jl")
 
 # External formats and training workflows.
+include("core/bf16_storage.jl")
 include("io/huggingface.jl")
 include("io/hf_qwen3_embedding.jl")
 include("io/hf_gpt2.jl")

@@ -79,6 +79,24 @@ def build_varied(tokenizer, target):
     return HEAD + ''.join(before) + MIDDLE + ''.join(after), len(before) + len(after), before[:2], after[-2:]
 
 
+def calibrate(tokenizer, prefix, target):
+    pad = target - len(tokenizer.encode(render(prefix + TAIL)).ids)
+    for _ in range(8):
+        if not 0 <= pad < 256:
+            raise ValueError(f'Invalid padding for {target} prompt tokens: {pad}')
+        text = prefix + ' filler' * pad + TAIL
+        rendered = render(text)
+        encoded = tokenizer.encode(rendered)
+        delta = target - len(encoded.ids)
+        if not delta:
+            raw = text.encode()
+            if len(raw) > 4 * 1024 * 1024:
+                raise ValueError('Calibrated prompt exceeds 4 MiB.')
+            return raw, rendered, encoded, pad
+        pad += delta
+    raise ValueError(f'Could not calibrate exactly {target} prompt tokens.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tokenizer-dir', type=Path, required=True)
@@ -98,20 +116,7 @@ def main():
             record_count, first, last = count * 2, [ROW.strip()], [ROW.strip()]
         else:
             prefix, record_count, first, last = build_varied(tokenizer, target)
-        base = len(tokenizer.encode(render(prefix + TAIL)).ids)
-        pad = target - base
-        assert 0 <= pad < 256, (style, cap, pad)
-        for _ in range(8):
-            text = prefix + ' filler' * pad + TAIL
-            rendered = render(text)
-            encoded = tokenizer.encode(rendered)
-            delta = target - len(encoded.ids)
-            if not delta:
-                break
-            pad += delta
-        assert len(encoded.ids) == target
-        raw = text.encode()
-        assert len(raw) <= 4 * 1024 * 1024
+        raw, rendered, encoded, pad = calibrate(tokenizer, prefix, target)
         name = f'quality-{cap}-{style}-prompt-{target}-reserve-{reserve}'
         (root / (name + '.txt')).write_bytes(raw)
         ids_bytes = struct.pack('<' + 'I' * len(encoded.ids), *encoded.ids)

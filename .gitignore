@@ -7,6 +7,14 @@ notebook/assets/
 # are reproducible, so the binaries do not belong in the repository.
 artifacts/
 benchmark_results/*
+!benchmark_results/g1_mujoco_rollout/
+benchmark_results/g1_mujoco_rollout/*
+!benchmark_results/g1_mujoco_rollout/tgi-contact-motion.json
+!benchmark_results/g1_mujoco_rollout/tgi-frozen-seeds.json
+!benchmark_results/g1_mujoco_rollout/tgi-motion-confirmation.json
+!benchmark_results/g1_mujoco_rollout/tgi-action-replication.json
+!benchmark_results/g1_mujoco_rollout/tgi-action-confirmation.json
+!benchmark_results/g1_mujoco_rollout/tgi-contact-motion.svg
 !benchmark_results/inkling2_mini/
 benchmark_results/inkling2_mini/*
 !benchmark_results/inkling2_mini/summary.json
@@ -52,6 +60,16 @@ benchmark_results/flint_1_1_decode/*
 !benchmark_results/flint_1_1_decode/workspace.json
 !benchmark_results/flint_1_1_decode/residual.json
 !benchmark_results/flint_1_1_decode/gate.json
+!benchmark_results/flint_1_1_decode/grouped.json
+!benchmark_results/flint_1_1_decode/device-routing.json
+!benchmark_results/flint_1_1_decode/compact.json
+!benchmark_results/flint_1_1_decode/staging.json
+!benchmark_results/flint_1_1_decode/import.json
+!benchmark_results/flint_1_1_decode/graph-700.json
+!benchmark_results/flint_1_1_decode/graph.json
+!benchmark_results/flint_1_1_decode/generation.json
+!benchmark_results/flint_1_1_decode/attention.json
+!benchmark_results/flint_1_1_decode/attention-kernel.json
 !benchmark_results/flint_1_1_decode/summary.json
 !benchmark_results/flint_1_1_prefill/
 benchmark_results/flint_1_1_prefill/*

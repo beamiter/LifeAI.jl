@@ -40,7 +40,8 @@ def main():
         prefix = HEAD + ROW * 18000 + MIDDLE + ROW * 18000
         base_tokens = len(tokenizer.encode(render(prefix + TAIL)).ids)
         padding = prompt_tokens - base_tokens
-        assert padding >= 0
+        if padding < 0:
+            raise ValueError('Rendered prompt exceeds its token budget before padding.')
         for _ in range(8):
             text = prefix + ' filler' * padding + TAIL
             rendered = render(text)
@@ -49,9 +50,11 @@ def main():
             if difference == 0:
                 break
             padding += difference
-        assert len(encoded.ids) == prompt_tokens
+        if len(encoded.ids) != prompt_tokens:
+            raise ValueError('Calibrated prompt length differs from requested token count.')
         data = text.encode()
-        assert len(data) <= 4 * 1024 * 1024
+        if len(data) > 4 * 1024 * 1024:
+            raise ValueError('Calibrated prompt exceeds 4 MiB.')
         name = f'flint-{prompt_tokens}-prompt-{output_tokens}-output'
         (root / (name + '.txt')).write_bytes(data)
         (root / (name + '.ids.u32')).write_bytes(struct.pack('<' + 'I' * len(encoded.ids), *encoded.ids))

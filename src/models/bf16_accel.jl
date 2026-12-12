@@ -311,7 +311,7 @@ function _bf16a_causal_mask(query_tokens::Int, key_tokens::Int)
         key_index > query_index + offset &&
             (mask[query_index, key_index] = _BF16_MASK_MIN)
     end
-    return BFloat16.(mask)
+    return _bf16_storage(mask)
 end
 
 function _bf16a_causal_padding_mask(attention_mask::AbstractMatrix{Bool})
@@ -538,8 +538,7 @@ function hf_qwen3_bf16_accel_forward(
     _validate_generation_ids(token_matrix, model.vocab_size)
     rope = first(values(model.blocks.layers)).attn.rope
     to_device = _bf16a_device_mover(ps.token_embedding.weight)
-    cos_table = to_device(BFloat16.(rope.cos_cache))
-    sin_table = to_device(BFloat16.(rope.sin_cache))
+    cos_table, sin_table = _bf16_rope_tables(rope; to_device)
     prefill_mask = to_device(_bf16a_causal_mask(seq_len, seq_len))
 
     caches = Vector{Any}(undef, model.num_layers)

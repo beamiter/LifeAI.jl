@@ -33,10 +33,27 @@ function prefill(bundle, cache, prompt, capacity, chunk_size)
     return result
 end
 
-function timed_request(bundle, prompt, continuation, chunk_size)
+function timed_request(bundle, prompt, continuation, chunk_size; cuda_graph=false)
     cache = FlintKVCache(bundle.model)
     capacity = length(prompt) + length(continuation)
     _, prefill_s = synchronized(() -> prefill(bundle, cache, prompt, capacity, chunk_size))
+    if cuda_graph
+        # Include graph preparation, the first plain token, capture and
+        # instantiation in request latency. Report steady replay separately.
+        started = time_ns()
+        graph = LifeAI._flint_decode_graph(bundle.model,bundle.parameters,cache,capacity)
+        LifeAI._flint_graph_step!(graph,first(continuation))
+        CUDA.synchronize()
+        captured = time_ns()
+        for id in Iterators.drop(continuation,1)
+            LifeAI._flint_graph_step!(graph,id)
+        end
+        CUDA.synchronize()
+        finished = time_ns()
+        @assert graph.position == capacity
+        return (; prefill_s, decode_s=(finished-started)/1e9,
+            setup_and_first_s=(captured-started)/1e9, replay_s=(finished-captured)/1e9)
+    end
     _, decode_s = synchronized() do
         for step in eachindex(continuation)
             hf_flint_forward(bundle.model, bundle.parameters, view(continuation, step:step);
@@ -48,7 +65,7 @@ function timed_request(bundle, prompt, continuation, chunk_size)
     return (; prefill_s, decode_s)
 end
 
-function logits_request(bundle, prompt, continuation, chunk_size, path)
+function logits_request(bundle, prompt, continuation, chunk_size, path; cuda_graph=false)
     cache = FlintKVCache(bundle.model)
     capacity = length(prompt) + length(continuation)
     top1_ids = Int[]
@@ -57,9 +74,15 @@ function logits_request(bundle, prompt, continuation, chunk_size, path)
         all(isfinite, logits) || error("nonfinite prefill logits")
         push!(top1_ids, argmax(logits) - 1)
         write(io, logits)
+        graph = cuda_graph ? LifeAI._flint_decode_graph(bundle.model,bundle.parameters,cache,capacity) : nothing
         for step in eachindex(continuation)
-            logits = vec(Array(hf_flint_forward(bundle.model, bundle.parameters, view(continuation, step:step);
-                cache, cache_capacity=capacity, last_only=true)))
+            result = if cuda_graph
+                LifeAI._flint_graph_step!(graph,continuation[step])
+            else
+                hf_flint_forward(bundle.model,bundle.parameters,view(continuation,step:step);
+                    cache,cache_capacity=capacity,last_only=true)
+            end
+            logits = vec(Array(result))
             all(isfinite, logits) || error("nonfinite decode logits")
             push!(top1_ids, argmax(logits) - 1)
             write(io, logits)

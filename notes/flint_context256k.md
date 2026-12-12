@@ -54,13 +54,13 @@ Julia 接口可使用 `prefill_chunk_size`、`on_prefill(processed,total)`、
 
 ## 验证记录
 
-整模型 256K HTTP 验收正在进行，结果尚未写入本记录。
+以下是早期 Flint 权重的整模型 HTTP 实测。多样文本在预留 2,048 个输出 token 时通过三处检索。极端重复文本的失败样本也一并保留。
 
 运行环境：NVIDIA RTX PRO 5000 72GB Blackwell、Julia 1.12.6 `-O1`、
 原生 cuBLASLt NVFP4，模型 revision
 `2a247be0c0aec895ccb0ac7ca92229ec6df37288`。
 
-完整原始日志和验收输入位于 JuiceFS：
+当时记录的 JuiceFS 目录为
 `/jfs/application/user/bgl/benchmarks/flint-context256k-20261028/`。
 仓库记录见 [benchmark_results](../benchmark_results/flint_context256k/)。
 
@@ -110,3 +110,25 @@ CPU portable 产物往返。长注意力专项 `108/108` 通过，包含实际 2
 真实容量、三处检索和数值回归通过；极端重复输入的退化仍作为已知限制保留。
 最终运行、源码哈希和复现范围见
 [`summary.json`](../benchmark_results/flint_context256k/summary.json)。
+
+
+### 重新校准与 HTTP 验收脚本
+
+使用官方分词器重新生成语料后，按文件哈希核对提示、零基 token ID 和清单。
+2026-12-13 在 DSW 的独立目录中用 Python 优化模式重建了全部 17 个文件，
+逐字节核对通过。两种输出预算使用相同的长度校准函数。
+脚本在优化模式下也会拒绝错误的提示哈希、上下文容量、预填充进度和生成数量。
+
+```sh
+D=benchmark_results/flint_context256k
+mkdir -p "$CORPUS"
+python3 "$D/create_corpus.py" --tokenizer-dir "$MODEL_DIR" --output-dir "$CORPUS"
+python3 "$D/create_quality_corpus.py" --tokenizer-dir "$MODEL_DIR" --output-dir "$CORPUS"
+python3 "$D/create_quality_2048.py" --tokenizer-dir "$MODEL_DIR" --corpus-dir "$CORPUS"
+FLINT_CORPUS_DIR="$CORPUS" python3 -O "$D/test_benchmark_http.py" -v
+```
+
+生成语料需要 Python 的 `tokenizers` 包，实测版本为 0.23.3。
+`CORPUS` 指向单独的输出目录。设置 `--model-id` 可以锁定请求和响应的模型。
+在共享 GPU 上，可将同一台主机上单卡 worker 的进程号传给 `--gpu-pid`。
+这时显存记录只统计该进程，采样间隔内的瞬时峰值可能遗漏。

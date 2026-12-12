@@ -10,6 +10,15 @@ import sys
 ROOT = Path(__file__).resolve().parent
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate answer key {key!r}")
+        result[key] = value
+    return result
+
+
 def strict_answer(text, expected):
     final = text.strip()
     if final.startswith('<think>'):
@@ -23,7 +32,7 @@ def strict_answer(text, expected):
     result = {'final_answer_text': final, 'strict_json_pass': False,
               'identifier_matches': {k: False for k in expected}}
     try:
-        parsed = json.loads(final)
+        parsed = json.loads(final, object_pairs_hook=unique_object)
         result['parsed_final_json'] = parsed
         result['identifier_matches'] = {key: isinstance(parsed, dict) and parsed.get(key) == value
                                         for key, value in expected.items()}
@@ -41,6 +50,8 @@ def main():
     parser.add_argument('--corpus-dir', type=Path, default=ROOT)
     parser.add_argument('--manifest', type=Path)
     parser.add_argument('--driver', type=Path, default=ROOT / 'benchmark_http.py')
+    parser.add_argument('--model-id', default='RecursiveSI/flint')
+    parser.add_argument('--gpu-pid', type=int)
     parser.add_argument('--url', default='http://127.0.0.1:11435')
     parser.add_argument('--output-dir', type=Path, required=True)
     args = parser.parse_args()
@@ -51,6 +62,9 @@ def main():
     command = [sys.executable, str(args.driver), '--url', args.url,
         '--manifest', str(manifest_path), '--prompt', str(args.corpus_dir / case['file']),
         '--max-tokens', str(case['reserved_output_tokens']), '--output-dir', str(args.output_dir)]
+    command.extend(['--model-id', args.model_id])
+    if args.gpu_pid is not None:
+        command.extend(['--gpu-pid', str(args.gpu_pid)])
     result = subprocess.run(command, capture_output=True, text=True)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     (args.output_dir / 'driver.stdout.log').write_text(result.stdout)
@@ -60,7 +74,7 @@ def main():
     driver_summary_path = args.output_dir / 'summary.json'
     driver_summary = json.loads(driver_summary_path.read_text()) if driver_summary_path.exists() else {}
     evaluation = strict_answer(text, manifest['expected_answer'])
-    summary = {'label': args.label, 'style': args.style, 'context_budget': args.budget,
+    summary = {'label': args.label, 'model_id': args.model_id, 'style': args.style, 'context_budget': args.budget,
         'prompt_tokens': case['prompt_tokens_official_tokenizers'],
         'reserved_output_tokens': case['reserved_output_tokens'],
         'actual_output_tokens': driver_summary.get('actual_output_tokens'),

@@ -817,8 +817,7 @@ function load_hf_qwen3_bf16_xla_session(
 
     _qwen3_xla_load_progress(on_progress, :runtime_allocation, :start)
     runtime_started = time_ns()
-    cos_table = Reactant.to_rarray(BFloat16.(rope.cos_cache[:, 1:context]))
-    sin_table = Reactant.to_rarray(BFloat16.(rope.sin_cache[:, 1:context]))
+    cos_table, sin_table = _bf16_rope_tables(rope, context; to_device=Reactant.to_rarray)
     cache_shape = (
         model.head_dim,
         model.num_kv_heads,

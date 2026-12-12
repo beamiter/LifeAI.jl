@@ -2,6 +2,7 @@
 """Loopback-only HTTP worker for native NVFP4 Flint generation."""
 module FlintHTTPWorker
 using LifeAI, HTTP, JSON3, Sockets, Random, Dates
+using BFloat16s: BFloat16
 using CUDA
 using Profile
 
@@ -33,10 +34,17 @@ mutable struct Worker
     generation_lock::ReentrantLock
     load_ns::Int
     generator::Any
+    cuda_graph::Bool
 end
-Worker(; model_id=MODEL_ID, context_tokens=262144, max_new_tokens=512, prefill_chunk_size=4096,generator=generate_flint_tokens) =
+Worker(; model_id=MODEL_ID, context_tokens=262144, max_new_tokens=512, prefill_chunk_size=4096,generator=generate_flint_tokens,cuda_graph=false) =
     Worker(nothing, nothing, String(model_id), false, "starting", nothing, context_tokens,
-        max_new_tokens, prefill_chunk_size,ReentrantLock(), 0, generator)
+        max_new_tokens, prefill_chunk_size,ReentrantLock(), 0, generator, cuda_graph)
+
+routing_mode(bundle) = hasproperty(bundle,:nvfp4_device_routing) &&
+    bundle.nvfp4_device_routing ? "device" : "host"
+
+portable_mode(bundle) = hasproperty(bundle,:nvfp4_portable_device) ?
+    String(bundle.nvfp4_portable_device) : "none"
 
 function status(worker::Worker)
     backend = worker.bundle !== nothing && hasproperty(worker.bundle,:nvfp4_backend) &&
@@ -46,6 +54,7 @@ function status(worker::Worker)
         prefill_chunk_size=worker.prefill_chunk_size,max_body_bytes=MAX_BODY_BYTES,
         activation_scaling=worker.bundle !== nothing && hasproperty(worker.bundle,:nvfp4_activation_scaling) ?
             String(worker.bundle.nvfp4_activation_scaling) : "none",
+        routing=routing_mode(worker.bundle), portable_device=portable_mode(worker.bundle), cuda_graph=worker.cuda_graph,
         native_fp4_backend=backend, inference_engine="lifeai_flint_context256k")
 end
 
@@ -175,8 +184,9 @@ end
 
 function generate(worker::Worker, request; write_piece=nothing,write_progress=nothing)
     started = time_ns()
+    zero_stats = (backend=:reference,native_calls=0,grouped_calls=0)
     native_before = hasproperty(worker.bundle,:parameters) ?
-        flint_native_fp4_stats(worker.bundle).native_calls : 0
+        flint_native_fp4_stats(worker.bundle) : zero_stats
     first_token_ns = Ref{Union{Nothing,Int}}(nothing)
     buffer = UTF8Buffer()
     callback = function(token)
@@ -187,7 +197,8 @@ function generate(worker::Worker, request; write_piece=nothing,write_progress=no
         end
         return nothing
     end
-    output = worker.generator(worker.bundle, request.ids; max_new_tokens=request.count,
+    graph_options = worker.cuda_graph ? (; cuda_graph=true) : NamedTuple()
+    output = worker.generator(worker.bundle, request.ids; graph_options..., max_new_tokens=request.count,
         temperature=request.temperature, on_token=callback,prefill_chunk_size=worker.prefill_chunk_size,
         on_prefill=(processed,total)->begin
             write_progress === nothing || write_progress(processed,total)
@@ -205,17 +216,19 @@ function generate(worker::Worker, request; write_piece=nothing,write_progress=no
     stopped = !isempty(output) && last(output) in worker.bundle.model.eos_token_id .+ 1
     response = write_piece === nothing ? decode(worker.tokenizer,output;skip_special_tokens=true,errors=:replace) : ""
     native_stats = hasproperty(worker.bundle,:parameters) ? flint_native_fp4_stats(worker.bundle) :
-        (backend=:reference,native_calls=0)
+        zero_stats
     return (model=worker.model_id, created_at=string(now(UTC)), response=response, done=true,
         done_reason=stopped ? "stop" : "length", total_duration=duration,
         load_duration=worker.load_ns, prompt_eval_count=length(request.ids), eval_count=length(output),
         eval_duration=duration, time_to_first_token=first_token_ns[] === nothing ? nothing : prefill_duration,
         prompt_eval_duration=prefill_duration,decode_duration=decode_duration,
         lifeai=(decode_tokens_per_second=decode_rate,decode_eval_count=decode_count),
+        routing=routing_mode(worker.bundle), portable_device=portable_mode(worker.bundle), cuda_graph=worker.cuda_graph,
         native_fp4_backend=String(native_stats.backend),native_fp4_calls=native_stats.native_calls,
         activation_scaling=hasproperty(worker.bundle,:nvfp4_activation_scaling) ?
             String(worker.bundle.nvfp4_activation_scaling) : "none",
-        native_fp4_calls_delta=native_stats.native_calls-native_before)
+        native_fp4_calls_delta=native_stats.native_calls-native_before.native_calls,
+        grouped_fp4_calls_delta=native_stats.grouped_calls-native_before.grouped_calls)
 end
 
 function handler(worker::Worker, stream::HTTP.Stream)
@@ -277,7 +290,8 @@ function handler(worker::Worker, stream::HTTP.Stream)
 end
 
 function load_worker!(worker::Worker; model_dir, quantized_dir=nothing, device="cuda", backend="native",
-        activation_scaling=:token, portable_device=:auto, save_quantized=false, warmup=true)
+        activation_scaling=:token, portable_device=:auto, grouped_decode=true, device_routing=false,
+        dtype::Type=Float32, save_quantized=false, warmup=true)
     started = time_ns()
     try
         mapper = if device == "cuda"
@@ -300,30 +314,48 @@ function load_worker!(worker::Worker; model_dir, quantized_dir=nothing, device="
         packed_checkpoint = !artifact && is_hf_flint_nvfp4(source)
         worker.phase = artifact ? "loading_artifact" : packed_checkpoint ? "importing_nvfp4" : "quantizing"
         println(stderr,"[Flint] ",worker.phase," ",source); flush(stderr)
-        raw = artifact ? load_flint_quantized(source;device=mapper) :
-            load_hf_flint_quantized(source;scheme=:nvfp4,device=mapper,
+        storage = portable_device === :auto ? (packed_checkpoint ? :cuda : :cpu) : portable_device
+        worker.cuda_graph && !device_routing && error("Flint CUDA graph requires device routing")
+        worker.cuda_graph && !artifact && dtype !== BFloat16 &&
+            error("--cuda-graph on requires --float-dtype bf16 for Hugging Face checkpoints")
+        direct = packed_checkpoint && backend == "native" && storage === :reconstruct
+        raw = if direct
+            load_hf_flint_native_nvfp4(source; dtype, activation_scaling, grouped_decode,
+                device_routing, on_progress=progress)
+        elseif artifact
+            load_flint_quantized(source;device=mapper)
+        else
+            load_hf_flint_quantized(source;scheme=:nvfp4,dtype,device=mapper,
                 quantize_on_device=(device == "cuda"),on_progress=progress)
+        end
+        if artifact && dtype === BFloat16 && eltype(raw.parameters["model.embed_tokens.weight"]) !== dtype
+            error("The requested BF16 embedding differs from the stored artifact")
+        end
         if save_quantized
             quantized_dir === nothing && error("--save-quantized requires --quantized-dir")
             artifact || save_flint_quantized(quantized_dir,raw)
         end
-        worker.phase = "reclaiming_quantization_buffers"
-        GC.gc()
-        device == "cuda" && CUDA.reclaim()
-        worker.phase = "preparing_native"
-        storage = portable_device === :auto ? (packed_checkpoint ? :cuda : :cpu) : portable_device
-        bundle = backend == "native" ? prepare_flint_nvfp4(raw;on_progress=progress,portable_device=storage,activation_scaling) : raw
-        # The loader owns this source dictionary. Break its GPU references
-        # explicitly: compiler roots may keep an earlier raw SSA value alive
-        # through GC inside this frame. Floating parameters remain owned by
-        # the prepared bundle's separate dictionary.
-        backend == "native" && empty!(raw.parameters)
+        bundle = if direct || backend != "native"
+            raw
+        else
+            worker.phase = "reclaiming_quantization_buffers"
+            GC.gc()
+            device == "cuda" && CUDA.reclaim()
+            worker.phase = "preparing_native"
+            prepared = prepare_flint_nvfp4(raw;on_progress=progress,portable_device=storage,
+                activation_scaling,grouped_decode,device_routing)
+            # This loader owns the source dictionary. Drop only the temporary
+            # map after the prepared bundle owns the floating parameters.
+            empty!(raw.parameters)
+            prepared
+        end
         raw = nothing
         GC.gc()
         device == "cuda" && CUDA.reclaim()
         worker.tokenizer = load_hf_flint_tokenizer(source)
         worker.context_tokens = min(worker.context_tokens,bundle.model.max_position_embeddings)
         worker.max_new_tokens = min(worker.max_new_tokens,worker.context_tokens-1)
+        worker.cuda_graph && LifeAI._flint_validate_graph(bundle.model,bundle.parameters)
         worker.bundle = bundle
         if backend == "native"
             memory = flint_native_fp4_stats(bundle)
@@ -335,7 +367,7 @@ function load_worker!(worker::Worker; model_dir, quantized_dir=nothing, device="
             worker.phase = "warming"
             println(stderr,"[Flint] warming prefill/decode kernels"); flush(stderr)
             generate_flint_tokens(bundle,[bundle.model.bos_token_id+1];
-                max_new_tokens=2,temperature=0,eos_ids=Int[])
+                max_new_tokens=worker.cuda_graph ? 3 : 2,temperature=0,eos_ids=Int[],cuda_graph=worker.cuda_graph)
             CUDA.synchronize()
         end
         GC.gc()
@@ -357,7 +389,7 @@ end
 function main(args)
     options = Dict("port"=>"11437","model-dir"=>"","model-id"=>MODEL_ID,"quantized-dir"=>"","device"=>"cuda","backend"=>"native",
         "context-tokens"=>"262144","prefill-chunk-size"=>"4096","activation-scaling"=>"token","max-new-tokens"=>"512",
-        "portable-device"=>"auto")
+        "portable-device"=>"auto","float-dtype"=>"f32","cuda-graph"=>"off","grouped-decode"=>"auto","routing"=>"host")
     save = false
     warmup = true
     i = 1
@@ -379,8 +411,21 @@ function main(args)
     0 <= port <= 65535 || error("--port must be in 0:65535")
     options["device"] in ("cpu","cuda") || error("--device must be cpu or cuda")
     options["backend"] in ("native","reference") || error("--backend must be native or reference")
+    options["grouped-decode"] in ("auto","off") || error("--grouped-decode must be auto or off")
+    options["routing"] in ("host","device") || error("--routing must be host or device")
+    device_routing = options["routing"] == "device"
+    device_routing && (options["backend"] != "native" || options["grouped-decode"] != "auto") &&
+        error("--routing device requires native grouped decode")
     options["activation-scaling"] in ("global","token") || error("--activation-scaling must be global or token")
-    options["portable-device"] in ("auto","cpu","cuda") || error("--portable-device must be auto, cpu or cuda")
+    options["portable-device"] in ("auto","cpu","cuda","reconstruct") ||
+        error("--portable-device must be auto, cpu, cuda or reconstruct")
+    options["portable-device"] == "reconstruct" && options["backend"] != "native" &&
+        error("--portable-device reconstruct requires native NVFP4")
+    options["cuda-graph"] in ("on","off") || error("--cuda-graph must be on or off")
+    cuda_graph = options["cuda-graph"] == "on"
+    cuda_graph && !device_routing && error("--cuda-graph on requires --routing device")
+    options["float-dtype"] in ("f32","bf16") || error("--float-dtype must be f32 or bf16")
+    dtype = options["float-dtype"] == "bf16" ? BFloat16 : Float32
     options["backend"] == "native" && options["device"] != "cuda" && error("Native backend requires CUDA")
     model_dir = isempty(options["model-dir"]) ? nothing : abspath(options["model-dir"])
     quantized_dir = isempty(options["quantized-dir"]) ? nothing : abspath(options["quantized-dir"])
@@ -392,13 +437,13 @@ function main(args)
     1 <= prefill_chunk_size <= 16384 || error("--prefill-chunk-size must be in 1:16384")
     1 <= max_new_tokens <= 262143 || error("--max-new-tokens must be in 1:262143")
     isempty(strip(options["model-id"])) && error("--model-id must not be empty")
-    worker = Worker(;model_id=options["model-id"],context_tokens,prefill_chunk_size,max_new_tokens)
+    worker = Worker(;model_id=options["model-id"],context_tokens,prefill_chunk_size,max_new_tokens,cuda_graph)
     server = HTTP.listen!(stream -> handler(worker,stream), ip"127.0.0.1",port;verbose=-1)
     println(stderr,"[Flint] listening on 127.0.0.1:",port,"; loading asynchronously")
     flush(stderr)
     @async load_worker!(worker;model_dir,quantized_dir,device=options["device"],backend=options["backend"],
         activation_scaling=Symbol(options["activation-scaling"]),portable_device=Symbol(options["portable-device"]),
-        save_quantized=save,warmup)
+        grouped_decode=options["grouped-decode"] == "auto", device_routing, dtype, save_quantized=save,warmup)
     wait(server)
 end
 end # module

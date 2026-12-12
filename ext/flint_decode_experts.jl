@@ -8,7 +8,9 @@ function _flint_expert_workspace(hidden, widths, projections)
     packed = map(p -> CUDA.CuArray{UInt8}(undef, p[3].padded_k ÷ 2, 1), projections)
     scales = map(p -> CUDA.zeros(UInt8, 128 * 4 * cld(p[3].padded_k, 64)), projections)
     scalars = map(_ -> CUDA.CuArray{Float32}(undef, 4), projections)
-    return _FlintExpertWorkspace(hidden, widths, gate_up, down, packed, scales, scalars)
+    sm120 = hidden == 2048 && widths == (512,512,512,512,512,512,1024) &&
+        CUDA.capability(CUDA.device()) == v"12.0" && CUDA.compiler_version() >= v"12.8"
+    return _FlintExpertWorkspace(hidden, widths, sm120, gate_up, down, packed, scales, scalars)
 end
 
 # One block owns one expert's entire activation. Overwrite its dead gate,
@@ -17,9 +19,11 @@ function _flint_expert_pack_kernel!(packed, scales, scalars, gate_up, widths, we
     expert = CUDA.blockIdx().x
     thread = CUDA.threadIdx().x
     @inbounds begin
-        gate, up = gate_up[2expert-1], gate_up[2expert]
-        width, weight_scale = widths[expert], weight_scales[expert]
-        payload, blocks, params = packed[expert], scales[expert], scalars[expert]
+        gate, up = _flint_select_arg(gate_up, 2expert-1), _flint_select_arg(gate_up, 2expert)
+        width, weight_scale = _flint_select_arg(widths, expert), _flint_select_arg(weight_scales, expert)
+        payload = _flint_select_arg(packed, expert)
+        blocks = _flint_select_arg(scales, expert)
+        params = _flint_select_arg(scalars, expert)
     end
     row = thread
     while row <= width
@@ -47,13 +51,22 @@ end
 
 function _flint_expert_group!(scratch::_FlintExpertWorkspace{N}, projections, x, factors, context, stream, gate) where N
     weights = ntuple(i -> projections[cld(i,2)][isodd(i) ? 1 : 2], 2N)
-    _native_fp4_decode_multi!(scratch.gate_up, weights, x, context, stream; check_finite=false)
+    grouped = _flint_use_grouped_decode(scratch, projections)
+    if grouped
+        _flint_sm120_gate_up!(scratch, weights, x, context)
+    else
+        _native_fp4_decode_multi!(scratch.gate_up, weights, x, context, stream; check_finite=false)
+    end
     weight_scales = map(p -> p[3].weight.global_scale, projections)
     CUDA.@cuda threads=256 blocks=N _flint_expert_pack_kernel!(
         scratch.packed, scratch.scales, scratch.scalars, scratch.gate_up, scratch.widths, weight_scales)
-    for i in 1:N
-        _native_fp4_decode_matmul!(scratch.down[i], projections[i][3], context, stream,
-            scratch.packed[i], scratch.scales[i], pointer(scratch.scalars[i],1), pointer(scratch.scalars[i],2))
+    if grouped
+        _flint_sm120_down!(scratch, projections)
+    else
+        for i in 1:N
+            _native_fp4_decode_matmul!(scratch.down[i], projections[i][3], context, stream,
+                scratch.packed[i], scratch.scales[i], pointer(scratch.scalars[i],1), pointer(scratch.scalars[i],2))
+        end
     end
     # The forward consumes its private branch before the next layer. Direct
     # callers still receive independent results, including for padded weights.
