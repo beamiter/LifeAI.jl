@@ -6062,8 +6062,11 @@ end
 
 include("flint_nvfp4_native.jl")
 include("flint_decode_kernels.jl")
+include("flint_decode_experts.jl")
+include("flint_prefill_experts.jl")
 include("flint_kv_decode.jl")
 include("flint_long_attention.jl")
+include("flint_decode_workspace.jl")
 include("inkling2_attention.jl")
 include("ripple_offload.jl")
 include("ripple_projection.jl")

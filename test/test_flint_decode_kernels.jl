@@ -4,6 +4,39 @@ CUDA.functional() || error("Flint fused CUDA kernel tests require a functional G
 CUDA.allowscalar(false)
 const _FlintDecodeKernelExt = Base.get_extension(LifeAI,:LifeAICUDAExt)
 
+@testset "Fused Flint expert activation and NVFP4 packing" begin
+    # This kernel has no Blackwell-specific instructions. Check its bytes on
+    # ordinary CUDA devices too, including partial blocks and a second thread pass.
+    rng = Xoshiro(2026121201)
+    widths = (1, 37, 512, 1024, 4129)
+    padded = map(n -> cld(n, 32) * 32, widths)
+    weights = Tuple(rand(rng, Float32, length(widths)))
+    gate_up = ntuple(2length(widths)) do i
+        width = widths[cld(i, 2)]
+        values = randn(rng, Float32, cld(width,4)*4, 1)
+        values[width+1:end] .= NaN32
+        CUDA.cu(values)
+    end
+    fill!(gate_up[1], 0f0)
+    activated = ntuple(length(widths)) do i
+        gate, up = gate_up[2i-1], gate_up[2i]
+        ((gate ./ (1f0 .+ exp.(-gate))) .* up)[1:widths[i], :]
+    end
+    packed = map(k -> CUDA.zeros(UInt8, k ÷ 2, 1), padded)
+    scales = map(k -> CUDA.zeros(UInt8, 512 * cld(k, 64)), padded)
+    scalars = map(_ -> CUDA.zeros(Float32, 4), widths)
+    CUDA.@cuda threads=256 blocks=length(widths) _FlintDecodeKernelExt._flint_expert_pack_kernel!(
+        packed, scales, scalars, gate_up, widths, weights)
+    for i in eachindex(widths)
+        expected = quantize_nvfp4(permutedims(Array(activated[i])))
+        device = LifeAI._flint_weight_to_device(CUDA.cu, expected)
+        payload, blocks = _FlintDecodeKernelExt._native_fp4_repack(device, 1, padded[i])
+        @test Array(packed[i]) == Array(payload)
+        @test Array(scales[i]) == Array(blocks)
+        @test Array(scalars[i]) == Float32[expected.global_scale * weights[i], 0, expected.global_scale, 0]
+    end
+end
+
 function flint_kernel_norm_reference(input, weight, epsilon)
     return input .* inv.(sqrt.(sum(abs2,input;dims=1)./size(input,1) .+ Float32(epsilon))) .*
         reshape(weight,:,ntuple(_->1,ndims(input)-1)...)
@@ -36,6 +69,120 @@ end
     @test all(iszero,Array(LifeAI._flint_norm(CUDA.zeros(Float32,2048,1),CUDA.ones(Float32,2048),1f-5)))
     @test_throws DimensionMismatch LifeAI._flint_norm(CUDA.zeros(Float32,17,1),CUDA.ones(Float32,16),1f-5)
     @test size(LifeAI._flint_norm(CUDA.zeros(Float32,17,0),CUDA.ones(Float32,17),1f-5))==(17,0)
+end
+
+@testset "Flint BF16 norm uses the CUDA reduction order" begin
+    rng = Xoshiro(2026121211)
+    for shape in ((128,4,1), (128,32,1), (2048,1), (128,8,1), (128,4,17),
+                  (128,32,4096), (2048,2), (2048,128), (2048,512), (2051,1), (32,), (17,3))
+        weights = LifeAI.BFloat16.(randn(rng, Float32, first(shape)))
+        device_weights = CUDA.CuArray(weights)
+        for i in 1:(prod(shape) > 65536 ? 1 : 8)
+            x = randn(rng, Float32, shape)
+            if i == 2
+                fill!(x, -0f0)
+            elseif i == 3
+                x .*= 1f-18
+            elseif i == 4
+                x[1:37:end] .*= 1000f0
+            elseif i == 5
+                x .*= 1f15
+            end
+            input = CUDA.CuArray(x)
+            epsilon = isodd(i) ? 1f-6 : 1f-5
+            expected = invoke(LifeAI._flint_norm, Tuple{Any,Any,Any}, input, device_weights, epsilon)
+            actual = LifeAI._flint_norm(input, device_weights, epsilon)
+            @test size(actual) == shape
+            @test reinterpret(UInt32, Array(actual)) == reinterpret(UInt32, Array(expected))
+            @test isequal(Array(input), x)
+        end
+        @test Array(device_weights) == weights
+    end
+    scale = CUDA.CuArray(ones(LifeAI.BFloat16,2048))
+    @test size(LifeAI._flint_norm(CUDA.zeros(Float32,2048,0), scale, 1f-5)) == (2048,0)
+    @test_throws DimensionMismatch LifeAI._flint_norm(CUDA.zeros(Float32,128,4,1), scale, 1f-5)
+    @test_throws ArgumentError LifeAI._flint_norm(CUDA.zeros(Float32,0,1),
+        CUDA.CuArray(LifeAI.BFloat16[]), 1f-5)
+    sources = [CUDA.cu(randn(rng,Float32,2048,1)) for _ in 1:6]
+    expected = [Array(invoke(LifeAI._flint_norm, Tuple{Any,Any,Any}, x, scale, 1f-6))
+        for x in sources]
+    tasks = [@async LifeAI._flint_norm(x, scale, 1f-6) for x in sources]
+    @test all(isequal(Array(fetch(job)), ref) for (job,ref) in zip(tasks,expected))
+    @test length(_FlintDecodeKernelExt._flint_decode_kernel_context().norm_warps) <= 3
+end
+
+# Simulate CUDA.jl's adjacent-lane shuffle on the host, including neutral
+# lanes in a final partial block. Use powers of two to pad each reduction.
+function flint_norm_tree(values)
+    sums = zeros(Float32, nextpow(2, length(values)))
+    copyto!(sums, 1, values, 1, length(values))
+    while length(sums) > 1
+        sums = sums[1:2:end] .+ sums[2:2:end]
+    end
+    return only(sums)
+end
+
+@testset "Flint BF16 norm block geometries" begin
+    ext = _FlintDecodeKernelExt
+    cache = ext._flint_decode_kernel_context().norm_warps
+    # Require actual dispatch for the head shapes if the device can reduce
+    # all 128 rows in one CUDA block. The hidden shape can use a fallback.
+    for heads in (4,32)
+        shape = (128, heads, 1)
+        plan = ext._qwen3_build_abs2_plan(CUDA.zeros(Float32,1,heads,1), CUDA.zeros(Float32,shape))
+        @test cache[heads] == (plan.mode === :single && plan.threads == 128 ? 4 : 0)
+    end
+    x = randn(Xoshiro(2026121212), Float32, 2048, 1)
+    input = CUDA.CuArray(x)
+    weight = CUDA.CuArray(ones(LifeAI.BFloat16,2048))
+    plan = ext._qwen3_build_abs2_plan(CUDA.zeros(Float32,1,1), input)
+    if plan.mode === :partial && 256 <= plan.threads <= 1024 &&
+            plan.threads % 32 == 0 && plan.blocks == cld(2048, plan.threads)
+        @test cache[1] == plan.threads ÷ 32
+    end
+    # Exercise the fused kernel itself even when the device selected a
+    # fallback. Different block widths imply different Float32 addition trees.
+    for warps in (8, 13, 16, 20, 24, 32)
+        partials = [flint_norm_tree(abs2.(x[start:min(end,start+32warps-1)]))
+            for start in 1:32warps:length(x)]
+        total = flint_norm_tree(partials)
+        expected = x .* inv(sqrt(total / 2048f0 + 1f-6))
+        output = similar(input)
+        CUDA.@cuda threads=256 blocks=1 _FlintDecodeKernelExt._flint_bf16_norm_kernel!(
+            output, input, weight, 1f-6, warps, Val(2048))
+        @test reinterpret(UInt32, Array(output)) == reinterpret(UInt32, expected)
+    end
+end
+
+@testset "Flint BF16 query and key normalization with rotary windows" begin
+    rng = Xoshiro(2026121214)
+    for (d, heads, tokens, start) in ((128,4,1,2047), (128,32,1,262143), (128,4,2,2047),
+            (128,32,129,1999), (128,4,1024,8192), (128,32,1024,1537),
+            (128,4,4096,4096), (128,32,4096,1023), (128,8,9,42), (64,4,2,2047))
+        x = randn(rng, Float32, d, heads, tokens)
+        w = LifeAI.BFloat16.(randn(rng, Float32, d))
+        input, weight = CUDA.CuArray(x), CUDA.CuArray(w)
+        for positions in (nothing, start:start+tokens-1)
+            expected = LifeAI._flint_norm(input, weight, 1f-6)
+            positions === nothing || (expected = LifeAI._flint_rope(expected, positions, 1000000.0))
+            out = LifeAI._flint_prepare_heads(input, weight, 1f-6, positions, 1000000.0)
+            @test size(out) == size(x)
+            @test reinterpret(UInt32, Array(out)) == reinterpret(UInt32, Array(expected))
+        end
+        @test Array(input) == x
+        @test Array(weight) == w
+    end
+    x = CUDA.cu(randn(rng, Float32, 128, 4, 4))
+    weight = CUDA.CuArray(ones(LifeAI.BFloat16,128))
+    @test_throws DimensionMismatch LifeAI._flint_prepare_heads(x,
+        CUDA.CuArray(ones(LifeAI.BFloat16,127)), 1f-5, 0:3, 10000)
+    starts = [2048i-2 for i in 1:10]
+    tasks = [@async LifeAI._flint_prepare_heads(x, weight, 1f-5, p:p+3, 10000) for p in starts]
+    for (task,p) in zip(tasks,starts)
+        ref = LifeAI._flint_rope(LifeAI._flint_norm(x, weight, 1f-5), p:p+3, 10000)
+        @test reinterpret(UInt32, Array(fetch(task))) == reinterpret(UInt32, Array(ref))
+    end
+    @test length(_FlintDecodeKernelExt._flint_decode_kernel_context().rope_tables) <= 8
 end
 
 @testset "Cached fused Flint RoPE matches CPU trigonometric windows" begin

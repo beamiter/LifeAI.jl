@@ -136,7 +136,7 @@ function _flint_attention_context(q, k, v, sinks, mask)
         reshape(permutedims(reshape(context, d, group, n, kvheads), (1, 2, 4, 3)), d, heads, n)
 end
 
-function _flint_attention_long(q, k, v, sinks, first_key_position, query_position, window;max_query_batch::Int=512)
+function _flint_attention_long(q, k, v, sinks, first_key_position, query_position, window;max_query_batch::Int=512, workspace=nothing)
     keys = first_key_position:first_key_position+size(k,3)-1
     queries = query_position:query_position+size(q,3)-1
     allowed = [kp <= qp && (window == 0 || kp > qp-window) for kp in keys, qp in queries]
@@ -163,26 +163,43 @@ end
 _flint_kv_append(k, v, past, position, window::Int; capacity_hint::Int=0) =
     _flint_kv_append_reference(k, v, past, position, window;capacity_hint)
 
-function _flint_attention(model, parameters, prefix, x, layer, past, position; cache_capacity::Int=0)
+# The CUDA implementation can reuse private projection storage within one
+# forward. Other backends keep allocating their ordinary, independent results.
+_flint_decode_workspace(model, parameters, x, position) = nothing
+_flint_embed(table, ids) = permutedims(Float32.(table[ids, :]))
+
+function _flint_residual_norm!(workspace, x, branch, weight, epsilon)
+    residual = x .+ branch
+    return residual, _flint_norm(residual, weight, epsilon)
+end
+_flint_attention_qkv(workspace, weights, x) = (_flint_linear_multi(weights, x), nothing)
+_flint_attention_output(workspace, weight, x) = _flint_linear(weight, x)
+
+function _flint_prepare_heads(input, weight, epsilon, positions, theta; reuse_input=false)
+    normalized = _flint_norm(input, weight, epsilon)
+    return positions === nothing ? normalized : _flint_rope(normalized, positions, theta)
+end
+
+function _flint_attention(model, parameters, prefix, x, layer, past, position; cache_capacity::Int=0, workspace=nothing)
     d, heads, kvheads = model.head_dim, model.num_attention_heads, model.num_key_value_heads
     n = size(x, 2)
-    q_projection, k_projection, v_projection = _flint_linear_multi((
+    (q_projection, k_projection, v_projection), active = _flint_attention_qkv(workspace, (
         parameters[prefix * "q_proj.weight"], parameters[prefix * "k_proj.weight"],
         parameters[prefix * "v_proj.weight"]), x)
-    q = _flint_norm(reshape(q_projection, d, heads, n), parameters[prefix * "q_norm.weight"], model.rms_norm_eps)
-    k = _flint_norm(reshape(k_projection, d, kvheads, n), parameters[prefix * "k_norm.weight"], model.rms_norm_eps)
-    v = reshape(v_projection, d, kvheads, n)
     local_attention = model.layer_types[layer] == "sliding_attention"
-    if local_attention
-        q = _flint_rope(q, position:position+n-1, model.rope_theta)
-        k = _flint_rope(k, position:position+n-1, model.rope_theta)
-    end
+    positions = local_attention ? (position:position+n-1) : nothing
+    q = _flint_prepare_heads(reshape(q_projection, d, heads, n), parameters[prefix * "q_norm.weight"],
+        model.rms_norm_eps, positions, model.rope_theta; reuse_input=active !== nothing)
+    k = _flint_prepare_heads(reshape(k_projection, d, kvheads, n), parameters[prefix * "k_norm.weight"],
+        model.rms_norm_eps, positions, model.rope_theta; reuse_input=active !== nothing)
+    v = reshape(v_projection, d, kvheads, n)
     window = local_attention ? model.sliding_window : 0
     appended = _flint_kv_append(k, v, past, position, window;capacity_hint=cache_capacity)
     k, v, first_position = appended.key, appended.value, appended.first_position
     sinks = parameters[prefix * "softmax_offset"]
-    output = _flint_attention_long(q,k,v,sinks,first_position,position,window)
-    return _flint_linear(parameters[prefix * "o_proj.weight"], reshape(output, d*heads, n)), appended.updated
+    output = _flint_attention_long(q, k, v, sinks, first_position, position, window; workspace=active)
+    projected = _flint_attention_output(active, parameters[prefix * "o_proj.weight"], reshape(output, d*heads, n))
+    return projected, appended.updated
 end
 
 function _flint_mlp(parameters, prefix, x)
@@ -193,26 +210,55 @@ end
 
 _flint_sample_token(logits, rng; kwargs...) = _sample_token(vec(Array(logits)), rng; kwargs...)
 
+# Scan in ascending expert order and insert after equal Float32 sigmoid scores.
+# This preserves the stable partialsortperm! order even when several distinct
+# logits saturate to the same score. Only small k uses the insertion path.
+function _flint_select_small!(ids, selected, logits, token)
+    k = length(selected)
+    count = 0
+    @inbounds for expert in axes(logits, 1)
+        score = 1f0 / (1f0 + exp(-logits[expert, token]))
+        count == k && score <= selected[k] && continue
+        count = min(count + 1, k)
+        pos = count
+        while pos > 1 && score > selected[pos-1]
+            selected[pos] = selected[pos-1]
+            ids[pos, token] = ids[pos-1, token]
+            pos -= 1
+        end
+        selected[pos] = score
+        ids[pos, token] = expert
+    end
+    return nothing
+end
+
 """Sigmoid top-k routing. Returns one-based expert IDs and normalized scores."""
 function flint_topk_routing(logits::AbstractMatrix, k::Integer; normalize::Bool=true)
     0 < k <= size(logits, 1) || throw(ArgumentError("invalid Flint expert top-k"))
     # Host routing is deliberate: the reference path dispatches only used experts.
     host_logits = Array(_flint_f32(logits))
     all(isfinite, host_logits) || throw(ArgumentError("Flint router logits must be finite"))
-    scores = 1f0 ./ (1f0 .+ exp.(-host_logits))
-    ids = Matrix{Int}(undef, k, size(scores, 2))
+    ids = Matrix{Int}(undef, k, size(host_logits, 2))
     weights = Matrix{Float32}(undef, size(ids))
-    order_buffer = Vector{Int}(undef, size(scores, 1))
-    for t in axes(scores, 2)
-        order = partialsortperm!(order_buffer, view(scores, :, t), 1:k; rev=true)
-        ids[:, t] = order
-        selected = scores[order, t]
+    selected = Vector{Float32}(undef, k)
+    small = k <= 8
+    scores = small ? nothing : 1f0 ./ (1f0 .+ exp.(-host_logits))
+    order_buffer = small ? nothing : Vector{Int}(undef, size(host_logits, 1))
+    for t in axes(host_logits, 2)
+        if small
+            _flint_select_small!(ids, selected, host_logits, t)
+        else
+            order = partialsortperm!(order_buffer, view(scores, :, t), 1:k; rev=true)
+            ids[:, t] = order
+            selected .= view(scores, order, t)
+        end
         if normalize
             total = sum(selected)
             # Compute stable relative sigmoid scores for extreme negative logits.
             if total == 0f0
-                values = host_logits[order, t]
-                selected = exp.(values .- maximum(values))
+                selected .= view(host_logits, view(ids, :, t), t)
+                top = maximum(selected)
+                selected .= exp.(selected .- top)
                 total = sum(selected)
             end
             selected ./= total
@@ -222,7 +268,7 @@ function flint_topk_routing(logits::AbstractMatrix, k::Integer; normalize::Bool=
     return (expert_ids=ids, weights=weights)
 end
 
-function _flint_expert_gate_up_batch(parameters, prefix, x, expert_ids)
+function _flint_decode_projections(parameters, prefix, expert_ids)
     # The routed and shared experts all consume this same normalized token.
     # Keep the portable path for other weight types and unusually large top-k.
     length(expert_ids) <= 7 || return nothing
@@ -235,11 +281,26 @@ function _flint_expert_gate_up_batch(parameters, prefix, x, expert_ids)
     end
     all(weights -> all(weight -> weight isa AbstractNativeNVFP4Weight, weights), projections) ||
         return nothing
+    return projections
+end
+
+function _flint_decode_experts_reference(projections, x, factors)
     shared_inputs = ntuple(2length(projections)) do index
         projections[cld(index,2)][isodd(index) ? 1 : 2]
     end
-    return (weights=projections, values=_flint_linear_multi(shared_inputs,x))
+    gate_up = _flint_linear_multi(shared_inputs, x)
+    values = ntuple(length(projections)) do index
+        gate, up = gate_up[2index-1], gate_up[2index]
+        _flint_linear(projections[index][3], (gate ./ (1f0 .+ exp.(-gate))) .* up)
+    end
+    return _flint_merge_decode_experts(last(values), Base.front(values), factors)
 end
+
+_flint_decode_experts(projections, x, factors; gate=nothing) =
+    _flint_decode_experts_reference(projections, x, factors)
+
+_flint_gate_workspace(model, workspace) = nothing
+_flint_gate_logits(gate, weight, x) = _flint_linear(weight, x)
 
 function _flint_merge_decode_experts(shared, values, factors)
     result = zero(shared)
@@ -249,25 +310,20 @@ function _flint_merge_decode_experts(shared, values, factors)
     return result .+ shared
 end
 
-function _flint_feedforward(model, parameters, prefix, x, layer)
+function _flint_feedforward(model, parameters, prefix, x, layer; gate=nothing)
     sparse = !(layer-1 in model.mlp_only_layers) && model.num_experts > 0 && layer % model.decoder_sparse_step == 0
     sparse || return _flint_mlp(parameters, prefix, x)
-    logits = _flint_linear(parameters[prefix * "gate.weight"], x)
+    logits = _flint_gate_logits(gate, parameters[prefix * "gate.weight"], x)
     routes = flint_topk_routing(logits, model.num_experts_per_tok; normalize=model.norm_topk_prob)
     if size(x, 2) == 1
         # Decode routes contain one column: every selected expert consumes the
         # same activation. Avoid gathering x, uploading one-element factors,
         # and gathering/scattering the sole result column for each expert.
         order = sortperm(vec(routes.expert_ids))
-        batched = _flint_expert_gate_up_batch(parameters,prefix,x,routes.expert_ids[order])
-        if batched !== nothing
-            values = ntuple(length(batched.weights)) do index
-                gate,up = batched.values[2index-1],batched.values[2index]
-                return _flint_linear(batched.weights[index][3],
-                    (gate ./ (1f0 .+ exp.(-gate))) .* up)
-            end
+        projections = _flint_decode_projections(parameters, prefix, routes.expert_ids[order])
+        if projections !== nothing
             factors = ntuple(index -> routes.weights[order[index]], length(order))
-            return _flint_merge_decode_experts(last(values), Base.front(values), factors)
+            return _flint_decode_experts(projections, x, factors; gate)
         end
         result = zero(x)
         for route in order
@@ -277,9 +333,16 @@ function _flint_feedforward(model, parameters, prefix, x, layer)
         end
         return result .+ _flint_mlp(parameters, prefix * "shared_expert.", x)
     end
+    return _flint_prefill_experts(parameters, prefix, x, routes, size(logits, 1))
+end
+
+_flint_prefill_experts(parameters, prefix, x, routes, experts) =
+    _flint_prefill_experts_reference(parameters, prefix, x, routes, experts)
+
+function _flint_prefill_experts_reference(parameters, prefix, x, routes, experts)
     result = zero(x)
-    expert_columns = [Int[] for _ in axes(logits, 1)]
-    expert_weights = [Float32[] for _ in axes(logits, 1)]
+    expert_columns = [Int[] for _ in 1:experts]
+    expert_weights = [Float32[] for _ in 1:experts]
     for token in axes(routes.expert_ids, 2), route in axes(routes.expert_ids, 1)
         expert = routes.expert_ids[route, token]
         push!(expert_columns[expert], token)
@@ -318,16 +381,26 @@ function hf_flint_forward(model::FlintConfig, parameters, token_ids::AbstractVec
     position + length(ids) <= model.max_position_embeddings || throw(ArgumentError("Flint context limit exceeded"))
     !(cache_capacity isa Bool) && 0 <= cache_capacity <= model.max_position_embeddings ||
         throw(ArgumentError("invalid Flint KV reservation"))
-    x = permutedims(Float32.(parameters["model.embed_tokens.weight"][ids, :]))
+    x = _flint_embed(parameters["model.embed_tokens.weight"], ids)
     updates = Any[]
+    workspace = length(ids) == 1 ? _flint_decode_workspace(model, parameters, x, position) : nothing
+    gate = _flint_gate_workspace(model, workspace)
+    normalized = _flint_norm(x, parameters["model.layers.0.input_layernorm.weight"], model.rms_norm_eps)
     for layer in 1:model.num_hidden_layers
         prefix = "model.layers.$(layer-1)."
-        normalized = _flint_norm(x, parameters[prefix * "input_layernorm.weight"], model.rms_norm_eps)
         past = cache === nothing ? nothing : cache.layers[layer]
-        attention, updated = _flint_attention(model, parameters, prefix * "self_attn.", normalized, layer, past, position;cache_capacity=Int(cache_capacity))
-        x = x .+ attention
-        normalized = _flint_norm(x, parameters[prefix * "post_attention_layernorm.weight"], model.rms_norm_eps)
-        x = x .+ _flint_feedforward(model, parameters, prefix * "mlp.", normalized, layer)
+        attention, updated = _flint_attention(model, parameters, prefix * "self_attn.", normalized, layer, past, position; cache_capacity=Int(cache_capacity), workspace)
+        x, normalized = _flint_residual_norm!(workspace, x, attention,
+            parameters[prefix * "post_attention_layernorm.weight"], model.rms_norm_eps)
+        branch = _flint_feedforward(model, parameters, prefix * "mlp.", normalized, layer; gate)
+        if layer < model.num_hidden_layers
+            # The next layer consumes the normalized sum immediately. The
+            # final layer selects the requested columns before the head norm.
+            x, normalized = _flint_residual_norm!(workspace, x, branch,
+                parameters["model.layers.$(layer).input_layernorm.weight"], model.rms_norm_eps)
+        else
+            x = x .+ branch
+        end
         push!(updates, updated)
     end
     if !output_logits
@@ -337,7 +410,7 @@ function hf_flint_forward(model::FlintConfig, parameters, token_ids::AbstractVec
         end
         return nothing
     end
-    last_only && (x = x[:, end:end])
+    last_only && size(x, 2) > 1 && (x = x[:, end:end])
     x = _flint_norm(x, parameters["model.norm.weight"], model.rms_norm_eps)
     head = model.tie_word_embeddings ? parameters["model.embed_tokens.weight"] : parameters["lm_head.weight"]
     logits = _flint_linear(head, x)

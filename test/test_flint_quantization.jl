@@ -3,6 +3,23 @@ using Random
 using LifeAI
 using JSON3
 
+@testset "Flint and Ripple portable BF16 storage tags" begin
+    mktempdir() do directory
+        values = LifeAI.BFloat16[1.25 -0.0; 0.0 -3.5]
+        record = LifeAI._flint_write_array(directory, "bf16.bin", values)
+        @test record["dtype"] == "BFloat16"
+        for tag in ("BFloat16", "Core.BFloat16")
+            record["dtype"] = tag
+            restored = LifeAI._flint_read_array(directory, record, size(values))
+            @test eltype(restored) === LifeAI.BFloat16
+            @test reinterpret(UInt16, restored) == reinterpret(UInt16, values)
+            @test_throws ArgumentError LifeAI._flint_read_array(directory, record, size(values); dtype=Float32)
+        end
+        record["dtype"] = "Other.BFloat16"
+        @test_throws ArgumentError LifeAI._flint_read_array(directory, record, size(values))
+    end
+end
+
 @testset "Flint weight-only quantization and portable artifacts" begin
     c = FlintConfig(vocab_size=32, hidden_size=8, intermediate_size=12,
         num_hidden_layers=2, num_attention_heads=2, num_key_value_heads=1,

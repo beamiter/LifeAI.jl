@@ -173,7 +173,9 @@ function _flint_write_array(directory, filename, array)
     checksum = open(sha256, path)
     return Dict{String,Any}(
         "file" => filename,
-        "dtype" => string(eltype(host)),
+        # A type's display string can depend on bindings in Main. Keep the
+        # portable tag independent of whether the caller imported BFloat16.
+        "dtype" => String(nameof(eltype(host))),
         "shape" => collect(size(host)),
         "bytes" => sizeof(host),
         "sha256" => bytes2hex(checksum),
@@ -291,7 +293,9 @@ end
 
 function _flint_read_array(directory, record, expected_shape; dtype=nothing,verified_sha256::Bool=false)
     path = _flint_artifact_path(directory, String(record["file"]))
-    types = Dict("Float32" => Float32, "BFloat16" => BFloat16, "Int8" => Int8, "UInt8" => UInt8)
+    # Older Julia 1.12 writers could emit the qualified Core.BFloat16 tag.
+    types = Dict("Float32" => Float32, "BFloat16" => BFloat16, "Core.BFloat16" => BFloat16,
+        "Int8" => Int8, "UInt8" => UInt8)
     type_name = String(record["dtype"])
     haskey(types, type_name) || throw(ArgumentError("unsupported Flint artifact dtype `$type_name`"))
     T = types[type_name]

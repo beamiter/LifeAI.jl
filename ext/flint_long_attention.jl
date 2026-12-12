@@ -218,7 +218,7 @@ _flint_long_array_context(array::SubArray) = _flint_long_array_context(parent(ar
 
 function LifeAI._flint_attention_long(query::CUDA.CuArray{Float32,3},
         key::CUDA.StridedCuArray{Float32,3},value::CUDA.StridedCuArray{Float32,3},
-        sinks::CUDA.CuVector{Float32},first_key_position::Integer,query_position::Integer,window::Integer;max_query_batch::Int=512)
+        sinks::CUDA.CuVector{Float32},first_key_position::Integer,query_position::Integer,window::Integer;max_query_batch::Int=512, workspace=nothing)
     d,heads,queries = size(query)
     d > 0 && heads > 0 && queries > 0 || throw(ArgumentError("Flint attention requires nonempty queries"))
     size(key) == size(value) && size(key,1) == d ||
@@ -236,16 +236,28 @@ function LifeAI._flint_attention_long(query::CUDA.CuArray{Float32,3},
     if queries >= 16
         return _flint_attention_gemm(query,key,value,sinks,first_key_position,query_position,window;max_query_batch)
     end
-    return _flint_attention_splitk(query,key,value,sinks,first_key_position,query_position,window)
+    return _flint_attention_splitk(query,key,value,sinks,first_key_position,query_position,window; workspace)
 end
 
-function _flint_attention_splitk(query,key,value,sinks,first_key_position,query_position,window)
+function _flint_attention_splitk(query,key,value,sinks,first_key_position,query_position,window; workspace=nothing)
     d,heads,queries = size(query)
     plan = _flint_long_attention_plan(d,heads,queries,size(key,3),window)
     plan.partial_shared_bytes <= 48*1024 ||
         throw(ArgumentError("Flint attention head dimension exceeds shared-memory capacity"))
-    output = similar(query)
-    partials = CUDA.CuArray{Float32}(undef,d+2,heads,plan.query_batch,plan.splits)
+    if workspace isa _FlintDecodeWorkspace && queries == 1 &&
+            size(workspace.qkv[1]) == (d*heads, 1) &&
+            size(workspace.partials)[1:3] == (d+2, heads, 1) && size(workspace.partials,4) >= plan.splits
+        # The partials kernel consumes Q completely before the merge starts
+        # on this stream. Write into the private projection, never a caller's
+        # separate query. Only the live partitions participate in the merge.
+        partials = workspace.partials
+        CUDA.context(partials) == CUDA.context(workspace.qkv[1]) == CUDA.context(query) ||
+            throw(ArgumentError("Flint attention workspace context mismatch"))
+        output = reshape(workspace.qkv[1], d, heads, 1)
+    else
+        output = similar(query)
+        partials = CUDA.CuArray{Float32}(undef,d+2,heads,plan.query_batch,plan.splits)
+    end
     scale = inv(sqrt(Float32(d)))
     GC.@preserve query key value sinks output partials begin
         for offset in 0:plan.query_batch:queries-1

@@ -6,11 +6,24 @@ const _FP4_FLOAT_TYPE = _FP4_BLAS.cudaDataType_t(0) # CUDA_R_32F
 const _FP4_GLOBAL_LOCK = ReentrantLock()
 const _FP4_CONTEXTS = Dict{Any,Any}()
 
+# Held under the same stream lease as the cuBLASLt workspace. Keep just
+# the last group shape, independent of the number of experts or layers.
+struct _FlintExpertWorkspace{N,G,D,P,S,A}
+    hidden::Int
+    widths::NTuple{N,Int}
+    gate_up::G
+    down::D
+    packed::P
+    scales::S
+    scalars::A
+end
+
 mutable struct _NativeFP4Context
     handle::_FP4_BLAS.cublasLtHandle_t
     workspace::CUDA.CuVector{UInt8}
     stream::CUDA.CuStream
     decode_buffers::Dict{Int,Any}
+    experts::Union{Nothing,_FlintExpertWorkspace}
 end
 
 struct _NativeFP4DecodeBuffers
@@ -48,7 +61,11 @@ mutable struct CUDANVFP4Weight{W,P,S,C} <: LifeAI.AbstractNativeNVFP4Weight
 end
 
 function _native_fp4_token_amax_kernel!(global_scales,x)
-    token=CUDA.blockIdx().x
+    _native_fp4_token_amax!(global_scales, x, CUDA.blockIdx().x)
+    return
+end
+
+@inline function _native_fp4_token_amax!(global_scales, x, token)
     thread=CUDA.threadIdx().x
     maximum_value=0f0
     row=thread
@@ -90,6 +107,11 @@ function _native_fp4_token_pack_kernel!(packed,scales,global_scales,x,padded_k)
     index>=blocks_per_token*size(x,2) && return
     token=index÷blocks_per_token+1
     block=index%blocks_per_token
+    _native_fp4_token_pack_block!(packed, scales, global_scales, x, blocks_per_token, token, block)
+    return
+end
+
+@inline function _native_fp4_token_pack_block!(packed, scales, global_scales, x, blocks_per_token, token, block)
     input=size(x,1)
     first=16block+1
     block_amax=0f0
@@ -130,19 +152,29 @@ function _native_fp4_token_scale_output_kernel!(output,global_scales)
     return
 end
 
-function _native_fp4_token_activation(x,padded_k;check_finite::Bool=true)
-    tokens=size(x,2)
-    global_scales=CUDA.CuArray{Float32}(undef,tokens)
-    packed=CUDA.CuArray{UInt8}(undef,padded_k÷2,tokens)
-    block_width=cld(padded_k÷16,4)*4
-    scales=CUDA.zeros(UInt8,cld(tokens,128)*128*block_width)
-    CUDA.@cuda threads=256 blocks=tokens _native_fp4_token_amax_kernel!(global_scales,x)
+function _native_fp4_token_storage(padded_k, capacity)
+    packed = CUDA.CuArray{UInt8}(undef, padded_k ÷ 2, capacity)
+    block_width = cld(padded_k ÷ 16, 4) * 4
+    scales = CUDA.zeros(UInt8, cld(capacity,128) * 128 * block_width)
+    globals = CUDA.CuArray{Float32}(undef, capacity)
+    return (; packed, scales, globals)
+end
+
+function _native_fp4_token_activation!(storage, x, padded_k)
+    tokens = size(x, 2)
+    CUDA.@cuda threads=256 blocks=tokens _native_fp4_token_amax_kernel!(storage.globals, x)
     CUDA.@cuda threads=128 blocks=cld((padded_k÷16)*tokens,128) _native_fp4_token_pack_kernel!(
-        packed,scales,global_scales,x,padded_k)
+        storage.packed, storage.scales, storage.globals, x, padded_k)
+    return storage
+end
+
+function _native_fp4_token_activation(x,padded_k;check_finite::Bool=true)
+    storage = _native_fp4_token_storage(padded_k, size(x, 2))
+    _native_fp4_token_activation!(storage, x, padded_k)
     if check_finite
-        all(isfinite,global_scales) || throw(ArgumentError("NVFP4 activations must be finite"))
+        all(isfinite, storage.globals) || throw(ArgumentError("NVFP4 activations must be finite"))
     end
-    return packed,scales,global_scales
+    return storage.packed, storage.scales, storage.globals
 end
 
 function LifeAI.native_nvfp4_supported()
@@ -160,7 +192,7 @@ function _native_fp4_context()::_NativeFP4Context
         handle = Ref{_FP4_BLAS.cublasLtHandle_t}()
         _FP4_BLAS.cublasLtCreate(handle)
         _NativeFP4Context(handle[], CUDA.CuArray{UInt8}(undef, 8 * 1024 * 1024),
-            CUDA.stream(), Dict{Int,Any}())
+            CUDA.stream(), Dict{Int,Any}(), nothing)
     end
 end
 
@@ -191,11 +223,11 @@ function _native_fp4_decode_buffers(context::_NativeFP4Context, padded_k::Int)::
     end
 end
 
-@inline function _native_fp4_decode_amax(x)
+@inline function _native_fp4_decode_amax(x, count=length(x))
     thread = CUDA.threadIdx().x
     amax = 0f0
     index = thread
-    while index <= length(x)
+    while index <= count
         @inbounds value = abs(x[index])
         # Inf also represents NaN during the max reduction, so validation does
         # not depend on hardware min/max NaN propagation rules.
@@ -258,7 +290,11 @@ end
 function _native_fp4_decode_pack_kernel!(packed, scales, scalars, x, padded_k)
     block = (CUDA.blockIdx().x-1) * CUDA.blockDim().x + CUDA.threadIdx().x - 1
     block >= padded_k ÷ 16 && return
-    input = size(x,1)
+    _native_fp4_pack_block!(packed, scales, scalars, x, padded_k, size(x,1), block)
+    return
+end
+
+@inline function _native_fp4_pack_block!(packed, scales, scalars, x, padded_k, input, block)
     first = 16block + 1
     block_amax = 0f0
     for offset in 0:15
@@ -529,6 +565,23 @@ function LifeAI.native_nvfp4_gemm(prepared::CUDANVFP4Weight, x::CUDA.CuArray{Flo
     end
 end
 
+# Caller owns the stream lease and keeps the activation storage alive until
+# all queued projections have completed. The output may have spare columns.
+function _native_fp4_prefill_matmul!(output, weight, n, context, stream, packed, scales, activation_scale)
+    plan = _native_fp4_get_plan!(weight, n, context, scales)
+    alpha = Ref(weight.weight.global_scale * activation_scale)
+    beta = Ref(0f0)
+    algorithm = Ref(plan.algorithm)
+    GC.@preserve weight packed scales output alpha beta algorithm begin
+        _FP4_BLAS.cublasLtMatmul(context.handle, plan.operation, alpha,
+            weight.packed, plan.a, packed, plan.b, beta, output, plan.c,
+            output, plan.c, algorithm, context.workspace, length(context.workspace), stream)
+    end
+    weight.native_calls += 1
+    weight.last_n = n
+    return nothing
+end
+
 function _native_fp4_prefill_multi(weights, x, scaling; check_finite)
     return lock(_FP4_GLOBAL_LOCK) do
         all(weight -> !weight.closed, weights) || throw(ArgumentError("native NVFP4 weight is closed"))
@@ -545,25 +598,15 @@ function _native_fp4_prefill_multi(weights, x, scaling; check_finite)
             bpacked, bscales = _native_fp4_repack(activation, n, padded_k)
         end
         outputs = map(weight -> CUDA.CuArray{Float32}(undef, weight.padded_m, n), weights)
-        beta = Ref(0f0)
-        GC.@preserve weights activation token_globals bpacked bscales outputs beta begin
+        activation_scale = token_globals === nothing ? activation.global_scale : 1f0
+        GC.@preserve weights activation token_globals bpacked bscales outputs begin
             try
                 for (weight, output) in zip(weights, outputs)
-                    plan = _native_fp4_get_plan!(weight, n, context, bscales)
-                    alpha = Ref(weight.weight.global_scale *
-                        (token_globals === nothing ? activation.global_scale : 1f0))
-                    algorithm = Ref(plan.algorithm)
-                    GC.@preserve alpha algorithm begin
-                        _FP4_BLAS.cublasLtMatmul(context.handle, plan.operation, alpha,
-                            weight.packed, plan.a, bpacked, plan.b, beta, output, plan.c,
-                            output, plan.c, algorithm, context.workspace, length(context.workspace), stream)
-                    end
+                    _native_fp4_prefill_matmul!(output, weight, n, context, stream, bpacked, bscales, activation_scale)
                     if token_globals !== nothing
                         CUDA.@cuda threads=256 blocks=min(cld(length(output),256),65535) _native_fp4_token_scale_output_kernel!(
                             output, token_globals)
                     end
-                    weight.native_calls += 1
-                    weight.last_n = n
                 end
             finally
                 # A single wait covers all projections sharing the temporary activation.
@@ -574,6 +617,41 @@ function _native_fp4_prefill_multi(weights, x, scaling; check_finite)
             size(output, 1) == size(weight, 1) ? output : output[1:size(weight, 1), 1:n]
         end
     end
+end
+
+# Internal callers can provide disjoint padded destinations while holding
+# _FP4_GLOBAL_LOCK and the active stream lease through the last consumer.
+function _native_fp4_decode_matmul!(output, weight, context, stream, packed, scales, alpha, beta)
+    plan = _native_fp4_get_plan!(weight, 1, context, scales)
+    algorithm = Ref(plan.algorithm)
+    GC.@preserve weight packed scales output algorithm begin
+        _FP4_BLAS.cublasLtMatmul(context.handle, plan.operation, alpha,
+            weight.packed, plan.a, packed, plan.b, beta, output, plan.c,
+            output, plan.c, algorithm, context.workspace, length(context.workspace), stream)
+    end
+    weight.native_calls += 1
+    weight.last_n = 1
+    return nothing
+end
+
+function _native_fp4_decode_multi!(outputs, weights, x, context, stream; check_finite)
+    padded_k = weights[1].padded_k
+    decode = _native_fp4_decode_buffers(context, padded_k)
+    weight_scales = map(weight -> weight.weight.global_scale, weights)
+    CUDA.@cuda threads=256 blocks=1 _native_fp4_decode_multi_amax_kernel!(
+        decode.scalars, decode.multi_alpha, x, weight_scales)
+    CUDA.@cuda threads=128 blocks=cld(padded_k ÷ 16,128) _native_fp4_decode_pack_kernel!(
+        decode.packed, decode.scales, decode.scalars, x, padded_k)
+    GC.@preserve decode begin
+        for index in eachindex(weights)
+            _native_fp4_decode_matmul!(outputs[index], weights[index], context, stream,
+                decode.packed, decode.scales, pointer(decode.multi_alpha,index), pointer(decode.scalars,2))
+        end
+        if check_finite
+            Array(decode.scalars)[4] == 0f0 || throw(ArgumentError("NVFP4 activations must be finite"))
+        end
+    end
+    return nothing
 end
 
 function LifeAI.native_nvfp4_gemm_multi(weights::Tuple{Vararg{CUDANVFP4Weight,N}},
@@ -596,33 +674,8 @@ function LifeAI.native_nvfp4_gemm_multi(weights::Tuple{Vararg{CUDANVFP4Weight,N}
         all(weight -> !weight.closed, weights) || throw(ArgumentError("native NVFP4 weight is closed"))
         context = _native_fp4_context()
         stream = _native_fp4_acquire_stream!(context)
-        padded_k = weights[1].padded_k
-        decode = _native_fp4_decode_buffers(context,padded_k)
-        weight_scales = map(weight -> weight.weight.global_scale, weights)
-        CUDA.@cuda threads=256 blocks=1 _native_fp4_decode_multi_amax_kernel!(
-            decode.scalars, decode.multi_alpha, x, weight_scales)
-        CUDA.@cuda threads=128 blocks=cld(padded_k ÷ 16,128) _native_fp4_decode_pack_kernel!(
-            decode.packed, decode.scales, decode.scalars, x, padded_k)
         outputs = map(weight -> CUDA.CuArray{Float32}(undef,weight.padded_m,1), weights)
-        GC.@preserve weights decode outputs begin
-            for index in 1:N
-                weight = weights[index]
-                plan = _native_fp4_get_plan!(weight,1,context,decode.scales)
-                alpha, beta = pointer(decode.multi_alpha,index), pointer(decode.scalars,2)
-                output = outputs[index]
-                algorithm = Ref(plan.algorithm)
-                GC.@preserve algorithm begin
-                    _FP4_BLAS.cublasLtMatmul(context.handle,plan.operation,alpha,
-                        weight.packed,plan.a,decode.packed,plan.b,beta,output,plan.c,
-                        output,plan.c,algorithm,context.workspace,length(context.workspace),stream)
-                end
-                weight.native_calls += 1
-                weight.last_n = 1
-            end
-            if check_finite
-                Array(decode.scalars)[4] == 0f0 || throw(ArgumentError("NVFP4 activations must be finite"))
-            end
-        end
+        _native_fp4_decode_multi!(outputs, weights, x, context, stream; check_finite)
         return map(weights,outputs) do weight,output
             size(output,1) == size(weight,1) ? output : output[1:size(weight,1),1:1]
         end

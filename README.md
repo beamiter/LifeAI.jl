@@ -907,6 +907,18 @@ julia -O1 --project=. scripts/run_flint.jl flint-v1.1-nvfp4 \
 ```
 
 `reference` 执行 W4A16 权重量化路径。Blackwell 可用 `--nvfp4-backend native --activation-scaling token`，原生 GEMM 会将激活也量化为 FP4，输出可能有差异。
+单 token 解码会复用原生 NVFP4 专家投影缓冲区，DSW 四档输入的解码吞吐中位数提高了 33.2%–78.5%。[解码对照](notes/flint_dsw.md#flint-11-single-token-expert-decode)
+
+多 token 预填充会在各路由专家间复用打包后的激活。后续 DSW 同进程对照中，8K 输入加 32 步解码的总耗时中位数从 13.424 秒降至 6.612 秒，四档输入的 132 个完整词表向量逐位一致。[预填充对照及复现方法](notes/flint_dsw.md#flint-11-routed-expert-prefill)
+
+小规模 top-k 路由会保留并列分数的专家顺序。单独切换路由算法的同卡对照中，8K 预填充的中位耗时从 6.686 秒降至 4.197 秒。[路由对照和 1K 复测](notes/flint_dsw.md#flint-11-stable-top-k-routing)
+
+BF16 权重的归一化按 CUDA.jl 原有顺序求和，实测单步解码的内存池分配从 1,358 次降至 865 次。继续合并查询和键的归一化与旋转位置编码后，分配降至 795 次，4K 和 8K 输入的预填充中位耗时分别缩短 18.2% 和 19.8%。[归一化与位置编码对照](notes/flint_dsw.md#bf16-weight-rmsnorm-during-flint-11-decode)
+
+单 token 原生解码在同一次前向的各层间复用注意力缓冲区，直接读取嵌入并合并残差归一化。DSW 单步内存池分配由 795 次降至 208 次。1K 输入加 32 步解码的 12 轮复测总耗时中位数缩短 3.3%，各档提速有差异。[工作区与复测](notes/flint_dsw.md#single-token-attention-workspace)
+
+随后复用路由与专家合并所需的缓冲区，单步内存池分配从 208 次降至 23 次。四档解码吞吐中位数变化为 −0.16% 至 +1.98%。[逐档计时和 CUDA 追踪](notes/flint_dsw.md#single-token-router-and-expert-merge-buffers)
+
 启动本地文本 HTTP worker 时可用 `scripts/run_flint_server.jl flint-v1.1-nvfp4 --model-id RecursiveSI/flint-v1.1`。原生 worker 默认把官方打包副本和 GEMM 重排副本保留在 GPU，可用 `--portable-device cpu` 将打包副本放在主机内存。结构化工具调用通过 Julia API 使用。
 
 使用 `scheme=:nvfp4` 或命令行 `--scheme nvfp4`。此模式采用 NVIDIA NVFP4

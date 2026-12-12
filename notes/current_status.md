@@ -4,6 +4,38 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-12 Flint 1.1 路由和专家合并缓冲区
+
+47 个稀疏层在一次前向中复用 cuBLAS 系数、路由分数和专家输出。DSW Blackwell 单步内存池分配从 208 次降至 23 次，主机到 GPU 的复制从 94 次降到 1 次。GPU 到主机的复制仍有 47 次。四档解码吞吐中位数变化为 −0.16% 至 +1.98%，132 个完整词表向量逐位一致，7 组贪心输出相同。[实现和边界](flint_dsw.md#single-token-router-and-expert-merge-buffers) · [逐次报告](../benchmark_results/flint_1_1_decode/gate.json)
+
+## 2026-12-12 Flint 1.1 单 token 嵌入与残差归一化
+
+DSW 的原生 NVFP4 路径直接读取单个 token 的嵌入，在 2048 维隐藏状态上合并残差加法和 BF16 权重归一化。两步优化合计将解码单步内存池分配从 795 次降至 208 次，内核启动从 2,036 次降至 1,934 次。1K 输入三种模式各跑 12 轮，合并版在 10 轮中比初始路径更快，总耗时中位数下降 3.3%。128 token 的第二阶段单独解码耗时上升 3.4%。两阶段各有 132 个完整词表向量逐位一致，7 组贪心输出相同。[实现与性能边界](flint_dsw.md#single-token-embedding-and-residual-normalization) · [三组对照](../benchmark_results/flint_1_1_decode/residual.json)
+
+## 2026-12-12 Flint 1.1 单 token 注意力工作区
+
+原生 NVFP4 前向在 49 层间复用投影与分块注意力的临时存储。单步内存池分配从 795 次降至 408 次，内核启动仍为 2,036 次。四档输入的解码速度有升有降，1K 输入六组对照的总耗时中位数上升 24.7%。132 个完整词表向量和 7 组贪心生成保持一致。[工作区和测试](flint_dsw.md#single-token-attention-workspace) · [计时与追踪](../benchmark_results/flint_1_1_decode/workspace.json)
+
+## 2026-12-12 Flint 1.1 查询和键的归一化与旋转位置编码
+
+第二轮对照在两侧都启用了单 token 的 BF16 权重归一化。合并查询和键的缩放与旋转写回，并跨窗口复用位置表后，4K 和 8K 输入的预填充中位耗时分别降低 18.2% 和 19.8%，预填充加 32 步解码的总耗时分别降低 12.5% 和 25.1%。128 和 1K 输入的总耗时分别增加 0.04% 和 0.5%。132 个完整词表向量逐位一致，7 组贪心输出相同。[同卡对照](flint_dsw.md#fused-query-and-key-normalization-with-rope) · [逐次数据](../benchmark_results/flint_1_1_decode/head_norm.json)
+
+## 2026-12-12 Flint 1.1 BF16 权重归一化
+
+DSW 上的同进程交替对照覆盖 128、1,024、4,096、8,192 token。单 token 解码的 197 次归一化匹配 CUDA.jl 的归约顺序，单步内存池分配从 1,358 次降到 865 次。24 组中 22 组解码更快，四档吞吐中位数提高 6.1%–13.7%。1K 预填充中位耗时增加 2.0%，预填充加 32 步解码仍缩短 4.6%。132 个完整词表向量逐位一致，7 组贪心输出相同。[实现及测量](flint_dsw.md#bf16-weight-rmsnorm-during-flint-11-decode) · [逐次数据](../benchmark_results/flint_1_1_decode/rmsnorm.json)
+
+## 2026-12-12 Flint 1.1 专家路由
+
+在两侧均使用打包预填充的对照中，改进小规模 top-k 选择后，4K 和 8K 预填充中位耗时分别从 2.701 和 6.686 秒降至 1.548 和 4.197 秒。132 个完整词表向量与上轮及本轮基线逐位一致，7 组贪心生成相同。1K 输入的三轮总耗时中位数增加了 24.9%，随后十组交替复测均缩短，中位数下降 6.1%。[路由实现及验证](flint_dsw.md#flint-11-stable-top-k-routing) · [四档对照](../benchmark_results/flint_1_1_prefill/router.json) · [1K 复测](../benchmark_results/flint_1_1_prefill/router-1024.json)
+
+## 2026-12-12 Flint 1.1 多 token 预填充
+
+在单 token 解码优化基础上，原生 NVFP4 稀疏层按 token 共享量化结果，在同一 CUDA 流复用专家临时缓冲区。DSW Blackwell 同进程交替对照中，128 至 8,192 token 的预填充中位耗时降低 51.6%–81.9%。8K 输入加 32 步解码的总耗时从 13.424 秒降至 6.612 秒，单独解码中位耗时增加 4.3%。132 个完整词表向量逐位相同，7 组贪心生成一致。[实测与复现](flint_dsw.md#flint-11-routed-expert-prefill) · [原始计时与单层追踪统计](../benchmark_results/flint_1_1_prefill/summary.json)
+
+## 2026-12-12 Flint 1.1 单 token 解码
+
+Flint 1.1 原生 NVFP4 路径复用专家投影缓冲区，并在每个稀疏层合并激活和量化。DSW Blackwell 上，单步内存池分配从 3,003 次降至 1,358 次，CUDA 内核启动从 3,868 次降至 2,599 次。四档输入的解码吞吐中位数提高 33.2%–78.5%，132 个完整词表向量逐位一致，7 组贪心生成的 token 序列相同。8,192 token 输入的预填充耗时更长，加上 32 步解码后的总耗时中位数上升 2.9%。[同卡对照与复现](flint_dsw.md#flint-11-single-token-expert-decode) · [逐次数据](../benchmark_results/flint_1_1_decode/summary.json)
+
 ## 2026-12-03 Flint 1.1 与 G1 行走
 
 Flint 1.1 支持官方 NVFP4 权重和结构化工具调用。DSW 同卡复测中，合并三项优化后，128 到 8,192 token 的预填充加 32 步解码耗时降低 8.1%–14.2%。8K 单独解码吞吐下降 1.3%，132 个完整词表 logits 向量与优化前逐位相同。 [Flint 对测和逐步追踪](flint_dsw.md)

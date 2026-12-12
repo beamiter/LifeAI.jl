@@ -1,0 +1,421 @@
+{
+  "schema": "flint-routing-comparison-v1",
+  "configuration": {
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "julia": "1.12.6",
+    "cuda_jl": "6.2.1",
+    "backend": "LifeAI w4a4",
+    "kv_dtype": "Float32",
+    "activation_dtype": "FP4",
+    "weight_dtype": "NVFP4",
+    "nvfp4_revision": "cfe46781e18094d2cd010f043dafb67c280e6ff1",
+    "vocab_size": 150144,
+    "fixture_sha256": "39e5e6e08e52c461d5e6f67364a15a230b70a2026c5a66f83a51c4d5d2ad7688",
+    "prompt_chunk_size": 4096
+  },
+  "forced_steps": 32,
+  "report_sha256": {
+    "before": "c416e08a24d0d6ce9cd53ab502907d6e6d2ce921fcbaacfc44cf635b51486415",
+    "after": "e4e87d9e5787cd11df6206fa3bad71e6efd8f4b5f768cd1ce4e50cbcc0412b6b"
+  },
+  "identical_greedy_sequences": 7,
+  "cases": [
+    {
+      "prompt_tokens": 128,
+      "bitwise_equal_vectors": 33,
+      "logits_sha256": "b1c12f55dabfb5516889b61ea83f0a1bd99b6f2790c61d7585bc8864305fd244",
+      "before": {
+        "prefill_ms": 382.823,
+        "decode_tokens_per_second": 43.9232,
+        "total_ms": 1112.065,
+        "trials": [
+          {
+            "prefill_s": 0.383520481,
+            "decode_s": 0.728544494,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 44786
+          },
+          {
+            "prefill_s": 0.37537068,
+            "decode_s": 0.676424871,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 44882
+          },
+          {
+            "prefill_s": 0.382823429,
+            "decode_s": 0.743404342,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 44882
+          }
+        ]
+      },
+      "after": {
+        "prefill_ms": 368.323,
+        "decode_tokens_per_second": 45.0839,
+        "total_ms": 1078.737,
+        "trials": [
+          {
+            "prefill_s": 0.368948835,
+            "decode_s": 0.709787771,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 44882
+          },
+          {
+            "prefill_s": 0.365553122,
+            "decode_s": 0.695956147,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 44882
+          },
+          {
+            "prefill_s": 0.368322563,
+            "decode_s": 0.754022553,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 44882
+          }
+        ]
+      }
+    },
+    {
+      "prompt_tokens": 1024,
+      "bitwise_equal_vectors": 33,
+      "logits_sha256": "2988d347055b7898a237822c0178998dcd59dcfe11fa457a849b692f014502a0",
+      "before": {
+        "prefill_ms": 764.791,
+        "decode_tokens_per_second": 42.8404,
+        "total_ms": 1511.749,
+        "trials": [
+          {
+            "prefill_s": 0.722087098,
+            "decode_s": 0.707798644,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 0.764791035,
+            "decode_s": 0.746958245,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 1.1004937,
+            "decode_s": 1.539232857,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          }
+        ]
+      },
+      "after": {
+        "prefill_ms": 626.295,
+        "decode_tokens_per_second": 25.3672,
+        "total_ms": 1887.769,
+        "trials": [
+          {
+            "prefill_s": 0.622394871,
+            "decode_s": 0.721679297,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 0.626295436,
+            "decode_s": 1.261473087,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 1.881084786,
+            "decode_s": 1.507101072,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          }
+        ]
+      }
+    },
+    {
+      "prompt_tokens": 4096,
+      "bitwise_equal_vectors": 33,
+      "logits_sha256": "98cc62cb47f457f8a63353ae2fd59b6c378da958dd03fa911dc9303f70fe6815",
+      "before": {
+        "prefill_ms": 2701.426,
+        "decode_tokens_per_second": 36.945,
+        "total_ms": 3567.577,
+        "trials": [
+          {
+            "prefill_s": 2.57630339,
+            "decode_s": 1.577042535,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 2.807013358,
+            "decode_s": 0.721286116,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 2.701425748,
+            "decode_s": 0.866151459,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          }
+        ]
+      },
+      "after": {
+        "prefill_ms": 1548.134,
+        "decode_tokens_per_second": 39.5047,
+        "total_ms": 2358.165,
+        "trials": [
+          {
+            "prefill_s": 1.528208104,
+            "decode_s": 0.699495351,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 1.548133731,
+            "decode_s": 0.810031211,
+            "position": 1,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 1.569549135,
+            "decode_s": 0.822368858,
+            "position": 2,
+            "sparse_calls": 1551,
+            "process_vram_mib": 49426
+          }
+        ]
+      }
+    },
+    {
+      "prompt_tokens": 8192,
+      "bitwise_equal_vectors": 33,
+      "logits_sha256": "1719fc5c6d3b0e200bcf1402ed409fcbbeb49a562cdbb7604a0736fcc3e792f9",
+      "before": {
+        "prefill_ms": 6685.981,
+        "decode_tokens_per_second": 41.739,
+        "total_ms": 7452.649,
+        "trials": [
+          {
+            "prefill_s": 8.058858156,
+            "decode_s": 0.809286578,
+            "position": 2,
+            "sparse_calls": 1598,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 6.685980776,
+            "decode_s": 0.766668202,
+            "position": 1,
+            "sparse_calls": 1598,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 6.510791134,
+            "decode_s": 0.741545265,
+            "position": 2,
+            "sparse_calls": 1598,
+            "process_vram_mib": 49426
+          }
+        ]
+      },
+      "after": {
+        "prefill_ms": 4196.608,
+        "decode_tokens_per_second": 38.7705,
+        "total_ms": 4879.461,
+        "trials": [
+          {
+            "prefill_s": 7.808681745,
+            "decode_s": 3.232556663,
+            "position": 1,
+            "sparse_calls": 1598,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 3.53002913,
+            "decode_s": 0.825370731,
+            "position": 2,
+            "sparse_calls": 1598,
+            "process_vram_mib": 49426
+          },
+          {
+            "prefill_s": 4.196608404,
+            "decode_s": 0.682853086,
+            "position": 1,
+            "sparse_calls": 1598,
+            "process_vram_mib": 49426
+          }
+        ]
+      }
+    }
+  ],
+  "previous_sha256": "41750d67aa148253839ad08dd7cfcf3fa30bec5156a5b7721fd29545eea1de26",
+  "timing": "One resident native W4A4 model and packed expert prefill in both modes. Only the CPU top-k implementation switches. One warmup per mode and prompt size, alternating first mode, fresh KV per request, GC before timing, synchronized phases.",
+  "host_probe": {
+    "seed": 2026121204,
+    "experts": 256,
+    "k": 6,
+    "results": [
+      {
+        "tokens": 1,
+        "runs": 4096,
+        "before_bytes": 8080,
+        "after_bytes": 1440,
+        "before_ms": 0.004092535400390626,
+        "after_ms": 0.001301447998046875,
+        "before_samples_ms": [
+          0.00427298779296875,
+          0.0042061955566406245,
+          0.004092535400390626,
+          0.004061763916015625,
+          0.0041452431640625,
+          0.0041426748046875,
+          0.004086187744140625,
+          0.004059471435546875,
+          0.004096348876953124,
+          0.004074259033203125,
+          0.004080870361328125
+        ],
+        "after_samples_ms": [
+          0.001300625244140625,
+          0.001301447998046875,
+          0.00134496630859375,
+          0.0012909572753906251,
+          0.001333943115234375,
+          0.001300595703125,
+          0.001333156982421875,
+          0.001305908447265625,
+          0.001336213623046875,
+          0.001286260009765625,
+          0.001300146484375
+        ]
+      },
+      {
+        "tokens": 128,
+        "runs": 32,
+        "before_bytes": 702976,
+        "after_bytes": 140632,
+        "before_ms": 0.39180340625,
+        "after_ms": 0.19279012499999998,
+        "before_samples_ms": [
+          0.40377315625,
+          0.37184303125,
+          0.38181899999999996,
+          0.3829174375,
+          0.5257429687499999,
+          0.38090959375,
+          0.40650753125,
+          0.39314496875,
+          0.39180340625,
+          0.38031834375,
+          0.4023140625
+        ],
+        "after_samples_ms": [
+          0.19279012499999998,
+          0.17612128124999998,
+          0.22538962499999998,
+          0.175735375,
+          0.195280125,
+          0.178606625,
+          0.1963504375,
+          0.1781988125,
+          0.194972625,
+          0.1785035,
+          0.1960023125
+        ]
+      },
+      {
+        "tokens": 1024,
+        "runs": 4,
+        "before_bytes": 5605888,
+        "after_bytes": 1122648,
+        "before_ms": 3.81534475,
+        "after_ms": 2.25095375,
+        "before_samples_ms": [
+          3.78718225,
+          3.75752975,
+          4.22252625,
+          3.81534475,
+          4.09592325,
+          3.76544225,
+          4.03894075,
+          3.6677667499999997,
+          3.9498379999999997,
+          3.755507,
+          3.95798275
+        ],
+        "after_samples_ms": [
+          2.38461925,
+          1.91001,
+          2.285234,
+          1.9564902499999999,
+          2.289559,
+          1.9096250000000001,
+          2.26059625,
+          1.90114975,
+          2.25095375,
+          1.941395,
+          2.3061865000000004
+        ]
+      },
+      {
+        "tokens": 4096,
+        "runs": 1,
+        "before_bytes": 22415872,
+        "after_bytes": 4489560,
+        "before_ms": 15.969622,
+        "after_ms": 9.141235,
+        "before_samples_ms": [
+          15.969622,
+          14.757738,
+          16.222403,
+          14.854838,
+          17.307137,
+          14.794518,
+          16.742255,
+          14.881508,
+          16.902616,
+          14.934518,
+          16.484374
+        ],
+        "after_samples_ms": [
+          9.224526000000001,
+          7.755591,
+          9.202986,
+          7.840091,
+          9.236716000000001,
+          7.891540000000001,
+          11.729826000000001,
+          7.77132,
+          9.141235,
+          7.7138,
+          10.541881
+        ]
+      }
+    ],
+    "input": "Xoshiro generating randn Float32 logits on the host, same matrix for both implementations. Timings per call, eleven alternating pairs, no device transfer."
+  },
+  "sources": {
+    "reference.jl": "21afcf126dbf4ed5bd93c37d4949aa449ffd54963540e306d9221f28b8b334c3",
+    "flint.before.jl": "9ad39db70bbc0aaff1a8f8f0a1dcbd6b563c0773bf2399da7d8e6172c2a78e1f",
+    "source-after/src/models/flint.jl": "0fac00d70da41d11aea93e68111c0857efb3dbd162b2634cbca2a39409191298",
+    "host.jl": "06f34afe43416d7590746521f26188a75bc1473ad777cd87727efd864f501398",
+    "benchmark_flint_router.jl": "0457f7a0e86b365fe8be0ce1aa45548afe1f04562ce07b3371b31e691eb5ffd2"
+  }
+}
