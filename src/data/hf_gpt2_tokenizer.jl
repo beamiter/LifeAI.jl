@@ -304,85 +304,15 @@ function special_token_id(tokenizer::HFGPT2Tokenizer, name)
     return nothing
 end
 
-function _gpt2_plain_segments(tokenizer::HFGPT2Tokenizer, input::AbstractString)
-    text = String(input)
-    isempty(text) && return Tuple{Bool,String}[]
-    output = Tuple{Bool,String}[]
-    cursor = firstindex(text)
-    terminal = ncodeunits(text) + 1
-    special = "<|endoftext|>"
-    while cursor < terminal
-        range = findnext(special, text, cursor)
-        if range === nothing
-            push!(output, (false, String(SubString(text, cursor))))
-            break
-        end
-        first(range) > cursor && push!(output, (
-            false,
-            String(SubString(text, cursor, prevind(text, first(range)))),
-        ))
-        push!(output, (true, special))
-        cursor = nextind(text, last(range))
-    end
-    return output
-end
-
-function _gpt2_pretoken_records(tokenizer::HFGPT2Tokenizer, text::String)
-    isempty(text) && return NamedTuple[]
-    matches = collect(eachmatch(tokenizer.pretokenizer_regex, text))
-    join((match.match for match in matches)) == text || throw(ArgumentError(
-        "GPT-2 regex did not cover the complete input",
-    ))
-    return [begin
-        character_start = match.offset == firstindex(text) ? 0 :
-            length(SubString(text, firstindex(text), prevind(text, match.offset)))
-        (
-            text=String(match.match),
-            symbols=_hf_byte_symbols(String(match.match)),
-            character_start,
-            character_stop=character_start + length(match.match),
-            byte_start=match.offset - 1,
-            byte_stop=match.offset - 1 + ncodeunits(match.match),
-        )
-    end for match in matches]
-end
+_hf_coverage_error(::HFGPT2Tokenizer) =
+    ArgumentError("GPT-2 regex did not cover the complete input")
+_hf_missing_bpe_token(::HFGPT2Tokenizer, token) = ArgumentError(
+    "GPT-2 BPE output token $(repr(token)) is absent from vocabulary",
+)
 
 """Expose GPT-2 regex pieces and byte-level symbols for parity tests."""
 function hf_gpt2_pretokenize(tokenizer::HFGPT2Tokenizer, text::AbstractString)
-    return Tuple(_gpt2_pretoken_records(tokenizer, String(text)))
-end
-
-function _gpt2_bpe_tokens(tokenizer::HFGPT2Tokenizer, piece::String)
-    symbols = string.(collect(_hf_byte_symbols(piece)))
-    length(symbols) <= 1 && return symbols
-    while true
-        best_rank = typemax(Int)
-        best_pair = nothing
-        for index in 1:(length(symbols) - 1)
-            pair = (symbols[index], symbols[index + 1])
-            rank = get(tokenizer.merge_ranks, pair, typemax(Int))
-            if rank < best_rank
-                best_rank = rank
-                best_pair = pair
-            end
-        end
-        best_pair === nothing && break
-        output = String[]
-        index = 1
-        while index <= length(symbols)
-            if index < length(symbols) &&
-               symbols[index] == best_pair[1] &&
-               symbols[index + 1] == best_pair[2]
-                push!(output, best_pair[1] * best_pair[2])
-                index += 2
-            else
-                push!(output, symbols[index])
-                index += 1
-            end
-        end
-        symbols = output
-    end
-    return symbols
+    return Tuple(_hf_pretoken_records(tokenizer, String(text)))
 end
 
 function encode(
@@ -392,19 +322,15 @@ function encode(
 )
     add_special_tokens isa Bool || throw(ArgumentError("add_special_tokens must be Bool"))
     ids = Int[]
-    for (is_special, segment) in _gpt2_plain_segments(tokenizer, text)
-        if is_special
-            push!(ids, tokenizer.endoftext_id)
-            continue
-        end
-        for record in _gpt2_pretoken_records(tokenizer, segment)
-            for token in _gpt2_bpe_tokens(tokenizer, record.text)
-                id = get(tokenizer.vocabulary, token, nothing)
-                id === nothing && throw(ArgumentError(
-                    "GPT-2 BPE output token $(repr(token)) is absent from vocabulary",
-                ))
-                push!(ids, id)
-            end
+    cache = Dict{String,UnitRange{Int}}()
+    # GPT-2 leaves Unicode untouched and recognizes only this literal marker.
+    # Empty segments preserve leading, adjacent and trailing markers.
+    segments = eachsplit(String(text), "<|endoftext|>"; keepempty=true)
+    for (index, segment) in enumerate(segments)
+        index > 1 && push!(ids, tokenizer.endoftext_id)
+        isempty(segment) && continue
+        _hf_foreach_piece(tokenizer, segment) do piece, _
+            _hf_encode_piece!(ids, cache, tokenizer, piece)
         end
     end
     return ids

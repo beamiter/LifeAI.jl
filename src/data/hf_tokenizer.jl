@@ -1347,23 +1347,27 @@ function _hf_encode_segments!(encode_text!, ids, input::AbstractString, added_to
     return ids
 end
 
-function _hf_foreach_piece(f, tokenizer::HFQwen3Tokenizer, text::String)
+_hf_coverage_error(::HFQwen3Tokenizer) = ArgumentError(
+    "Qwen3 pre-tokenizer regex did not cover the complete normalized input",
+)
+
+function _hf_foreach_piece(f, tokenizer::AbstractTokenizer, text::AbstractString)
     byte_start = 0
     for match in eachmatch(tokenizer.pretokenizer_regex, text)
-        match.offset == byte_start + 1 || throw(ArgumentError(
-            "Qwen3 pre-tokenizer regex did not cover the complete normalized input",
-        ))
+        match.offset == byte_start + 1 || throw(_hf_coverage_error(tokenizer))
         f(match.match, byte_start)
         byte_start += ncodeunits(match.match)
     end
-    byte_start == ncodeunits(text) || throw(ArgumentError(
-        "Qwen3 pre-tokenizer regex did not cover the complete normalized input",
-    ))
+    byte_start == ncodeunits(text) || throw(_hf_coverage_error(tokenizer))
     return nothing
 end
 
-function _hf_pretoken_records(tokenizer::HFQwen3Tokenizer, text::String)
-    records = NamedTuple[]
+function _hf_pretoken_records(tokenizer::AbstractTokenizer, text::String)
+    records = @NamedTuple{
+        text::String, symbols::String,
+        character_start::Int, character_stop::Int,
+        byte_start::Int, byte_stop::Int,
+    }[]
     character_offset = Ref(0)
     _hf_foreach_piece(tokenizer, text) do piece, byte_start
         character_start = character_offset[]
@@ -1397,10 +1401,9 @@ function _hf_byte_symbols(text::AbstractString)
     return String([_HF_BYTE_CHARS[Int(byte) + 1] for byte in codeunits(text)])
 end
 
-function _hf_bpe_tokens(tokenizer::HFQwen3Tokenizer, piece::AbstractString)
+function _hf_bpe_tokens(merge_ranks::Dict{Tuple{String,String},Int}, piece::AbstractString)
     symbols = [_HF_BYTE_STRINGS[Int(byte) + 1] for byte in codeunits(piece)]
     length(symbols) <= 1 && return symbols
-    merge_ranks = getfield(tokenizer, :merge_ranks)
     while true
         best_rank = typemax(Int)
         best_pair = nothing
@@ -1432,8 +1435,47 @@ function _hf_bpe_tokens(tokenizer::HFQwen3Tokenizer, piece::AbstractString)
     return symbols
 end
 
-const _HF_QWEN3_CACHE_PIECES = 1024
-const _HF_QWEN3_CACHE_PIECE_BYTES = 128
+const _HF_BPE_CACHE_PIECES = 1024
+const _HF_BPE_CACHE_PIECE_BYTES = 128
+
+_hf_missing_bpe_token(::HFQwen3Tokenizer, token) = ArgumentError(
+    "BPE output token $(repr(token)) is absent from the imported vocabulary",
+)
+_hf_missing_bpe_token(::AbstractTokenizer, token) = KeyError(token)
+
+# Store ranges into the append-only output, scoped to one encode call.
+# Copy only short keys so the cache never retains entire input segments.
+function _hf_encode_piece!(
+    ids, cache, tokenizer::AbstractTokenizer, piece::AbstractString; ignore_merges::Bool=false,
+)
+    cacheable = ncodeunits(piece) <= _HF_BPE_CACHE_PIECE_BYTES
+    cached = cacheable ? get(cache, piece, nothing) : nothing
+    if cached !== nothing
+        for index in cached
+            push!(ids, ids[index])
+        end
+        return ids
+    end
+    first_id = length(ids) + 1
+    # Some public tokenizer properties return defensive copies.
+    vocabulary = getfield(tokenizer, :vocabulary)
+    merge_ranks = getfield(tokenizer, :merge_ranks)
+    # Some byte-level tokenizers prefer an exact vocabulary hit before BPE.
+    direct = ignore_merges ? get(vocabulary, _hf_byte_symbols(piece), nothing) : nothing
+    if direct !== nothing
+        push!(ids, direct)
+    else
+        for token in _hf_bpe_tokens(merge_ranks, piece)
+            id = get(vocabulary, token, nothing)
+            id === nothing && throw(_hf_missing_bpe_token(tokenizer, token))
+            push!(ids, id)
+        end
+    end
+    if cacheable && length(cache) < _HF_BPE_CACHE_PIECES
+        cache[String(piece)] = first_id:length(ids)
+    end
+    return ids
+end
 
 function encode(
     tokenizer::HFQwen3Tokenizer,
@@ -1442,32 +1484,11 @@ function encode(
 )
     add_special_tokens isa Bool || throw(ArgumentError("add_special_tokens must be Bool"))
     ids = Int[]
-    vocabulary = getfield(tokenizer, :vocabulary)
-    # Store ranges into the append-only output, scoped to this request.
-    # Copy only short keys so the cache never retains entire input segments.
     cache = Dict{String,UnitRange{Int}}()
     _hf_encode_segments!(ids, text, getfield(tokenizer, :added_tokens)) do segment
         normalized = normalize_text(segment, :nfc)
         _hf_foreach_piece(tokenizer, normalized) do piece, _
-            cacheable = ncodeunits(piece) <= _HF_QWEN3_CACHE_PIECE_BYTES
-            cached = cacheable ? get(cache, piece, nothing) : nothing
-            if cached !== nothing
-                for index in cached
-                    push!(ids, ids[index])
-                end
-                return
-            end
-            first_id = length(ids) + 1
-            for token in _hf_bpe_tokens(tokenizer, piece)
-                id = get(vocabulary, token, nothing)
-                id === nothing && throw(ArgumentError(
-                    "BPE output token $(repr(token)) is absent from the imported vocabulary",
-                ))
-                push!(ids, id)
-            end
-            if cacheable && length(cache) < _HF_QWEN3_CACHE_PIECES
-                cache[String(piece)] = first_id:length(ids)
-            end
+            _hf_encode_piece!(ids, cache, tokenizer, piece)
         end
     end
     if add_special_tokens && tokenizer.profile === :embedding

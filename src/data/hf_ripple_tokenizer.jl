@@ -95,22 +95,13 @@ function load_hf_ripple_tokenizer(path::AbstractString)
     return HFRippleTokenizer(bpe, pattern, kind)
 end
 
-function _ripple_encode_text!(ids, tokenizer, text)
-    # Removed + invert=true retains only regex matches, unlike Flint's Isolated
-    # split, which also retains unmatched gaps. Do not normalize Unicode.
-    for match in eachmatch(tokenizer.pattern, String(text))
-        isempty(match.match) && throw(ArgumentError("Ripple split pattern must not match empty text"))
-        for token in _flint_bpe(tokenizer.bpe, String(match.match))
-            push!(ids, tokenizer.bpe.vocabulary[token])
-        end
-    end
-    return ids
-end
-
 function encode(t::HFRippleTokenizer, input::AbstractString; add_special_tokens::Bool=false)
     ids = Int[]
+    cache = Dict{String,UnitRange{Int}}()
     return _hf_encode_segments!(ids, input, t.bpe.added_tokens) do segment
-        _ripple_encode_text!(ids, t, segment)
+        _hf_split_pieces(t.pattern, segment; keep_gaps=false) do piece
+            _hf_encode_piece!(ids, cache, t.bpe, piece)
+        end
     end
 end
 

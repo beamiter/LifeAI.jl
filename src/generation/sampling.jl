@@ -1,3 +1,4 @@
+using BFloat16s: BFloat16
 using NNlib: softmax!
 using Random: AbstractRNG, rand
 
@@ -61,7 +62,7 @@ end
 function _sampling_top_k!(scores, scratch, k::Int)
     k == length(scores) && return
     threshold = k == 1 ? maximum(scores) : partialsort!(copyto!(scratch, scores), k; rev=true)
-    remaining = k - count(>(threshold), scores)
+    remaining = k == 1 ? 1 : k - count(>(threshold), scores)
     for i in eachindex(scores)
         if scores[i] == threshold && remaining > 0
             remaining -= 1
@@ -78,24 +79,36 @@ function _sampling_top_p!(scores, probabilities, k::Int, p::Float32)
     if k < length(scores)
         ids = findall(isfinite, scores)
         sort!(ids; by=i -> scores[i], rev=true, alg=Base.Sort.MergeSort)
-        ranked = fill!(similar(scores), -Inf)
-        for (rank, id) in enumerate(ids)
-            ranked[rank] = scores[id]
-        end
     else
         ids = sortperm(scores; rev=true, alg=Base.Sort.MergeSort)
-        ranked = scores[ids]
     end
 
     # Retain the zero-mass tail. Shortening these arrays changes the reduction
     # trees of softmax and cumsum, which can move a Float32 nucleus boundary.
-    softmax!(probabilities, ranked)
-    cumsum!(ranked, probabilities)
-    cutoff = something(findfirst(>=(p), ranked), k)
-    for rank in (cutoff + 1):k
-        scores[ids[rank]] = -Inf
+    # Save just k values so both dense output buffers can double as scratch.
+    values = scores[ids]
+    k < length(scores) && fill!(scores, -Inf)
+    copyto!(scores, values)
+    softmax!(probabilities, scores)
+    cumsum!(scores, probabilities)
+    cutoff = something(findfirst(>=(p), scores), k)
+    fill!(scores, -Inf)
+    for rank in 1:min(k, cutoff)
+        scores[ids[rank]] = values[rank]
     end
     return
+end
+
+# LLVM 18/x86 can abort during vectorized BF16 widening, including with
+# AVX512-BF16 disabled. Every finite BF16 is exactly the high half of an
+# IEEE Float32. Keep non-host arrays on their backend's broadcast path.
+_sampling_float32(logits) = Float32.(logits)
+@static if Sys.ARCH === :x86_64 && Base.libllvm_version.major == 18
+    function _sampling_float32(logits::StridedVector{BFloat16})
+        return map(logits) do value
+            reinterpret(Float32, UInt32(reinterpret(UInt16, value)) << 16)
+        end
+    end
 end
 
 function _sampling_distribution(
@@ -114,7 +127,7 @@ function _sampling_distribution(
     isfinite(resolved_temperature) && resolved_temperature > 0 || throw(ArgumentError(
         "`temperature` must remain finite and positive at Float32 sampling precision",
     ))
-    scores = Float32.(logits)
+    scores = _sampling_float32(logits)
     all(isfinite, scores) || throw(ArgumentError(
         "`logits` must remain finite at Float32 sampling precision",
     ))
@@ -125,7 +138,7 @@ function _sampling_distribution(
         # has a chance to subtract their maximum. Float64 can represent every
         # difference/temperature ratio of finite Float32 inputs; centering also
         # keeps tied maxima at zero rather than turning them into Inf - Inf.
-        scores = Float64.(Float32.(logits))
+        scores = Float64.(_sampling_float32(logits))
         scores .-= maximum(scores)
         scores ./= Float64(resolved_temperature)
     end
@@ -159,6 +172,12 @@ function _sampling_distribution(
         end
     end
 
+    if k == 1
+        # A singleton has unit mass even on the Float64 temperature fallback.
+        fill!(probabilities, 0)
+        probabilities[findfirst(isfinite, scores)] = 1
+        return scores, probabilities
+    end
     softmax!(probabilities, scores)
     all(isfinite, probabilities) || throw(ArgumentError(
         "sampling filters removed every candidate token",
@@ -177,9 +196,10 @@ function _sample_token(
     _sampling_length(logits, "logits")
     temperature isa Bool && throw(ArgumentError("`temperature` must not be Bool"))
     temperature >= 0 || throw(ArgumentError("`temperature` must be non-negative"))
-    all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
-
-    temperature == 0 && return argmax(logits)
+    if temperature == 0
+        all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
+        return argmax(logits)
+    end
 
     _, probabilities = _sampling_distribution(logits; temperature, top_k, top_p)
     return sample_uniform === nothing ?

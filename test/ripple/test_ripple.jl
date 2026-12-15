@@ -146,6 +146,13 @@ end
         @test decode(tokenizer, ids; skip_special_tokens=true) == case["decoded"]
     end
     @test encode(tokenizer, "hi") == [279]
+    # Inverted Removed splits must discard unmatched gaps, even when a
+    # repeated token is served from the request cache on the next match.
+    sparse = LifeAI.HFRippleTokenizer(tokenizer.bpe, r"hi", tokenizer.template_kind)
+    @test encode(sparse, "中hi!hi?") == [279, 279]
+    @test encode(sparse, "中<|im_end|>hi") == [266, 279]
+    empty_split = LifeAI.HFRippleTokenizer(tokenizer.bpe, r"hi|$", tokenizer.template_kind)
+    @test_throws ArgumentError encode(empty_split, "hi")
     turn = "<|im_start|>hi<|im_end|>"
     @test encode(tokenizer, repeat(turn, 1024)) == repeat(encode(tokenizer, turn), 1024)
     @test special_token_id(tokenizer, :bos) == 258

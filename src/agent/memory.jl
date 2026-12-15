@@ -151,7 +151,31 @@ function _agent_memory_json_string_end(bytes, index::Int, line_number::Int)
     throw(ArgumentError("unterminated memory journal JSON string on line $line_number"))
 end
 
-function _agent_memory_scan_json_value(bytes, index::Int, line_number::Int, depth::Int)
+const _AGENT_MEMORY_RECORD_FIELDS = (
+    "schema_version", "id", "sequence", "text", "text_sha256", "metadata",
+)
+const _AGENT_MEMORY_ENTRY_FIELDS = ("key", "value")
+
+# Journal objects have a fixed vocabulary. Compare ordinary keys directly
+# against slices of the input, decoding only escaped spellings (e.g. \u0069d).
+function _agent_memory_json_field(line, start, stop, line_number, fields)
+    key = SubString(line, start + 1, prevind(line, stop))
+    if occursin('\\', key)
+        key = try
+            JSON3.read(SubString(line, start, stop), String)
+        catch
+            throw(ArgumentError("invalid memory journal JSON object key on line $line_number"))
+        end
+    end
+    field = findfirst(==(key), fields)
+    field === nothing && throw(ArgumentError(
+        "memory journal line $line_number contains an unknown JSON object key",
+    ))
+    return UInt8(1) << (field - 1)
+end
+
+function _agent_memory_scan_json_value(line, index::Int, line_number::Int, depth::Int)
+    bytes = codeunits(line)
     depth <= 32 || throw(ArgumentError(
         "memory journal JSON nesting exceeds 32 levels on line $line_number",
     ))
@@ -168,7 +192,8 @@ function _agent_memory_scan_json_value(bytes, index::Int, line_number::Int, dept
             "truncated memory journal JSON object on line $line_number",
         ))
         bytes[index] == UInt8('}') && return index + 1
-        keys_seen = Set{String}()
+        fields = depth == 0 ? _AGENT_MEMORY_RECORD_FIELDS : _AGENT_MEMORY_ENTRY_FIELDS
+        keys_seen = UInt8(0)
         while true
             index <= length(bytes) || throw(ArgumentError(
                 "truncated memory journal JSON object on line $line_number",
@@ -178,22 +203,16 @@ function _agent_memory_scan_json_value(bytes, index::Int, line_number::Int, dept
             ))
             key_start = index
             index = _agent_memory_json_string_end(bytes, index, line_number)
-            key = try
-                JSON3.read(String(bytes[key_start:(index - 1)]), String)
-            catch
-                throw(ArgumentError(
-                    "invalid memory journal JSON object key on line $line_number",
-                ))
-            end
-            key in keys_seen && throw(ArgumentError(
+            field = _agent_memory_json_field(line, key_start, index - 1, line_number, fields)
+            iszero(keys_seen & field) || throw(ArgumentError(
                 "memory journal line $line_number contains a duplicate JSON object key",
             ))
-            push!(keys_seen, key)
+            keys_seen |= field
             index = _agent_memory_skip_json_whitespace(bytes, index)
             index <= length(bytes) && bytes[index] == UInt8(':') || throw(ArgumentError(
                 "invalid memory journal JSON object on line $line_number",
             ))
-            index = _agent_memory_scan_json_value(bytes, index + 1, line_number, depth + 1)
+            index = _agent_memory_scan_json_value(line, index + 1, line_number, depth + 1)
             index = _agent_memory_skip_json_whitespace(bytes, index)
             index <= length(bytes) || throw(ArgumentError(
                 "truncated memory journal JSON object on line $line_number",
@@ -214,7 +233,7 @@ function _agent_memory_scan_json_value(bytes, index::Int, line_number::Int, dept
         ))
         bytes[index] == UInt8(']') && return index + 1
         while true
-            index = _agent_memory_scan_json_value(bytes, index, line_number, depth + 1)
+            index = _agent_memory_scan_json_value(line, index, line_number, depth + 1)
             index = _agent_memory_skip_json_whitespace(bytes, index)
             index <= length(bytes) || throw(ArgumentError(
                 "truncated memory journal JSON array on line $line_number",
@@ -244,7 +263,7 @@ end
 
 function _agent_memory_reject_duplicate_json_keys(line::AbstractString, line_number::Int)
     bytes = codeunits(line)
-    final_index = _agent_memory_scan_json_value(bytes, 1, line_number, 0)
+    final_index = _agent_memory_scan_json_value(line, 1, line_number, 0)
     final_index = _agent_memory_skip_json_whitespace(bytes, final_index)
     final_index == length(bytes) + 1 || throw(ArgumentError(
         "invalid trailing memory journal JSON on line $line_number",
@@ -281,12 +300,12 @@ function _agent_memory_id(value::AbstractString)
     return id
 end
 
+function _agent_memory_has_fields(object, fields)
+    return length(object) == length(fields) && all(field -> haskey(object, field), fields)
+end
+
 function _agent_memory_record(row, line_number::Int)
-    expected_fields = Set((
-        "schema_version", "id", "sequence", "text", "text_sha256", "metadata",
-    ))
-    actual_fields = Set(String(key) for key in keys(row))
-    actual_fields == expected_fields || throw(ArgumentError(
+    _agent_memory_has_fields(row, _AGENT_MEMORY_RECORD_FIELDS) || throw(ArgumentError(
         "memory journal line $line_number fields do not match schema version " *
         string(AGENT_MEMORY_FORMAT_VERSION),
     ))
@@ -318,7 +337,7 @@ function _agent_memory_record(row, line_number::Int)
         "memory journal line $line_number has a non-string text_sha256",
     ))
     checksum = String(checksum_value)
-    checksum == _sha256_hex(text) || throw(ArgumentError(
+    checksum == bytes2hex(SHA.sha256(codeunits(text))) || throw(ArgumentError(
         "memory journal line $line_number text checksum mismatch",
     ))
 
@@ -335,8 +354,7 @@ function _agent_memory_record(row, line_number::Int)
         entry isa AbstractDict || throw(ArgumentError(
             "memory journal line $line_number metadata entries must be objects",
         ))
-        entry_fields = Set(String(key) for key in keys(entry))
-        entry_fields == Set(("key", "value")) || throw(ArgumentError(
+        _agent_memory_has_fields(entry, _AGENT_MEMORY_ENTRY_FIELDS) || throw(ArgumentError(
             "memory journal line $line_number has an invalid metadata entry",
         ))
         key = get(entry, "key", nothing)

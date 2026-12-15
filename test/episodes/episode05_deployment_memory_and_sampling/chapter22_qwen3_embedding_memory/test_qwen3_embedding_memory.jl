@@ -575,6 +575,26 @@ end
         @test right.attention_mask[1, 1]
         @test !right.attention_mask[end, 1]
 
+        # Mix short, exactly fitting, and long texts. Truncation must
+        # preserve the last token and never treat padding as part of the text.
+        texts = ["hi", "hi!", "hi! 你好", repeat("hi! ", 100)]
+        encoded = [LifeAI.encode(tokenizer, text; add_special_tokens=true) for text in texts]
+        for limit in (1, length(encoded[2]), 16), side in (:left, :right)
+            batch = prepare_qwen3_embedding_inputs(
+                tokenizer, texts; max_length=limit, padding_side=side,
+            )
+            @test batch.original_lengths == length.(encoded)
+            @test batch.lengths == min.(length.(encoded), limit)
+            @test batch.truncated == (length.(encoded) .> limit)
+            for (column, original) in enumerate(encoded)
+                valid = batch.attention_mask[:, column]
+                kept = min(length(original), limit)
+                @test batch.tokens[valid, column] == [original[1:(kept - 1)]; original[end]]
+                @test all(==(original[end]), batch.tokens[.!valid, column])
+                @test findfirst(valid) == (side === :left ? limit - kept + 1 : 1)
+            end
+        end
+
         truncated = prepare_qwen3_embedding_inputs(
             tokenizer,
             ["hi! hi!"];

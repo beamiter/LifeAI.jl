@@ -4,7 +4,9 @@ using LifeAI:
     fit_tokenizer,
     encode,
     num_samples,
-    num_batches
+    num_batches,
+    split_text_stream,
+    train_validation_loaders
 
 @testset "DatasetLoader shifted next-token batches" begin
     token_ids = collect(1:10)
@@ -235,4 +237,26 @@ end
 
     @test_throws BoundsError loader[0]
     @test_throws BoundsError loader[length(loader)+1]
+end
+
+@testset "Unicode text splits and independent batches" begin
+    text = SubString("x春e\u0301🐕\r\nabc", 2)
+    for count in 1:(length(text) - 1)
+        split = split_text_stream(text; validation_size=count)
+        @test split.train * split.validation == text
+        @test length(split.train) == split.split_index == length(text) - count
+        @test length(split.validation) == count
+        @test split.train isa String && split.validation isa String
+    end
+    tokens = Int32.(1:42)
+    loader = DatasetLoader(view(tokens, 1:2:41); seq_len=5, batch_size=3, stride=3, drop_last=false)
+    x, y = loader[big(2)]
+    @test size(x) == size(y) == (5, 3)
+    @test x == hcat([tokens[i:2:(i + 8)] for i in (19, 25, 31)]...)
+    @test y == x .+ 2
+    fill!(x, 0)
+    @test y == last(loader[2])
+    @test all(>(0), first(loader[2]))
+    @test_throws AssertionError DatasetLoader(tokens; seq_len=typemax(Int))
+    @test_throws ArgumentError train_validation_loaders(text; seq_len=typemax(Int))
 end

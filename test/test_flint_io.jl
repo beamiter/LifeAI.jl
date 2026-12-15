@@ -84,6 +84,31 @@ end
 
 include(joinpath(@__DIR__,"flint_tokenizer_fixture.jl"))
 
+@testset "Flint split stages, byte merges and Inkling direct vocabulary hits" begin
+    mktempdir() do directory
+        _write_flint_test_tokenizer(directory)
+        tokenizer = load_hf_flint_tokenizer(directory)
+        # Synthetic vocabulary: h+i can merge, but hi+hi has no rule.
+        tokenizer.vocabulary["hi"] = 261
+        tokenizer.vocabulary["hihi"] = 262
+        tokenizer.merge_ranks[("h", "i")] = 1
+        append!(tokenizer.patterns, [r"\d+", r"[a-z]+"])
+        text = "hihi中42hi!<|user|>"
+        tail = [Int.(codeunits("中42")) .+ 1; 261; Int('!')+1; 259]
+        @test encode(tokenizer, repeat(text, 30)) == repeat([261; 261; tail], 30)
+        inkling = LifeAI.HFInkling2Tokenizer(tokenizer)
+        @test encode(inkling, repeat(text, 30)) == repeat([262; tail], 30)
+        @test encode(tokenizer, "hihi") == [261, 261]
+        # Separate, anchored Split stages must never merge across boundaries.
+        empty!(tokenizer.patterns)
+        @test encode(inkling, "hihi") == [262]
+        append!(tokenizer.patterns, [r"hi", r"^h"])
+        @test encode(inkling, "hihi") == Int.(codeunits("hihi")) .+ 1
+        push!(tokenizer.patterns, r"$")
+        @test_throws ArgumentError encode(tokenizer, "hihi")
+    end
+end
+
 @testset "Flint tokenizer byte preservation and chat rendering" begin
     mktempdir() do directory
         _write_flint_test_tokenizer(directory)

@@ -1,4 +1,5 @@
 using Test
+using BFloat16s: BFloat16
 using Random: Xoshiro
 using NNlib: softmax
 
@@ -205,5 +206,46 @@ end
             @test isequal(probs, softmax(expected))
         end
         @test isequal(logits, original)
+    end
+end
+
+@testset "sampling buffers preserve token replay and prior distributions" begin
+    left, right = Xoshiro(318), Xoshiro(318)
+    logits = randn(Xoshiro(52), Float32, 4096)
+    saved = _sampling_distribution(logits; top_k=40, top_p=0.9f0)
+    snapshot = copy.(saved)
+    for (input, k, t) in ((logits, 40, 0.7f0), (reverse(logits), 1, 1f0),
+                          (Float32[-2, 4, 4, 1], 1, 1f-38), (Float32[0], 1, 1f0))
+        scores, probs = _sampling_distribution(input; temperature=t, top_k=k, top_p=0.8f0)
+        @test isequal(probs, softmax(scores))
+        @test _sample_token(input, left; temperature=t, top_k=k, top_p=0.8f0) ==
+              _sample_categorical(probs, rand(right, Float32))
+        @test isequal(saved, snapshot)
+    end
+    @test rand(left, UInt64) == rand(right, UInt64)
+    @test_throws ArgumentError _sample_token(Float32[NaN, 3], left; temperature=0)
+    @test_throws ArgumentError _sample_token(Float32[Inf, 3], left; temperature=1, top_k=1)
+end
+
+@testset "BF16 host logits preserve Float32 bits and traces" begin
+    # Construct the inputs from bits. On LLVM 18 a BF16 broadcast in the
+    # fixture itself can fail before any production code is reached.
+    patterns = repeat(UInt16[0x0000, 0x8000, 0x0001, 0x8001, 0x3f80, 0xc000, 0x4000], 128)
+    raw = collect(reinterpret(BFloat16, patterns))
+    expected = reinterpret(Float32, UInt32.(patterns) .<< 16)
+    scores, probabilities = _sampling_distribution(view(raw, :))
+    @test isequal(scores, expected)
+    @test probabilities == softmax(collect(expected))
+    if isdefined(@__MODULE__, :LifeAI)
+        logits = reshape(raw, :, 1, 1)
+        token, trace = LifeAI._hf_greedy_choice(logits, identity, true)
+        @test token == 7
+        @test trace.second_token_id == 14
+        @test isequal(trace.logits, expected)
+        _, sampled = LifeAI._hf_sample_choice(
+            logits, identity, Xoshiro(826); temperature=1f0, top_k=40, top_p=0.9f0,
+            sample_uniform=0.25, capture_logits=true,
+        )
+        @test isequal(sampled.logits, expected)
     end
 end

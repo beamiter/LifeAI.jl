@@ -35,7 +35,7 @@ function DatasetLoader(
     @assert seq_len > 0 "`seq_len` must be positive"
     @assert batch_size > 0 "`batch_size` must be positive"
     @assert stride > 0 "`stride` must be positive"
-    @assert length(token_ids) >= seq_len + 1 "`token_ids` must contain at least seq_len + 1 tokens"
+    @assert length(token_ids) > seq_len "`token_ids` must contain at least seq_len + 1 tokens"
     @assert all(>(0), token_ids) "`token_ids` must contain positive 1-based ids"
 
     last_start = length(token_ids) - seq_len
@@ -68,7 +68,7 @@ Base.eltype(::Type{<:DatasetLoader{T}}) where {T} = Tuple{Matrix{T}, Matrix{T}}
 function Base.getindex(loader::DatasetLoader{T}, batch_index::Integer) where {T}
     1 <= batch_index <= length(loader) || throw(BoundsError(loader, batch_index))
 
-    first_sample = (batch_index - 1) * loader.batch_size + 1
+    first_sample = (Int(batch_index) - 1) * loader.batch_size + 1
     last_sample = min(first_sample + loader.batch_size - 1, num_samples(loader))
     current_batch_size = last_sample - first_sample + 1
 
@@ -152,17 +152,17 @@ function split_text_stream(
     validation_fraction::Real=0.1,
     validation_size=nothing,
 )
-    characters = collect(text)
+    total = length(text)
     count = _validation_count(
-        length(characters);
+        total;
         validation_fraction,
         validation_size,
     )
-    split_index = length(characters) - count
+    split_index = total - count
 
     return (;
-        train=join(@view(characters[1:split_index])),
-        validation=join(@view(characters[(split_index + 1):end])),
+        train=String(first(text, split_index)),
+        validation=String(last(text, count)),
         split_index,
     )
 end
@@ -190,6 +190,9 @@ function train_validation_loaders(
     add_unk::Bool=true,
     unk_token::Char='�',
 )
+    seq_len < typemax(Int) || throw(ArgumentError(
+        "seq_len must leave room for the shifted target token",
+    ))
     text_split = split_text_stream(
         text;
         validation_fraction,

@@ -111,60 +111,46 @@ function _load_hf_byte_bpe_tokenizer(path::AbstractString; ignore_merges::Bool=f
     return HFFlintTokenizer(vocabulary, tokens, bytes, merges, added, specials, patterns, bos, eos_ids, pad, template)
 end
 
-function _flint_split(pattern::Regex, text::String)
-    isempty(text) && return String[]
-    pieces = String[]
+# Flint's Isolated split keeps unmatched spans. Ripple's inverted Removed
+# split emits matches only. Both operate on the original, unnormalized bytes.
+function _hf_split_pieces(emit, pattern, text; keep_gaps::Bool)
     cursor = firstindex(text)
-    for match in eachmatch(pattern, text)
-        isempty(match.match) && throw(ArgumentError("Flint split regex must not match empty text"))
-        match.offset > cursor && push!(pieces, String(SubString(text, cursor, prevind(text, match.offset))))
-        push!(pieces, String(match.match))
-        cursor = match.offset + ncodeunits(match.match)
+    while true
+        span = findnext(pattern, text, cursor)
+        span === nothing && break
+        isempty(span) && throw(ArgumentError(keep_gaps ?
+            "Flint split regex must not match empty text" :
+            "Ripple split pattern must not match empty text"))
+        if keep_gaps && cursor < first(span)
+            emit(SubString(text, cursor, prevind(text, first(span))))
+        end
+        emit(SubString(text, first(span), last(span)))
+        cursor = nextind(text, last(span))
     end
-    cursor <= ncodeunits(text) && push!(pieces, String(SubString(text, cursor)))
-    return pieces
+    keep_gaps && cursor <= ncodeunits(text) && emit(SubString(text, cursor))
+    return nothing
 end
 
-function _flint_bpe(tokenizer::HFFlintTokenizer, piece::String; ignore_merges::Bool=false)
-    encoded = _hf_byte_symbols(piece)
-    ignore_merges && haskey(tokenizer.vocabulary, encoded) && return [encoded]
-    symbols = string.(collect(encoded))
-    while length(symbols) > 1
-        best_rank = typemax(Int)
-        best = nothing
-        for index in 1:length(symbols)-1
-            pair = (symbols[index], symbols[index+1])
-            rank = get(tokenizer.merge_ranks, pair, typemax(Int))
-            if rank < best_rank
-                best, best_rank = pair, rank
-            end
-        end
-        best === nothing && break
-        merged = String[]
-        i = 1
-        while i <= length(symbols)
-            if i < length(symbols) && (symbols[i], symbols[i+1]) == best
-                push!(merged, symbols[i] * symbols[i+1])
-                i += 2
-            else
-                push!(merged, symbols[i])
-                i += 1
-            end
-        end
-        symbols = merged
-    end
-    return symbols
-end
+function _flint_foreach_piece(emit, patterns, segment)
+    isempty(patterns) && return emit(segment)
+    length(patterns) == 1 && return _hf_split_pieces(emit, only(patterns), segment; keep_gaps=true)
 
-function _flint_encode_text!(ids, tokenizer, text; ignore_merges::Bool=false)
-    pieces = [String(text)]
-    for pattern in tokenizer.patterns
-        pieces = reduce(vcat, (_flint_split(pattern, piece) for piece in pieces); init=String[])
+    # Each subsequent Split operates independently on the previous spans.
+    # Reuse two buffers of views, streaming the final split straight into BPE.
+    pieces = SubString{String}[segment]
+    pending = SubString{String}[]
+    for pattern in @view patterns[1:end-1]
+        empty!(pending)
+        save_piece! = Base.Fix1(push!, pending)
+        for piece in pieces
+            _hf_split_pieces(save_piece!, pattern, piece; keep_gaps=true)
+        end
+        pieces, pending = pending, pieces
     end
-    for piece in pieces, token in _flint_bpe(tokenizer, piece; ignore_merges)
-        push!(ids, tokenizer.vocabulary[token])
+    for piece in pieces
+        _hf_split_pieces(emit, last(patterns), piece; keep_gaps=true)
     end
-    return ids
+    return nothing
 end
 
 encode(tokenizer::HFFlintTokenizer, input::AbstractString; add_special_tokens::Bool=false) =
@@ -172,8 +158,11 @@ encode(tokenizer::HFFlintTokenizer, input::AbstractString; add_special_tokens::B
 
 function _encode_hf_byte_bpe(tokenizer::HFFlintTokenizer, input::AbstractString; ignore_merges::Bool=false)
     ids = Int[]
+    cache = Dict{String,UnitRange{Int}}()
     return _hf_encode_segments!(ids, input, tokenizer.added_tokens) do segment
-        _flint_encode_text!(ids, tokenizer, segment; ignore_merges)
+        _flint_foreach_piece(tokenizer.patterns, segment) do piece
+            _hf_encode_piece!(ids, cache, tokenizer, piece; ignore_merges)
+        end
     end
 end
 

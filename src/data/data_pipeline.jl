@@ -90,10 +90,10 @@ function _document_split_fingerprint(
     output = IOBuffer()
     println(output, "method=sha256_rank")
     println(output, "seed=", seed)
-    for document in sort(train; by=document -> document.id)
+    for document in train
         println(output, "train=", document.id, ":", document.raw_sha256)
     end
-    for document in sort(validation; by=document -> document.id)
+    for document in validation
         println(output, "validation=", document.id, ":", document.raw_sha256)
     end
     return bytes2hex(sha256(take!(output)))
@@ -111,25 +111,18 @@ function split_documents(
     validation_size=nothing,
     seed::Integer=0,
 )
-    collected = _validate_documents(TextDocument[documents...])
+    collected = _validate_documents(vec(collect(TextDocument, documents)))
     count = _validation_count(
         length(collected);
         validation_fraction,
         validation_size,
     )
-    ranked = sort(
-        collected;
-        by=document -> (_sha256_hex("$(Int(seed))\0$(document.id)"), document.id),
-    )
-    validation_ids = Set(document.id for document in ranked[1:count])
-    train = sort(
-        [document for document in collected if !(document.id in validation_ids)];
-        by=document -> document.id,
-    )
-    validation = sort(
-        [document for document in collected if document.id in validation_ids];
-        by=document -> document.id,
-    )
+    # Sort cached keys so each document is hashed exactly once. Both lists
+    # are in canonical ID order before fingerprinting, regardless of input order.
+    keys = [(_sha256_hex("$(Int(seed))\0$(doc.id)"), doc.id) for doc in collected]
+    ranked = sortperm(keys)
+    train = sort!(collected[view(ranked, (count + 1):length(ranked))]; by=doc -> doc.id)
+    validation = sort!(collected[view(ranked, 1:count)]; by=doc -> doc.id)
     fingerprint = _document_split_fingerprint(train, validation, Int(seed))
     return (;
         train,
@@ -188,7 +181,7 @@ function DocumentDatasetLoader(
     resolved_byte_lengths = if byte_lengths === nothing
         nothing
     else
-        lengths = [Int.(collect(values)) for values in byte_lengths]
+        lengths = [collect(Int, values) for values in byte_lengths]
         length(lengths) == length(documents) || throw(DimensionMismatch(
             "byte_lengths must match token_documents",
         ))
@@ -204,6 +197,11 @@ function DocumentDatasetLoader(
     end
 
     starts = Tuple{Int,Int}[]
+    windows = 0
+    for document in documents
+        windows = Base.Checked.checked_add(windows, cld(max(0, length(document) - seq_len), stride))
+    end
+    sizehint!(starts, windows)
     for (document_index, document) in enumerate(documents)
         last_start = length(document) - seq_len
         last_start < 1 && continue
@@ -238,7 +236,7 @@ Base.eltype(::Type{<:DocumentDatasetLoader{T}}) where {T} = Tuple{Matrix{T},Matr
 
 function Base.getindex(loader::DocumentDatasetLoader{T}, batch_index::Integer) where {T}
     1 <= batch_index <= length(loader) || throw(BoundsError(loader, batch_index))
-    first_sample = (batch_index - 1) * loader.batch_size + 1
+    first_sample = (Int(batch_index) - 1) * loader.batch_size + 1
     last_sample = min(first_sample + loader.batch_size - 1, num_samples(loader))
     current_batch_size = last_sample - first_sample + 1
     x = Matrix{T}(undef, loader.seq_len, current_batch_size)
@@ -274,18 +272,33 @@ function target_byte_count(loader::DocumentDatasetLoader)
     loader.byte_lengths === nothing && return nothing
     emitted_samples = loader.drop_last ? length(loader) * loader.batch_size : num_samples(loader)
     total = 0
+    window = 0
+    previous_doc = previous_start = 0
     for sample_index in 1:emitted_samples
         document_index, start = loader.starts[sample_index]
         lengths = loader.byte_lengths[document_index]
-        for position in (start + 1):(start + loader.seq_len)
-            total = Base.Checked.checked_add(total, lengths[position])
+        # For heavily overlapping targets, update only the two changed edges.
+        # Restart at document boundaries or when a full count is cheaper.
+        if document_index == previous_doc && 0 <= start - previous_start < loader.seq_len ÷ 2
+            for position in (previous_start + 1):start
+                window = Base.Checked.checked_sub(window, lengths[position])
+            end
+            left = previous_start + loader.seq_len + 1
+        else
+            window = 0
+            left = start + 1
         end
+        for position in left:(start + loader.seq_len)
+            window = Base.Checked.checked_add(window, lengths[position])
+        end
+        total = Base.Checked.checked_add(total, window)
+        previous_doc, previous_start = document_index, start
     end
     return total
 end
 
 function _character_byte_lengths(text::String)
-    return [ncodeunits(string(character)) for character in text]
+    return [ncodeunits(character) for character in text]
 end
 
 function _encode_document(tokenizer::AbstractTokenizer, document::TextDocument)
@@ -387,9 +400,8 @@ function build_document_dataset(
     stride::Int=seq_len,
     drop_last::Bool=true,
 )
-    collected = _validate_documents(TextDocument[documents...])
     split = split_documents(
-        collected;
+        documents;
         validation_fraction,
         validation_size,
         seed=split_seed,

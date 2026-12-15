@@ -259,6 +259,39 @@ end
     @test static_logits[:, 1, 1] ≈ full[:, 3, 1] atol = 1.0f-5 rtol = 1.0f-5
 end
 
+include(joinpath(@__DIR__, "..", "..", "..", "support", "gpt2_byte_fixture.jl"))
+
+@testset "GPT-2 raw byte BPE and repeated end-of-text boundaries" begin
+    tokenizer = _gpt2_byte_fixture()
+    byte_ids(text) = Int.(codeunits(text)) .+ 1
+    special = "<|endoftext|>"
+    raw = " e\u0301 é 中文 🐈\r\n"
+    text = repeat(special * "hi! hi hi" * raw * special, 32)
+    expected = repeat([260; 257; 34; 259; 259; byte_ids(raw); 260], 32)
+    @test encode(tokenizer, SubString(text)) == expected
+    @test encode(tokenizer, text; add_special_tokens=true) == expected
+    @test decode(tokenizer, expected) == text
+    @test decode(tokenizer, expected; skip_special_tokens=true) == replace(text, special => "")
+    @test encode(tokenizer, "") == Int[]
+    @test encode(tokenizer, repeat(special, 1024)) == fill(260, 1024)
+    @test encode(tokenizer, repeat("hi", 65)) == fill(257, 65)
+    distinct = repeat(join(Char.(0x4e00:0x52ff), " ") * "\n", 2)
+    @test encode(tokenizer, distinct) == byte_ids(distinct)
+
+    pieces = hf_gpt2_pretokenize(tokenizer, "é hi's 123 🐈")
+    @test [part.text for part in pieces] == ["é", " hi", "'s", " 123", " 🐈"]
+    @test pieces[2].symbols == "Ġhi"
+    @test [part.character_stop for part in pieces] == [1, 4, 6, 10, 12]
+    @test [part.byte_stop for part in pieces] == [2, 5, 7, 11, 16]
+    @test isempty(hf_gpt2_pretokenize(tokenizer, ""))
+
+    # GPT-2 vocabulary and merge dictionaries are mutable across calls.
+    empty!(tokenizer.merge_ranks)
+    @test encode(tokenizer, "hi hi hi") == byte_ids("hi hi hi")
+    delete!(tokenizer.vocabulary, "h")
+    @test_throws ArgumentError encode(tokenizer, "hi hi hi")
+end
+
 model_dir = get(ENV, "LIFEAI_GPT2_MODEL_DIR", "")
 reference_dir = get(ENV, "LIFEAI_GPT2_REFERENCE_DIR", "")
 if !isempty(model_dir) && !isempty(reference_dir)

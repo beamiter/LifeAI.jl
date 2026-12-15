@@ -321,6 +321,45 @@ end
     end
 end
 
+@testset "HF choice ranks raw logits and snapshots only requested traces" begin
+    rng = Xoshiro(611)
+    for values in (
+        Float32[1], Float32[2, 2], Float32[1, 2, 3, 3, 2], Float32[3, 2, 3, 3],
+        Float32[-0.0, 0.0, -0.0], Float64[1, nextfloat(1.0), 0.5],
+        Float16.(rand(rng, -3:3, 513)), randn(rng, Float32, 4097),
+    )
+        order = sortperm(values; rev=true)
+        top, runner_up = order[1], order[min(2, length(order))]
+        # Only the last position participates, even if the prefix is nonfinite.
+        logits = reshape(hcat(fill(eltype(values)(NaN), length(values)), values), :, 2, 1)
+        chosen, greedy = LifeAI._hf_greedy_choice(logits, identity, false)
+        @test chosen == top
+        @test greedy.second_token_id == runner_up
+        @test greedy.top_logit === Float32(values[top])
+        @test greedy.logits === nothing
+
+        opts = (; temperature=0.8f0, top_k=40, top_p=0.9f0, sample_uniform=0.85)
+        sampled, compact = LifeAI._hf_sample_choice(logits, identity, rng; opts...)
+        traced, full = LifeAI._hf_sample_choice(
+            logits, identity, rng; opts..., capture_logits=true, capture_distribution=true,
+        )
+        @test sampled == traced
+        @test compact == merge(full, (; logits=nothing, distribution=nothing))
+        @test compact.second_token_id == runner_up
+        @test compact.candidate_count == length(full.distribution.token_ids)
+        @test issorted(full.distribution.token_ids)
+        _, captured = LifeAI._hf_greedy_choice(logits, identity, true)
+        fill!(logits, NaN)
+        @test isequal(captured.logits, Float32.(values))
+        @test isequal(full.logits, captured.logits)
+    end
+
+    logits = randn(rng, Float32, 32_768, 1, 1)
+    LifeAI._hf_greedy_choice(logits, identity, false)
+    bytes = @allocated LifeAI._hf_greedy_choice(logits, identity, false)
+    @test bytes < sizeof(logits)
+end
+
 @testset "Qwen3 generation length arithmetic is checked" begin
     model = GPTModel(
         17,

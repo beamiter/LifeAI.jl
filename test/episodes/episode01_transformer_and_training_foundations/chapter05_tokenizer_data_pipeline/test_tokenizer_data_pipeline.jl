@@ -2,6 +2,7 @@ using Test
 using Random
 using Lux
 using Serialization
+import LifeAI
 using LifeAI:
     AbstractTokenizer,
     ByteBPETokenizer,
@@ -253,6 +254,49 @@ end
             drop_last=false,
         )
     end
+end
+
+@testset "Document windows, overlapping target bytes and ownership" begin
+    docs = [collect(1:19), [100], collect(101:136), collect(201:211)]
+    sizes = [mod.(doc, 7) for doc in docs]
+    for stride in (1, 2, 4, 8, 12), drop_last in (true, false), batch_size in (3, 100)
+        loader = DocumentDatasetLoader(
+            docs; byte_lengths=sizes, seq_len=8, stride, drop_last, batch_size,
+        )
+        starts = [(i, j) for i in eachindex(docs) for j in 1:stride:(length(docs[i]) - 8)]
+        @test loader.starts == starts
+        emitted = drop_last ? length(starts) ÷ batch_size * batch_size : length(starts)
+        expected_bytes = sum(1:emitted; init=0) do idx
+            doc, start = starts[idx]
+            sum(sizes[doc][(start + 1):(start + 8)])
+        end
+        @test target_byte_count(loader) == expected_bytes
+        for (batch, (x, y)) in enumerate(loader)
+            for col in axes(x, 2)
+                doc, start = starts[(batch - 1) * batch_size + col]
+                @test x[:, col] == docs[doc][start:(start + 7)]
+                @test y[:, col] == docs[doc][(start + 1):(start + 8)]
+            end
+        end
+    end
+    loader = DocumentDatasetLoader(docs; byte_lengths=sizes, seq_len=8, stride=1)
+    before = target_byte_count(loader)
+    fill!(sizes[1], 0)
+    fill!(docs[1], 0)
+    fill!(first(loader[1]), 0)
+    @test target_byte_count(loader) == before
+    @test vec(first(loader[1])) == 1:8
+    overflow = DocumentDatasetLoader(
+        [collect(1:6)]; byte_lengths=[[0, 0, typemax(Int), 0, 0, 0]], seq_len=4, stride=1,
+    )
+    @test_throws OverflowError target_byte_count(overflow)
+
+    documents = [_tokenizer_pipeline_document("文-$i", "x🐕") for i in 1:80]
+    split = split_documents((doc for doc in reverse(documents)); validation_size=9, seed=95)
+    # Reproduce the original SHA-256 ordering independent of the implementation.
+    expected = sort(documents; by=doc -> (LifeAI._sha256_hex("95\0$(doc.id)"), doc.id))
+    @test split.train == sort(expected[10:end]; by=doc -> doc.id)
+    @test split.validation == sort(expected[1:9]; by=doc -> doc.id)
 end
 
 @testset "byte-normalized evaluation, checkpoint, and generation" begin

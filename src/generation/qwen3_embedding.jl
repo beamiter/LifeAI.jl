@@ -25,6 +25,8 @@ end
 function _qwen3_embedding_text_list(texts)
     if texts isa AbstractString
         values = [String(texts)]
+    elseif texts isa Vector{String}
+        values = copy(texts)
     else
         raw_values = try
             collect(texts)
@@ -80,20 +82,26 @@ function prepare_qwen3_embedding_inputs(
         "max_length must be in 1:$(tokenizer.model_max_length)",
     ))
     text_values = _qwen3_embedding_text_list(texts)
-    encoded = [
-        encode(tokenizer, text; add_special_tokens=true)
-        for text in text_values
-    ]
-    any(isempty, encoded) && throw(ArgumentError(
-        "every embedding text must encode to at least one token",
-    ))
-    original_lengths = length.(encoded)
-    truncated = BitVector(length(ids) > resolved_max_length for ids in encoded)
-    ids = [
-        length(values) > resolved_max_length ?
-            [values[1:(resolved_max_length - 1)]; values[end]] : values
-        for values in encoded
-    ]
+    ids = Vector{Vector{Int}}(undef, length(text_values))
+    original_lengths = Vector{Int}(undef, length(text_values))
+    truncated = falses(length(text_values))
+    for batch in eachindex(text_values)
+        values = encode(tokenizer, text_values[batch]; add_special_tokens=true)
+        isempty(values) && throw(ArgumentError(
+            "every embedding text must encode to at least one token",
+        ))
+        original_lengths[batch] = length(values)
+        if length(values) > resolved_max_length
+            # Keep only the prefix and the mandatory final token. A view would
+            # retain the full, potentially very long encoding until padding.
+            prefix = values[1:resolved_max_length]
+            prefix[end] = last(values)
+            ids[batch] = prefix
+            truncated[batch] = true
+        else
+            ids[batch] = values
+        end
+    end
     lengths = length.(ids)
     sequence_length = maximum(lengths)
     pad_id = special_token_id(tokenizer, :pad)
@@ -323,15 +331,15 @@ function _qwen3_normalized_columns(values::AbstractMatrix)
     all(isfinite, matrix) || throw(ArgumentError(
         "embedding matrix contains non-finite values",
     ))
-    for column in axes(matrix, 2)
-        magnitude = norm(view(matrix, :, column))
+    for column in eachcol(matrix)
+        magnitude = norm(column)
         isfinite(magnitude) || throw(ArgumentError(
             "embedding matrix contains a column with non-finite norm",
         ))
         magnitude > 0 || throw(ArgumentError(
             "embedding matrix contains a zero-norm column",
         ))
-        matrix[:, column] ./= magnitude
+        column ./= magnitude
     end
     return matrix
 end

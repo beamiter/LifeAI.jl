@@ -76,3 +76,21 @@ end
         end
     end
 end
+
+@testset "Index normalization keeps one owned Float32 matrix" begin
+    values = randn(Xoshiro(603), Float32, 512, 1024)
+    texts = string.(axes(values, 2))
+    expected = copy(values)
+    for column in eachcol(expected)
+        column ./= norm(column)
+    end
+    memory = Qwen3SemanticMemory(texts, values)
+    # Allow room for the text and metadata snapshots, but not a second
+    # matrix's worth of temporary copies when normalizing each column.
+    bytes = @allocated Qwen3SemanticMemory(texts, values)
+    @test bytes < sizeof(values) + sizeof(values) ÷ 2
+    fill!(values, 0f0)
+    texts[1] = "rewritten"
+    @test memory.embeddings == expected
+    @test memory.texts[1] == "1"
+end

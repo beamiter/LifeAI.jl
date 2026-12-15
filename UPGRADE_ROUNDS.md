@@ -564,6 +564,20 @@ corresponding episode tests.
      incrementally, and avoid copying all stored embeddings during text search.
      See `benchmarks/cpu_generation_memory.jl` for weight-free CPU measurements.
 
+261. Rank the two highest original-precision logits without a vocabulary-sized
+     permutation. Materialize candidate IDs only for full distribution traces,
+     reuse sampling buffers and preserve the original reduction length.
+262. Widen host BF16 logits by bit expansion on LLVM 18 x86-64, including
+     capture and sampling. Exercise all finite patterns in the CPU smoke test.
+263. Share request-local byte BPE caching across GPT-2, Qwen3, Flint and
+     Ripple while preserving normalization, gap handling and Inkling's
+     direct vocabulary preference.
+264. Cache document split keys, size window indexes up front and use checked
+     rolling sums for overlapping targets without crossing document boundaries.
+265. Normalize owned embedding columns in place, release oversized encodings
+     before padding, and validate journal fields with bounded key masks while
+     still decoding escaped keys for duplicate detection.
+
 The Julia 1.12.6 Manifest has been regenerated and is now tracked, and the CI
 Julia 1.11/Project Julia 1.12 mismatch has been repaired. Full `Pkg.test()` now
 imports the real `LifeAI` module before these files, preventing their standalone

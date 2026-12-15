@@ -176,9 +176,20 @@ end
             encoded,
             "\"key\":\"source\"" => "\"key\":\"source\",\"key\":\"source\"",
         )
+        # Escape one character of each key. The same decoded fields must work
+        # in ordinary rows and conflict with their unescaped spellings.
+        escaped = replace(encoded, "\"id\"" => "\"\\u0069d\"", "\"key\"" => "\"k\\u0065y\"")
+        path = joinpath(directory, "escaped.jsonl")
+        write(path, escaped * "\n")
+        chmod(path, 0o600)
+        @test _agent_memory_record_json(only(load_agent_memory_store(path).records)) == encoded
         for (name, contents) in (
             ("duplicate-top.jsonl", top_duplicate),
             ("duplicate-nested.jsonl", nested_duplicate),
+            ("escaped-top.jsonl", replace(top_duplicate, "\"id\"" => "\"\\u0069d\""; count=1)),
+            ("escaped-nested.jsonl", replace(nested_duplicate, "\"key\"" => "\"k\\u0065y\""; count=1)),
+            ("missing-field.jsonl", replace(encoded, "\"sequence\":1," => "")),
+            ("unknown-field.jsonl", replace(encoded, "\"key\"" => "\"keys\"")),
         )
             path = joinpath(directory, name)
             write(path, contents * "\n")
@@ -188,6 +199,8 @@ end
 
         secret = "must-not-appear-in-a-parser-diagnostic"
         malformed_cases = (
+            replace(encoded, "\"key\"" => "\"$secret\""),
+            replace(encoded, "\"id\"" => "\"\\uQQQQ$secret\""),
             "{\"$secret\":",
             "{\"$secret\":1,",
             "[\"$secret\",",

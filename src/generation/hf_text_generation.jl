@@ -16,21 +16,39 @@ function _hf_generation_last_logits(logits, host)
     return values
 end
 
+# The caller guarantees nonempty, finite host logits. Rank in the input
+# precision with the same signed-zero ordering and stable ties as sortperm.
+function _hf_top_two(values)
+    best = firstindex(values)
+    length(values) == 1 && return best, best
+    runner_up = best + 1
+    if isless(values[best], values[runner_up])
+        best, runner_up = runner_up, best
+    end
+    @inbounds for i in (firstindex(values) + 2):lastindex(values)
+        isless(values[runner_up], values[i]) || continue
+        if isless(values[best], values[i])
+            best, runner_up = i, best
+        else
+            runner_up = i
+        end
+    end
+    return best, runner_up
+end
+
 function _hf_greedy_choice(logits, host, capture_logits::Bool)
     values = _hf_generation_last_logits(logits, host)
     all(isfinite, values) || throw(ArgumentError(
         "`logits` contains non-finite values",
     ))
-    float_values = Float32.(values)
-    all(isfinite, float_values) || throw(ArgumentError(
-        "`logits` must remain finite at Float32 generation precision",
-    ))
-    count = min(2, length(values))
-    top_ids = partialsortperm(values, 1:count; rev=true)
-    token_id = first(top_ids)
-    top_logit = float_values[token_id]
-    second_id = count == 2 ? top_ids[2] : token_id
-    second_logit = float_values[second_id]
+    if !(eltype(values) <: Union{Float16,BFloat16,Float32})
+        all(x -> isfinite(Float32(x)), values) || throw(ArgumentError(
+            "`logits` must remain finite at Float32 generation precision",
+        ))
+    end
+    token_id, second_id = _hf_top_two(values)
+    top_logit = Float32(values[token_id])
+    second_logit = Float32(values[second_id])
     return token_id, (;
         token_id,
         hf_token_id=token_id - 1,
@@ -39,7 +57,7 @@ function _hf_greedy_choice(logits, host, capture_logits::Bool)
         second_hf_token_id=second_id - 1,
         second_logit,
         margin=top_logit - second_logit,
-        logits=capture_logits ? copy(float_values) : nothing,
+        logits=capture_logits ? _sampling_float32(values) : nothing,
     )
 end
 
@@ -67,30 +85,34 @@ function _hf_sample_choice(
     # boundary before the sampler sees it.
     uniform = sample_uniform === nothing ? rand(rng, Float32) : sample_uniform
     token_id = _sample_categorical(probabilities, uniform)
-    count = min(2, length(values))
-    top_ids = partialsortperm(values, 1:count; rev=true)
-    second_id = count == 2 ? top_ids[2] : token_id
-    candidate_ids = findall(isfinite, filtered_logits)
-    # The overflow fallback uses Float64 scores. Preserve that precision in
-    # the trace so finite candidates are not recorded as Float32 infinities.
-    distribution = capture_distribution ? (;
-        token_ids=copy(candidate_ids),
-        hf_token_ids=candidate_ids .- 1,
-        logits=collect(filtered_logits[candidate_ids]),
-        probabilities=collect(probabilities[candidate_ids]),
-    ) : nothing
+    top_id, second_id = _hf_top_two(values)
+    # Most decode steps only need the count. Materialize the candidate list
+    # exclusively for a requested trace, keeping fallback Float64 precision.
+    distribution = if capture_distribution
+        ids = findall(isfinite, filtered_logits)
+        (;
+            token_ids=ids,
+            hf_token_ids=ids .- 1,
+            logits=filtered_logits[ids],
+            probabilities=probabilities[ids],
+        )
+    else
+        nothing
+    end
+    candidate_count = isnothing(distribution) ?
+        count(isfinite, filtered_logits) : length(distribution.token_ids)
     return token_id, (;
         token_id,
         hf_token_id=token_id - 1,
-        top_logit=Float32(values[top_ids[1]]),
+        top_logit=Float32(values[top_id]),
         second_token_id=second_id,
         second_hf_token_id=second_id - 1,
         second_logit=Float32(values[second_id]),
-        margin=Float32(values[top_ids[1]] - values[second_id]),
-        logits=capture_logits ? Float32.(collect(values)) : nothing,
+        margin=Float32(values[top_id] - values[second_id]),
+        logits=capture_logits ? _sampling_float32(values) : nothing,
         sample_uniform=uniform,
         sampled_probability=probabilities[token_id],
-        candidate_count=length(candidate_ids),
+        candidate_count,
         temperature=Float32(temperature),
         top_k=Int(top_k),
         top_p=Float32(top_p),

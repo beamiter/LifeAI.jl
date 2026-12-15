@@ -19,7 +19,7 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
-[语义记忆支持分批建库与多查询检索](#分批建库与多查询检索)。本轮同时优化了 CPU 采样、Qwen3 / Flint / Ripple 分词和智能体日志加载。[CPU 分配量对照和复现步骤](notes/cpu_generation_memory.md)使用小型分词器和合成输入，无需 GPU 或模型权重。
+[语义记忆支持分批建库与多查询检索](#分批建库与多查询检索)。本轮继续优化 CPU 贪心与采样选词、Qwen3 / GPT-2 / Flint / Ripple 分词、训练窗口统计与智能体日志加载。[CPU 分配量对照和复现步骤](notes/cpu_generation_memory.md)使用小型分词器和合成输入，无需 GPU 或模型权重。
 
 已接入 [Inkling 2 Mini](#inkling-2-mini)，支持加载官方 NVFP4 和 MXFP8 权重并在 Julia 中完成文本和图像到文本推理。
 
