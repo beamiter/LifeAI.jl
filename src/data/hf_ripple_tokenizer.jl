@@ -108,20 +108,10 @@ function _ripple_encode_text!(ids, tokenizer, text)
 end
 
 function encode(t::HFRippleTokenizer, input::AbstractString; add_special_tokens::Bool=false)
-    text = String(input)
     ids = Int[]
-    cursor = firstindex(text)
-    while cursor <= ncodeunits(text)
-        token, range = _hf_next_added_match(text, cursor, t.bpe.added_tokens)
-        if range === nothing
-            _ripple_encode_text!(ids, t, SubString(text, cursor))
-            break
-        end
-        first(range) > cursor && _ripple_encode_text!(ids, t, SubString(text, cursor, prevind(text, first(range))))
-        push!(ids, token.id)
-        cursor = nextind(text, last(range))
+    return _hf_encode_segments!(ids, input, t.bpe.added_tokens) do segment
+        _ripple_encode_text!(ids, t, segment)
     end
-    return ids
 end
 
 # Transformers installs CPython json.dumps(ensure_ascii=false) as tojson.

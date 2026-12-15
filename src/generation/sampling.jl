@@ -1,4 +1,4 @@
-using NNlib: softmax
+using NNlib: softmax!
 using Random: AbstractRNG, rand
 
 const MAX_SAMPLING_VOCAB_SIZE = 1_000_000
@@ -56,6 +56,48 @@ function _sample_categorical(probabilities, uniform::Real)
     return last_positive
 end
 
+# Use the eventual probability buffer for selection scratch. All input scores
+# are finite, so -Inf unambiguously marks a discarded candidate.
+function _sampling_top_k!(scores, scratch, k::Int)
+    k == length(scores) && return
+    threshold = k == 1 ? maximum(scores) : partialsort!(copyto!(scratch, scores), k; rev=true)
+    remaining = k - count(>(threshold), scores)
+    for i in eachindex(scores)
+        if scores[i] == threshold && remaining > 0
+            remaining -= 1
+        elseif scores[i] <= threshold
+            scores[i] = -Inf
+        end
+    end
+    return
+end
+
+function _sampling_top_p!(scores, probabilities, k::Int, p::Float32)
+    k == 1 && return
+    # Rank only survivors, preserving vocabulary order on exact score ties.
+    if k < length(scores)
+        ids = findall(isfinite, scores)
+        sort!(ids; by=i -> scores[i], rev=true, alg=Base.Sort.MergeSort)
+        ranked = fill!(similar(scores), -Inf)
+        for (rank, id) in enumerate(ids)
+            ranked[rank] = scores[id]
+        end
+    else
+        ids = sortperm(scores; rev=true, alg=Base.Sort.MergeSort)
+        ranked = scores[ids]
+    end
+
+    # Retain the zero-mass tail. Shortening these arrays changes the reduction
+    # trees of softmax and cumsum, which can move a Float32 nucleus boundary.
+    softmax!(probabilities, ranked)
+    cumsum!(ranked, probabilities)
+    cutoff = something(findfirst(>=(p), ranked), k)
+    for rank in (cutoff + 1):k
+        scores[ids[rank]] = -Inf
+    end
+    return
+end
+
 function _sampling_distribution(
     logits::AbstractVector;
     temperature::Real=1.0f0,
@@ -87,6 +129,8 @@ function _sampling_distribution(
         scores .-= maximum(scores)
         scores ./= Float64(resolved_temperature)
     end
+    k = length(scores)
+    probabilities = similar(scores)
     if top_k !== nothing
         top_k isa Integer && !(top_k isa Bool) || throw(ArgumentError(
             "`top_k` must be an integer other than Bool, or nothing",
@@ -94,19 +138,7 @@ function _sampling_distribution(
         top_k > 0 || throw(ArgumentError("`top_k` must be positive"))
         top_k <= typemax(Int) || throw(ArgumentError("`top_k` is too large"))
         k = min(Int(top_k), length(scores))
-        threshold = partialsort(scores, k; rev=true)
-        keep = scores .> threshold
-        remaining = k - count(keep)
-        if remaining > 0
-            for index in eachindex(scores)
-                if scores[index] == threshold
-                    keep[index] = true
-                    remaining -= 1
-                    remaining == 0 && break
-                end
-            end
-        end
-        scores[.!keep] .= Float32(-Inf)
+        _sampling_top_k!(scores, probabilities, k)
     end
 
     if top_p !== nothing
@@ -123,20 +155,11 @@ function _sampling_distribution(
         # At p=1 every top-k candidate remains eligible. A rounded Float32
         # cumulative sum may reach one before small positive tail masses.
         if resolved_top_p < 1.0f0
-            # Stable descending rank plus the first cumulative cutoff implements
-            # the smallest nucleus whose probability mass reaches `top_p`.
-            # MergeSort makes exact-score ties deterministic by original index.
-            sorted_ids = sortperm(scores; rev=true, alg=Base.Sort.MergeSort)
-            sorted_probabilities = softmax(scores[sorted_ids])
-            cumulative = cumsum(sorted_probabilities)
-            cutoff = something(findfirst(>=(resolved_top_p), cumulative), length(cumulative))
-            if cutoff < length(sorted_ids)
-                scores[sorted_ids[(cutoff + 1):end]] .= Float32(-Inf)
-            end
+            _sampling_top_p!(scores, probabilities, k, resolved_top_p)
         end
     end
 
-    probabilities = softmax(scores)
+    softmax!(probabilities, scores)
     all(isfinite, probabilities) || throw(ArgumentError(
         "sampling filters removed every candidate token",
     ))

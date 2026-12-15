@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[语义记忆支持分批建库与多查询检索](#分批建库与多查询检索)。本轮同时优化了 CPU 采样、Qwen3 / Flint / Ripple 分词和智能体日志加载。[CPU 分配量对照和复现步骤](notes/cpu_generation_memory.md)使用小型分词器和合成输入，无需 GPU 或模型权重。
+
 已接入 [Inkling 2 Mini](#inkling-2-mini)，支持加载官方 NVFP4 和 MXFP8 权重并在 Julia 中完成文本和图像到文本推理。
 
 G1 全身动作跟踪已接入 [SuperMimic Julia 版](notes/supermimic.md)，包含 GenCoord 和 MaxCoord 的 MuJoCo 采集、世界模型训练、想象中的 actor–critic 更新与策略回放。
@@ -626,9 +628,29 @@ hits = search_qwen3_semantic_memory(
 )
 ```
 
-这是 dense exact、进程内 baseline；不包含持久化、ANN、reranker 或 agent
-memory policy。Python oracle 只使用仓库 `.venv`，固定依赖见
-`requirements/week22-reference.txt`。
+### 分批建库与多查询检索
+
+沿用上面的 `bundle`。设置 `batch_size` 可以限制单次模型前向处理的文本数量，减少长短文本混排时的填充开销。省略时仍将全部文本放入一个批次。索引保留所有归一化向量，检索会遍历全部文档。
+
+```julia
+documents = ["KV cache 复用历史注意力状态。", "MRL 支持截取向量。", "RoPE 编码位置。"]
+memory = build_qwen3_semantic_memory(
+    bundle, documents; metadata=["推理", "检索", "位置"], dimension=512, batch_size=2,
+)
+queries = ["解码时怎样复用历史信息？", "如何缩短向量？"]
+groups = search_qwen3_semantic_memory(bundle, memory, queries; top_k=2, batch_size=1)
+for (query, hits) in zip(queries, groups)
+    println(query, " → ", first(hits).text)
+end
+```
+
+- 传入单条字符串仍返回一组命中。传入字符串向量时按输入顺序返回多组，重复查询也会保留。不同填充长度可能带来 BF16 末位差异。
+- 已有查询向量时，`retrieve_qwen3_semantic_memory(memory, Q; top_k=2)` 接受 `(向量维度, 查询数)` 矩阵。每列使用与单查询相同的 Float32 计算，复用一行分数缓冲区。同分按文档原序排列，每组命中的元数据独立。
+- [持久记忆](notes/episodes/episode07_agent_closed_loop/chapter39_persistent_semantic_memory.md) 的 `build_agent_memory_index`、`search_agent_memory` 和 `retrieve_agent_memory` 支持相同的批处理方式。日志格式与指纹算法保持不变。
+
+本地复现 CPU 基准可运行 `OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=. benchmarks/cpu_generation_memory.jl`。脚本使用小型分词器和合成输入，报告预热后的耗时与内存分配中位数。将参数 `--project=.` 指向已安装依赖的旧版检出目录即可用同一脚本对照。模型级 Python 对照依赖见 `requirements/week22-reference.txt`。
+
+### GPT-2 与 XLA 示例
 
 加载冻结的 GPT-2 124M 并执行 greedy generation：
 

@@ -210,6 +210,53 @@ end
     end
 end
 
+@testset "Qwen3 repeated pieces preserve byte, merge and added-token boundaries" begin
+    mktempdir() do directory
+        tokenizer = load_hf_qwen3_tokenizer(write_qwen3_tokenizer_fixture(directory))
+        # This fixture maps bytes to byte+1. Its "hi!" merge cannot cross
+        # the regex split between the word and punctuation.
+        byte_ids(text) = Int.(codeunits(text)) .+ 1
+        chunks = [
+            ("<|im_start|>", [260]),
+            ("hi! hi hi", [257, 34, 33, 257, 33, 257]),
+            (" 北京 🐈 e\u0301 é\r\n", byte_ids(" 北京 🐈 é é\r\n")),
+            ("<think>", [262]),
+            (repeat("hi", 65), fill(257, 65)),
+            ("</think>", [263]),
+            ("hi!", [257, 34]),
+            ("<|im_end|>", [261]),
+        ]
+        text = repeat(join(first.(chunks)), 32)
+        expected = repeat(reduce(vcat, last.(chunks)), 32)
+        @test encode(tokenizer, SubString(text)) == expected
+        @test encode(tokenizer, text; add_special_tokens=true) == expected
+        @test isempty(encode(tokenizer, ""))
+
+        # Exercise more unique pieces than fit in the cache, then revisit
+        # both ends of the input after the output vector has grown.
+        unique_words = join(Char.(0x4e00:0x52ff), " ")
+        expanded = repeat(unique_words * "\n", 2)
+        @test encode(tokenizer, expanded) == byte_ids(expanded)
+
+        payloads = qwen3_tokenizer_fixture_payloads()
+        empty!(payloads.tokenizer["model"]["merges"])
+        other = load_hf_qwen3_tokenizer(write_qwen3_tokenizer_fixture(directory; payloads))
+        @test encode(other, "hi hi hi") == byte_ids("hi hi hi")
+        @test encode(tokenizer, "hi hi hi") == [257, 33, 257, 33, 257]
+
+        # The longest match at the same offset wins. A token that overlapped
+        # that match must still be found at its next valid occurrence.
+        for (entry, content) in zip(payloads.tokenizer["added_tokens"][4:5],
+                                    ("<|im_start|>甲", "甲<|im_end|>"))
+            entry["content"] = content
+            payloads.tokenizer_config["added_tokens_decoder"][string(entry["id"])]["content"] = content
+        end
+        overlapping = load_hf_qwen3_tokenizer(write_qwen3_tokenizer_fixture(directory; payloads))
+        @test encode(overlapping, "<|im_start|>甲<|im_end|>甲<|im_end|><|im_start|>") ==
+              [262, 261, 263, 260]
+    end
+end
+
 @testset "Qwen3 basic chat template" begin
     mktempdir() do directory
         tokenizer = load_hf_qwen3_tokenizer(write_qwen3_tokenizer_fixture(directory))

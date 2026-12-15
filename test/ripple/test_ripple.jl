@@ -146,6 +146,8 @@ end
         @test decode(tokenizer, ids; skip_special_tokens=true) == case["decoded"]
     end
     @test encode(tokenizer, "hi") == [279]
+    turn = "<|im_start|>hi<|im_end|>"
+    @test encode(tokenizer, repeat(turn, 1024)) == repeat(encode(tokenizer, turn), 1024)
     @test special_token_id(tokenizer, :bos) == 258
     @test special_token_id(tokenizer, :eos) == 266
     @test special_token_id(tokenizer, :pad) == 278

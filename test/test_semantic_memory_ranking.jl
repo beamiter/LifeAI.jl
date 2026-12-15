@@ -1,3 +1,4 @@
+import LifeAI
 using Test
 using Random
 using LinearAlgebra
@@ -20,4 +21,58 @@ using LifeAI: Qwen3SemanticMemory, retrieve_qwen3_semantic_memory
     @test [result.index for result in retrieve_qwen3_semantic_memory(
         tied, Float32[1, 1]; top_k=2,
     )] == [1, 2]
+end
+
+@testset "Batched semantic search matches independent exact queries" begin
+    rng = Xoshiro(392)
+    documents = randn(rng, Float32, 64, 257)
+    # Exercise repeated ties on both sides of the small-k ranking path.
+    documents[:, 2:24] .= documents[:, 1]
+    texts = ["document-$i" for i in axes(documents, 2)]
+    memory = Qwen3SemanticMemory(texts, documents, (Dict("id" => i) for i in 1:257))
+    queries = hcat(documents[:, 1], randn(rng, Float32, 64, 3), documents[:, 1])
+    snapshot = copy(queries)
+    normalized = memory.embeddings
+    for k in (1, 5, 16, 17, 257)
+        batches = retrieve_qwen3_semantic_memory(memory, queries; top_k=big(k))
+        @test length(batches) == size(queries, 2)
+        for (query, hits) in zip(eachcol(queries), batches)
+            scores = vec(transpose(reshape(query / norm(query), :, 1)) * normalized)
+            expected = sortperm(scores; by = -)[1:k]
+            @test [hit.index for hit in hits] == expected
+            @test [hit.score for hit in hits] == scores[expected]
+            @test [hit.metadata["id"] for hit in hits] == expected
+            @test hits == retrieve_qwen3_semantic_memory(memory, query; top_k=k)
+        end
+        batches[1][1].metadata["id"] = -1
+        @test batches[end][1].metadata["id"] == 1
+        @test memory.metadata[1]["id"] == 1
+    end
+    @test queries == snapshot
+    @test retrieve_qwen3_semantic_memory(memory, view(queries, :, 1:1)) ==
+        [retrieve_qwen3_semantic_memory(memory, queries[:, 1])]
+    @test_throws DimensionMismatch retrieve_qwen3_semantic_memory(memory, zeros(63, 2))
+    @test_throws ArgumentError retrieve_qwen3_semantic_memory(memory, zeros(64, 0))
+    for invalid in (true, 0, 258, big(typemax(Int)) + 1)
+        @test_throws ArgumentError retrieve_qwen3_semantic_memory(memory, queries; top_k=invalid)
+    end
+    for invalid in (0.0f0, Inf32, NaN32)
+        bad = copy(queries)
+        bad[:, end] .= invalid
+        @test_throws ArgumentError retrieve_qwen3_semantic_memory(memory, bad)
+        @test isequal(bad[:, end], fill(invalid, size(bad, 1)))
+    end
+end
+
+@testset "Semantic ranking preserves ties and signed-zero order" begin
+    rng = Xoshiro(41)
+    for n in (1, 8, 16, 17, 257)
+        for scores in (rand(rng, Float32[-1, -0.0, 0.0, 1], n), Float32.(1:n),
+                       Float32.(n:-1:1), ones(Float32, n))
+            order = sortperm(scores; by = -)
+            for k in 1:min(n, 17)
+                @test LifeAI._qwen3_semantic_order(scores, k) == order[1:k]
+            end
+        end
+    end
 end

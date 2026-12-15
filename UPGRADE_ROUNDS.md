@@ -552,6 +552,18 @@ corresponding episode tests.
      are rejected before vision compute, instead of early-returning from the
      helper and relying on a separate chat-path check.
 
+257. Reuse the sampling probability buffer and sort only surviving top-k
+     candidates for nucleus sampling. Preserve the full reduction length so
+     rounding does not move the Float32 cutoff.
+258. Stream added-token boundaries across Qwen3, Flint and Ripple. Reuse
+     immutable byte lookups and a bounded, per-call Qwen3 BPE cache.
+259. Limit texts per embedding forward with optional `batch_size` for semantic
+     and journal indexes. Accept multiple queries in input order, reuse one
+     score row, and retain a stable small top-k without full index scratch.
+260. Read pinned journal descriptors in bounded blocks, hash canonical records
+     incrementally, and avoid copying all stored embeddings during text search.
+     See `benchmarks/cpu_generation_memory.jl` for weight-free CPU measurements.
+
 The Julia 1.12.6 Manifest has been regenerated and is now tracked, and the CI
 Julia 1.11/Project Julia 1.12 mismatch has been repaired. Full `Pkg.test()` now
 imports the real `LifeAI` module before these files, preventing their standalone

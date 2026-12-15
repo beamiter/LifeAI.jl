@@ -171,20 +171,10 @@ encode(tokenizer::HFFlintTokenizer, input::AbstractString; add_special_tokens::B
     _encode_hf_byte_bpe(tokenizer, input)
 
 function _encode_hf_byte_bpe(tokenizer::HFFlintTokenizer, input::AbstractString; ignore_merges::Bool=false)
-    text = String(input)
     ids = Int[]
-    cursor = firstindex(text)
-    while cursor <= ncodeunits(text)
-        token, range = _hf_next_added_match(text, cursor, tokenizer.added_tokens)
-        if range === nothing
-            _flint_encode_text!(ids, tokenizer, SubString(text, cursor); ignore_merges)
-            break
-        end
-        first(range) > cursor && _flint_encode_text!(ids, tokenizer, SubString(text, cursor, prevind(text, first(range))); ignore_merges)
-        push!(ids, token.id)
-        cursor = nextind(text, last(range))
+    return _hf_encode_segments!(ids, input, tokenizer.added_tokens) do segment
+        _flint_encode_text!(ids, tokenizer, segment; ignore_merges)
     end
-    return ids
 end
 
 function decode_bytes(tokenizer::HFFlintTokenizer, ids; skip_special_tokens::Bool=false)

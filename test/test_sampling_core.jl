@@ -172,3 +172,38 @@ Base.getindex(::OversizedSamplingVector, ::Int) = 0.0f0
     rng = Xoshiro(12)
     @test _sample_token(Float32[3, 3, 1], rng; top_k=1, sample_uniform=0.5) == 1
 end
+
+@testset "sampling matches dense nucleus ranking at Float32 cutoffs" begin
+    # Reference the full vocabulary at every stage, including the -Inf tail.
+    # Numeric comparison breaks top-k ties (including signed zeros) by index.
+    rng = Xoshiro(257)
+    for (logits, temperature, k) in (
+        (randn(rng, Float32, 4097), 0.8f0, 40),
+        (randn(rng, Float32, 1025), 0.6f0, 257),
+        (rand(rng, -3:3, 513), 1f0, 128),
+        (Float32[-0.0, 0, -0.0, 0, -1], 1f0, 3),
+        (Float32[3, 3, 2, 1], 0.7f0, 1),
+        (Float32[3, 3, 2, 1], 0.7f0, 8),
+        (Float32[10, 10, 9, 10, 8], 1f-38, 4),
+    )
+        original = copy(logits)
+        scores, _ = _sampling_distribution(logits; temperature)
+        order = sortperm(scores; lt=(>), alg=Base.Sort.MergeSort)
+        scores[order[(k + 1):end]] .= -Inf
+        ranked = sortperm(scores; rev=true, alg=Base.Sort.MergeSort)
+        cumulative = cumsum(softmax(scores[ranked]))
+        boundary = Float32(cumulative[max(1, min(k, length(scores)) ÷ 2)])
+        for p in (prevfloat(boundary), boundary, nextfloat(boundary), 0.9f0, 1f0)
+            0 < p <= 1 || continue
+            expected = copy(scores)
+            if p < 1
+                cutoff = something(findfirst(>=(p), cumulative), length(scores))
+                expected[ranked[(cutoff + 1):end]] .= -Inf
+            end
+            actual, probs = _sampling_distribution(logits; temperature, top_k=k, top_p=p)
+            @test isequal(actual, expected)
+            @test isequal(probs, softmax(expected))
+        end
+        @test isequal(logits, original)
+    end
+end

@@ -1340,6 +1340,55 @@ end
     end
 end
 
+@testset "Tiny BF16 text indexing and batched queries" begin
+    mktempdir() do directory
+        _qwen3_tiny_model_fixture_dir(directory; tie=true, vocab_size=300, max_seq_len=32)
+        _embedding_tokenizer_fixture(directory)
+        loaded = load_hf_qwen3_model(directory; max_seq_len=32, weight_dtype=BFloat16)
+        tokenizer = load_hf_qwen3_embedding_tokenizer(directory; revision="qwen3_embedding-test")
+        bundle = (; model=loaded.model, parameters=loaded.parameters, tokenizer)
+        texts = ["hello", "hi!", "模型", "world!", "Julia"]
+        metadata = collect(eachindex(texts))
+        memory = LifeAI.build_qwen3_semantic_memory(
+            bundle, texts; metadata, batch_size=big(2),
+        )
+        @test memory.texts == texts
+        @test memory.metadata == metadata
+        # Compare against explicit forwards including the shorter final batch.
+        expected = hcat([
+            embed_texts(bundle, batch).embeddings for batch in Iterators.partition(texts, 2)
+        ]...)
+        @test memory.embeddings == Qwen3SemanticMemory(texts, expected).embeddings
+        queries = ["hi", "模型", "hi"]
+        options = (; instruction="Find", top_k=3)
+        batches = LifeAI.search_qwen3_semantic_memory(
+            bundle, memory, queries; options..., batch_size=1,
+        )
+        @test batches == [
+            LifeAI.search_qwen3_semantic_memory(bundle, memory, q; options...) for q in queries
+        ]
+        @test batches[1] == batches[3]
+        @test LifeAI.search_qwen3_semantic_memory(
+            bundle, memory, queries; options..., batch_size=typemax(Int),
+        ) == LifeAI.search_qwen3_semantic_memory(bundle, memory, queries; options...)
+        # A call into tokenization would raise MethodError on this fixture.
+        invalid_bundle = (; model=bundle.model, parameters=nothing, tokenizer=nothing)
+        for batch_size in (0, -1, true, 1.5, big(typemax(Int)) + 1)
+            @test_throws ArgumentError LifeAI.build_qwen3_semantic_memory(
+                invalid_bundle, texts; batch_size,
+            )
+            @test_throws ArgumentError LifeAI.search_qwen3_semantic_memory(
+                invalid_bundle, memory, queries; batch_size,
+            )
+        end
+        for invalid in (String[], ["hi", ""])
+            @test_throws ArgumentError LifeAI.search_qwen3_semantic_memory(
+                invalid_bundle, memory, invalid; batch_size=1,
+            )
+        end
+    end
+end
+
 const _QWEN3_EMBEDDING_MODEL_DIR = get(
     ENV,
     "LIFEAI_QWEN3_EMBEDDING_0_6B_MODEL_DIR",

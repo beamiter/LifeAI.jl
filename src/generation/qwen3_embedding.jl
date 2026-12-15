@@ -1,5 +1,5 @@
 using BFloat16s: BFloat16
-using LinearAlgebra: norm
+using LinearAlgebra: mul!, norm
 
 const QWEN3_EMBEDDING_RETRIEVAL_INSTRUCTION =
     "Given a web search query, retrieve relevant passages that answer the query"
@@ -39,7 +39,7 @@ function _qwen3_embedding_text_list(texts)
             throw(ArgumentError(
                 "embedding texts must contain only strings",
             ))
-        values = String.(raw_values)
+        values = vec(String.(raw_values))
     end
     isempty(values) && throw(ArgumentError(
         "embedding input must contain at least one text",
@@ -136,11 +136,12 @@ function _qwen3_embedding_bool_mask(attention_mask, sequence_length, batch_size)
     ))
     mask = Bool.(attention_mask)
     for batch in 1:batch_size
-        indices = findall(view(mask, :, batch))
-        isempty(indices) && throw(ArgumentError(
+        column = view(mask, :, batch)
+        start = findfirst(column)
+        start === nothing && throw(ArgumentError(
             "every attention_mask column must contain at least one valid token",
         ))
-        length(indices) == last(indices) - first(indices) + 1 || throw(ArgumentError(
+        all(view(column, start:findlast(column))) || throw(ArgumentError(
             "valid tokens in each attention_mask column must be contiguous",
         ))
     end
@@ -182,10 +183,20 @@ function qwen3_last_token_pool(
         sequence_length,
         batch_size,
     )
-    embeddings = Matrix{Float32}(undef, resolved_dimension, batch_size)
-    for batch in 1:batch_size
+    return _qwen3_pool_validated(final_hidden, mask, resolved_dimension)
+end
+
+function _qwen3_pool_validated(final_hidden, mask, dimension)
+    embeddings = Matrix{Float32}(undef, dimension, size(mask, 2))
+    for batch in axes(embeddings, 2)
         last_token = findlast(view(mask, :, batch))
-        pooled = Float32.(Array(final_hidden[1:resolved_dimension, last_token, batch]))
+        pooled = view(embeddings, :, batch)
+        # Keep device-to-host transfer limited to the selected MRL prefix.
+        if final_hidden isa StridedArray
+            pooled .= view(final_hidden, 1:dimension, last_token, batch)
+        else
+            pooled .= Array(final_hidden[1:dimension, last_token, batch])
+        end
         all(isfinite, pooled) || throw(ArgumentError(
             "pooled embedding contains non-finite values",
         ))
@@ -193,7 +204,7 @@ function qwen3_last_token_pool(
         isfinite(magnitude) && magnitude > 0 || throw(ArgumentError(
             "pooled embedding must have a finite non-zero norm",
         ))
-        embeddings[:, batch] = pooled ./ magnitude
+        pooled ./= magnitude
     end
     return embeddings
 end
@@ -262,12 +273,7 @@ function hf_qwen3_embedding_forward(
         capture_trace=false,
         capture_final_hidden=true,
     )
-    embeddings = qwen3_last_token_pool(
-        result.final_hidden,
-        mask;
-        dimension=resolved_dimension,
-        minimum_dimension,
-    )
+    embeddings = _qwen3_pool_validated(result.final_hidden, mask, resolved_dimension)
     return (;
         embeddings,
         attention_mask=mask,
@@ -313,7 +319,7 @@ function embed_texts(
 end
 
 function _qwen3_normalized_columns(values::AbstractMatrix)
-    matrix = Float32.(Array(values))
+    matrix = values isa StridedMatrix ? Matrix{Float32}(values) : Float32.(Array(values))
     all(isfinite, matrix) || throw(ArgumentError(
         "embedding matrix contains non-finite values",
     ))
@@ -363,7 +369,7 @@ struct Qwen3SemanticMemory
                 throw(ArgumentError(
                     "semantic memory metadata must be iterable",
                 ))
-            Any[collect(metadata)...]
+            vec(collect(Any, metadata))
         end
         size(embeddings, 2) == length(text_values) || throw(DimensionMismatch(
             "embedding column count must match document count",
@@ -389,12 +395,32 @@ function Base.getproperty(memory::Qwen3SemanticMemory, name::Symbol)
     return getfield(memory, name)
 end
 
-"""
-    build_qwen3_semantic_memory(bundle, documents; metadata=nothing, kwargs...)
+# Keep the original single forward by default. For bounded batches, allocate
+# the final matrix only after the first forward has validated the dimension.
+function _qwen3_embed_documents(bundle, texts; dimension, max_length, batch_size)
+    limit = isnothing(batch_size) ? length(texts) : _strict_host_int(batch_size, "batch_size")
+    limit > 0 || throw(ArgumentError("batch_size must be positive"))
+    embed(batch) = embed_texts(
+        bundle, batch; dimension, max_length, padding_side=:left,
+    ).embeddings
+    limit >= length(texts) && return embed(texts)
 
-Create the Week 22 exact-search baseline. This intentionally keeps all
-embeddings in memory and performs dense cosine search; persistence and ANN
-indexes are outside the Week 22 scope.
+    first_batch = embed(view(texts, 1:limit))
+    output = similar(first_batch, size(first_batch, 1), length(texts))
+    output[:, 1:limit] = first_batch
+    for start in (limit + 1):limit:length(texts)
+        columns = start:min(start + limit - 1, length(texts))
+        output[:, columns] = embed(view(texts, columns))
+    end
+    return output
+end
+
+"""
+    build_qwen3_semantic_memory(bundle, documents; metadata=nothing, batch_size=nothing, kwargs...)
+
+Build an in-memory exact cosine index. Set a positive `batch_size` to limit
+documents per embedding forward while preserving document and metadata order.
+The default embeds all documents together. The final index stays in memory.
 """
 function build_qwen3_semantic_memory(
     bundle,
@@ -402,47 +428,46 @@ function build_qwen3_semantic_memory(
     metadata=nothing,
     dimension::Integer=bundle.model.d_model,
     max_length::Integer=bundle.model.max_seq_len,
+    batch_size=nothing,
 )
     texts = _qwen3_embedding_text_list(documents)
-    result = embed_texts(
-        bundle,
-        texts;
-        dimension,
-        max_length,
-        padding_side=:left,
-    )
-    return Qwen3SemanticMemory(
-        texts,
-        result.embeddings,
-        metadata,
-    )
+    embeddings = _qwen3_embed_documents(bundle, texts; dimension, max_length, batch_size)
+    return Qwen3SemanticMemory(texts, embeddings, metadata)
 end
 
-function retrieve_qwen3_semantic_memory(
-    memory::Qwen3SemanticMemory,
-    query_embedding::AbstractVector;
-    top_k::Integer=5,
-)
-    query = reshape(Float32.(collect(query_embedding)), :, 1)
-    embeddings = getfield(memory, :embeddings)
-    texts = getfield(memory, :texts)
-    metadata = getfield(memory, :metadata)
-    size(query, 1) == size(embeddings, 1) || throw(DimensionMismatch(
-        "query embedding dimension does not match semantic memory",
-    ))
-    resolved_top_k = _strict_host_int(top_k, "top_k")
-    1 <= resolved_top_k <= length(texts) || throw(ArgumentError(
-        "top_k must be in 1:$(length(texts))",
-    ))
-    query_values = _qwen3_normalized_columns(query)
-    scores = vec(transpose(query_values) * embeddings)
+function _qwen3_semantic_top_k(memory, top_k)
+    k = _strict_host_int(top_k, "top_k")
+    n = length(getfield(memory, :texts))
+    1 <= k <= n || throw(ArgumentError("top_k must be in 1:$n"))
+    return k
+end
+
+# Scan in document order. Inserting only strictly better scores preserves
+# partialsortperm's index tie break, including its ordering of signed zeros.
+function _qwen3_semantic_order(scores, k)
+    # Limit worst-case insertion work on sorted inputs. Larger result sets
+    # use Julia's partial sort, which needs document-sized index scratch.
+    k > 16 && return partialsortperm(scores, 1:k; by = -)
+    order = Vector{Int}(undef, k)
+    @inbounds for i in eachindex(scores)
+        i > k && !isless(scores[order[k]], scores[i]) && continue
+        pos = min(i, k)
+        while pos > 1 && isless(scores[order[pos - 1]], scores[i])
+            order[pos] = order[pos - 1]
+            pos -= 1
+        end
+        order[pos] = i
+    end
+    return order
+end
+
+function _qwen3_semantic_hits(memory, scores, k)
     all(isfinite, scores) || throw(ArgumentError(
         "semantic memory similarity scores must be finite",
     ))
-    order = partialsortperm(
-        scores, 1:resolved_top_k;
-        by=score -> -score,
-    )
+    order = _qwen3_semantic_order(scores, k)
+    texts = getfield(memory, :texts)
+    metadata = getfield(memory, :metadata)
     return [
         (;
             rank,
@@ -455,6 +480,52 @@ function retrieve_qwen3_semantic_memory(
     ]
 end
 
+"""
+    retrieve_qwen3_semantic_memory(memory, query_embedding; top_k=5)
+    retrieve_qwen3_semantic_memory(memory, query_embeddings::AbstractMatrix; top_k=5)
+
+Return ranked cosine hits for a vector, or one hit list per column for a
+nonempty query matrix. Ties retain document order. Matrix retrieval reuses
+one score row and performs the same Float32 product as single-query retrieval.
+"""
+function retrieve_qwen3_semantic_memory(
+    memory::Qwen3SemanticMemory,
+    query_embedding::AbstractVector;
+    top_k::Integer=5,
+)
+    return only(retrieve_qwen3_semantic_memory(
+        memory, reshape(query_embedding, :, 1); top_k,
+    ))
+end
+
+function retrieve_qwen3_semantic_memory(
+    memory::Qwen3SemanticMemory,
+    query_embeddings::AbstractMatrix;
+    top_k::Integer=5,
+)
+    embeddings = getfield(memory, :embeddings)
+    size(query_embeddings, 1) == size(embeddings, 1) || throw(DimensionMismatch(
+        "query embedding dimension does not match semantic memory",
+    ))
+    size(query_embeddings, 2) > 0 || throw(ArgumentError(
+        "query embeddings must contain at least one column",
+    ))
+    k = _qwen3_semantic_top_k(memory, top_k)
+    queries = _qwen3_normalized_columns(query_embeddings)
+    scores = Matrix{Float32}(undef, 1, size(embeddings, 2))
+    return map(axes(queries, 2)) do column
+        mul!(scores, transpose(view(queries, :, column:column)), embeddings)
+        _qwen3_semantic_hits(memory, vec(scores), k)
+    end
+end
+
+"""
+    search_qwen3_semantic_memory(bundle, memory, query; instruction, top_k=5, max_length)
+    search_qwen3_semantic_memory(bundle, memory, queries::AbstractVector; batch_size=nothing, ...)
+
+Embed a string and return its hits, or search a list of strings and return
+one hit list per query in input order. `batch_size` limits texts per forward.
+"""
 function search_qwen3_semantic_memory(
     bundle,
     memory::Qwen3SemanticMemory,
@@ -463,23 +534,28 @@ function search_qwen3_semantic_memory(
     top_k::Integer=5,
     max_length::Integer=bundle.model.max_seq_len,
 )
-    resolved_top_k = _strict_host_int(top_k, "top_k")
-    texts = getfield(memory, :texts)
-    embeddings = getfield(memory, :embeddings)
-    1 <= resolved_top_k <= length(texts) || throw(ArgumentError(
-        "top_k must be in 1:$(length(texts))",
+    return only(search_qwen3_semantic_memory(
+        bundle, memory, [query]; instruction, top_k, max_length,
     ))
-    formatted = qwen3_embedding_query(query; instruction)
-    embedded = embed_texts(
-        bundle,
-        [formatted];
-        dimension=size(embeddings, 1),
+end
+
+function search_qwen3_semantic_memory(
+    bundle,
+    memory::Qwen3SemanticMemory,
+    queries::AbstractVector{<:AbstractString};
+    instruction::AbstractString=QWEN3_EMBEDDING_RETRIEVAL_INSTRUCTION,
+    top_k::Integer=5,
+    max_length::Integer=bundle.model.max_seq_len,
+    batch_size=nothing,
+)
+    k = _qwen3_semantic_top_k(memory, top_k)
+    isempty(queries) && throw(ArgumentError("queries must not be empty"))
+    formatted = [qwen3_embedding_query(query; instruction) for query in queries]
+    embeddings = _qwen3_embed_documents(
+        bundle, formatted;
+        dimension=size(getfield(memory, :embeddings), 1),
         max_length,
-        padding_side=:left,
+        batch_size,
     )
-    return retrieve_qwen3_semantic_memory(
-        memory,
-        vec(embedded.embeddings);
-        top_k=resolved_top_k,
-    )
+    return retrieve_qwen3_semantic_memory(memory, embeddings; top_k=k)
 end

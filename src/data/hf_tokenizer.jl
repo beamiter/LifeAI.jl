@@ -405,6 +405,13 @@ function hf_byte_unicode_alphabet()
     return (; byte_to_char, char_to_byte)
 end
 
+# Build the byte lookup once. Public alphabet dictionaries remain independent
+# snapshots and cannot mutate either of these immutable tables.
+const _HF_BYTE_CHARS = let alphabet = hf_byte_unicode_alphabet().byte_to_char
+    Tuple(alphabet[UInt8(byte)] for byte in 0:255)
+end
+const _HF_BYTE_STRINGS = Tuple(string(char) for char in _HF_BYTE_CHARS)
+
 function _hf_byte_flags(object, label::AbstractString)
     _hf_reject_duplicate_fields(object, label)
     _hf_reject_unknown_fields(
@@ -1293,11 +1300,15 @@ function special_token_id(tokenizer::HFQwen3Tokenizer, name)
     return nothing
 end
 
-function _hf_next_added_match(text::String, start::Int, added_tokens)
+function _hf_next_added_match(text::String, start::Int, added_tokens, next_ranges)
     best_token = nothing
     best_range = nothing
-    for token in added_tokens
-        range = findnext(token.content, text, start)
+    for (index, token) in enumerate(added_tokens)
+        range = next_ranges[index]
+        if range !== nothing && first(range) < start
+            range = findnext(token.content, text, start)
+            next_ranges[index] = range
+        end
         range === nothing && continue
         if best_range === nothing || first(range) < first(best_range) ||
            (first(range) == first(best_range) &&
@@ -1310,56 +1321,61 @@ function _hf_next_added_match(text::String, start::Int, added_tokens)
     return best_token, best_range
 end
 
-function _hf_added_segments(tokenizer::HFQwen3Tokenizer, input::AbstractString)
+# Match added tokens before any model-specific normalization or splitting.
+# Send ordinary spans straight to the encoder instead of collecting segments.
+function _hf_encode_segments!(encode_text!, ids, input::AbstractString, added_tokens)
     text = String(input)
-    isempty(text) && return Tuple{Bool,String,Union{Nothing,HFAddedToken}}[]
-    segments = Tuple{Bool,String,Union{Nothing,HFAddedToken}}[]
+    isempty(text) && return ids
     cursor = firstindex(text)
-    terminal = ncodeunits(text) + 1
-    while cursor < terminal
-        token, range = _hf_next_added_match(
-            text,
-            cursor,
-            getfield(tokenizer, :added_tokens),
-        )
+    # Adjacent vision placeholders can occur thousands of times. Only
+    # rescan tokens whose previous match has been consumed or overlapped.
+    next_ranges = Union{Nothing,UnitRange{Int}}[
+        findfirst(token.content, text) for token in added_tokens
+    ]
+    while cursor <= ncodeunits(text)
+        token, range = _hf_next_added_match(text, cursor, added_tokens, next_ranges)
         if range === nothing
-            push!(segments, (false, String(SubString(text, cursor)), nothing))
+            encode_text!(SubString(text, cursor))
             break
         end
-        match_start = first(range)
-        if cursor < match_start
-            push!(segments, (
-                false,
-                String(SubString(text, cursor, prevind(text, match_start))),
-                nothing,
-            ))
+        if cursor < first(range)
+            encode_text!(SubString(text, cursor, prevind(text, first(range))))
         end
-        push!(segments, (true, token.content, token))
+        push!(ids, token.id)
         cursor = nextind(text, last(range))
     end
-    return segments
+    return ids
+end
+
+function _hf_foreach_piece(f, tokenizer::HFQwen3Tokenizer, text::String)
+    byte_start = 0
+    for match in eachmatch(tokenizer.pretokenizer_regex, text)
+        match.offset == byte_start + 1 || throw(ArgumentError(
+            "Qwen3 pre-tokenizer regex did not cover the complete normalized input",
+        ))
+        f(match.match, byte_start)
+        byte_start += ncodeunits(match.match)
+    end
+    byte_start == ncodeunits(text) || throw(ArgumentError(
+        "Qwen3 pre-tokenizer regex did not cover the complete normalized input",
+    ))
+    return nothing
 end
 
 function _hf_pretoken_records(tokenizer::HFQwen3Tokenizer, text::String)
-    isempty(text) && return NamedTuple[]
-    matches = collect(eachmatch(tokenizer.pretokenizer_regex, text))
-    join((match.match for match in matches)) == text || throw(ArgumentError(
-        "Qwen3 pre-tokenizer regex did not cover the complete normalized input",
-    ))
     records = NamedTuple[]
-    for match in matches
-        byte_start = match.offset - 1
-        byte_stop = byte_start + ncodeunits(match.match)
-        character_start = match.offset == firstindex(text) ? 0 :
-            length(SubString(text, firstindex(text), prevind(text, match.offset)))
-        character_stop = character_start + length(match.match)
+    character_offset = Ref(0)
+    _hf_foreach_piece(tokenizer, text) do piece, byte_start
+        character_start = character_offset[]
+        character_stop = character_start + length(piece)
+        character_offset[] = character_stop
         push!(records, (;
-            text=String(match.match),
-            symbols=_hf_byte_symbols(String(match.match)),
+            text=String(piece),
+            symbols=_hf_byte_symbols(piece),
             character_start,
             character_stop,
             byte_start,
-            byte_stop,
+            byte_stop=byte_start + ncodeunits(piece),
         ))
     end
     return records
@@ -1377,13 +1393,12 @@ function hf_qwen3_pretokenize(tokenizer::HFQwen3Tokenizer, text::AbstractString)
     return (; normalized, pieces=Tuple(_hf_pretoken_records(tokenizer, normalized)))
 end
 
-function _hf_byte_symbols(text::String)
-    byte_to_char = hf_byte_unicode_alphabet().byte_to_char
-    return String([byte_to_char[byte] for byte in codeunits(text)])
+function _hf_byte_symbols(text::AbstractString)
+    return String([_HF_BYTE_CHARS[Int(byte) + 1] for byte in codeunits(text)])
 end
 
-function _hf_bpe_tokens(tokenizer::HFQwen3Tokenizer, piece::String)
-    symbols = string.(collect(_hf_byte_symbols(piece)))
+function _hf_bpe_tokens(tokenizer::HFQwen3Tokenizer, piece::AbstractString)
+    symbols = [_HF_BYTE_STRINGS[Int(byte) + 1] for byte in codeunits(piece)]
     length(symbols) <= 1 && return symbols
     merge_ranks = getfield(tokenizer, :merge_ranks)
     while true
@@ -1398,13 +1413,14 @@ function _hf_bpe_tokens(tokenizer::HFQwen3Tokenizer, piece::String)
             end
         end
         best_pair === nothing && break
+        merged = best_pair[1] * best_pair[2]
         output = String[]
         sizehint!(output, length(symbols))
         index = 1
         while index <= length(symbols)
             if index < length(symbols) &&
                symbols[index] == best_pair[1] && symbols[index + 1] == best_pair[2]
-                push!(output, best_pair[1] * best_pair[2])
+                push!(output, merged)
                 index += 2
             else
                 push!(output, symbols[index])
@@ -1416,6 +1432,9 @@ function _hf_bpe_tokens(tokenizer::HFQwen3Tokenizer, piece::String)
     return symbols
 end
 
+const _HF_QWEN3_CACHE_PIECES = 1024
+const _HF_QWEN3_CACHE_PIECE_BYTES = 128
+
 function encode(
     tokenizer::HFQwen3Tokenizer,
     text::AbstractString;
@@ -1424,19 +1443,30 @@ function encode(
     add_special_tokens isa Bool || throw(ArgumentError("add_special_tokens must be Bool"))
     ids = Int[]
     vocabulary = getfield(tokenizer, :vocabulary)
-    for (is_added, segment, added_token) in _hf_added_segments(tokenizer, text)
-        if is_added
-            push!(ids, added_token.id)
-            continue
-        end
+    # Store ranges into the append-only output, scoped to this request.
+    # Copy only short keys so the cache never retains entire input segments.
+    cache = Dict{String,UnitRange{Int}}()
+    _hf_encode_segments!(ids, text, getfield(tokenizer, :added_tokens)) do segment
         normalized = normalize_text(segment, :nfc)
-        for record in _hf_pretoken_records(tokenizer, normalized)
-            for token in _hf_bpe_tokens(tokenizer, record.text)
+        _hf_foreach_piece(tokenizer, normalized) do piece, _
+            cacheable = ncodeunits(piece) <= _HF_QWEN3_CACHE_PIECE_BYTES
+            cached = cacheable ? get(cache, piece, nothing) : nothing
+            if cached !== nothing
+                for index in cached
+                    push!(ids, ids[index])
+                end
+                return
+            end
+            first_id = length(ids) + 1
+            for token in _hf_bpe_tokens(tokenizer, piece)
                 id = get(vocabulary, token, nothing)
                 id === nothing && throw(ArgumentError(
                     "BPE output token $(repr(token)) is absent from the imported vocabulary",
                 ))
                 push!(ids, id)
+            end
+            if cacheable && length(cache) < _HF_QWEN3_CACHE_PIECES
+                cache[String(piece)] = first_id:length(ids)
             end
         end
     end

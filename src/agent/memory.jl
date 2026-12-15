@@ -1,4 +1,5 @@
 using JSON3
+import SHA
 
 """
 Versioned, append-only long-term memory for the minimal agent loop.
@@ -372,6 +373,41 @@ function _agent_memory_record(row, line_number::Int)
     )
 end
 
+# Base.Filesystem.File is unbuffered. Read only the originally observed bytes
+# from the pinned descriptor, bounding a split line before allocating more.
+function _agent_memory_eachline(consume, file, remaining)
+    block = Vector{UInt8}(undef, min(64 * 1024, remaining))
+    pending = UInt8[]
+    line_number = 1
+    while remaining > 0
+        count = readbytes!(file, block, min(length(block), remaining))
+        count > 0 || throw(ArgumentError("memory journal truncated while loading"))
+        remaining -= count
+        bytes = view(block, 1:count)
+        start = 1
+        while start <= count
+            newline = findnext(==(0x0a), bytes, start)
+            stop = something(newline, count)
+            # Allow CRLF on disk, then check the exact content size below.
+            length(pending) + stop - start + 1 <= MAX_AGENT_MEMORY_RECORD_BYTES + 2 ||
+                throw(ArgumentError(
+                    "memory journal line $line_number exceeds the $MAX_AGENT_MEMORY_RECORD_BYTES byte limit",
+                ))
+            append!(pending, view(bytes, start:stop))
+            if newline !== nothing
+                # String(::Vector{UInt8}) takes ownership and empties pending.
+                consume(line_number, chomp(String(pending)))
+                line_number += 1
+            end
+            start = stop + 1
+        end
+    end
+    isempty(pending) || throw(ArgumentError(
+        "memory journal ends with a truncated record (missing final newline)",
+    ))
+    return nothing
+end
+
 """
     load_agent_memory_store(path; create=false)
 
@@ -426,7 +462,7 @@ function load_agent_memory_store(path::AbstractString; create::Bool=false)
             ))
             seekstart(file)
         end
-        for (line_number, line) in enumerate(eachline(file))
+        _agent_memory_eachline(file, opened.size) do line_number, line
             line_number <= MAX_AGENT_MEMORY_RECORDS || throw(ArgumentError(
                 "memory journal exceeds the $MAX_AGENT_MEMORY_RECORDS record limit",
             ))
@@ -619,9 +655,12 @@ end
 
 """Stable digest of the canonical records currently loaded in a memory store."""
 function agent_memory_fingerprint(store::AgentMemoryStore)
-    payload = join((_agent_memory_record_json(record) for record in store.records), "\n")
-    isempty(store.records) || (payload *= "\n")
-    return _sha256_hex(payload)
+    digest = SHA.SHA2_256_CTX()
+    for record in store.records
+        SHA.update!(digest, codeunits(_agent_memory_record_json(record)))
+        SHA.update!(digest, b"\n")
+    end
+    return bytes2hex(SHA.digest!(digest))
 end
 
 """
@@ -810,21 +849,29 @@ function build_agent_memory_index(
     return AgentMemoryIndex(records, semantic, agent_memory_fingerprint(store))
 end
 
+"""
+    build_agent_memory_index(bundle, store; dimension, max_length, batch_size=nothing)
+
+Embed journal records in sequence order. Set `batch_size` to limit the number
+of documents padded and processed together. The resulting exact-search index
+still retains all document embeddings.
+"""
 function build_agent_memory_index(
     bundle,
     store::AgentMemoryStore;
     dimension::Integer=bundle.model.d_model,
     max_length::Integer=bundle.model.max_seq_len,
+    batch_size=nothing,
 )
     isempty(store.records) && throw(ArgumentError("cannot index an empty memory store"))
-    embedded = embed_texts(
+    embeddings = _qwen3_embed_documents(
         bundle,
         [record.text for record in store.records];
         dimension,
         max_length,
-        padding_side=:left,
+        batch_size,
     )
-    return build_agent_memory_index(store, embedded.embeddings)
+    return build_agent_memory_index(store, embeddings)
 end
 
 function _agent_memory_hit_values(
@@ -902,31 +949,54 @@ struct AgentMemoryHit
     end
 end
 
-function retrieve_agent_memory(
-    index::AgentMemoryIndex,
-    query_embedding::AbstractVector;
-    top_k::Integer=5,
-)
-    retrieved = retrieve_qwen3_semantic_memory(
-        index.semantic,
-        query_embedding;
-        top_k,
-    )
-    hits = AgentMemoryHit[]
-    for result in retrieved
+function _agent_memory_hits(index::AgentMemoryIndex, retrieved)
+    hits = Vector{AgentMemoryHit}(undef, length(retrieved))
+    for (i, result) in enumerate(retrieved)
         record = index.records[result.index]
-        push!(hits, AgentMemoryHit(
+        hits[i] = AgentMemoryHit(
             result.rank,
             record.id,
             record.sequence,
             record.text,
             Float32(result.score),
-            copy(record.metadata),
-        ))
+            record.metadata, # AgentMemoryHit validates and snapshots metadata.
+        )
     end
     return hits
 end
 
+"""
+    retrieve_agent_memory(index, query_embedding; top_k=5)
+    retrieve_agent_memory(index, query_embeddings::AbstractMatrix; top_k=5)
+
+Return ranked hits for one vector or a list of hit vectors, one per query
+column. Hits carry independent metadata snapshots and persistent IDs.
+"""
+function retrieve_agent_memory(
+    index::AgentMemoryIndex,
+    query_embedding::AbstractVector;
+    top_k::Integer=5,
+)
+    retrieved = retrieve_qwen3_semantic_memory(index.semantic, query_embedding; top_k)
+    return _agent_memory_hits(index, retrieved)
+end
+
+function retrieve_agent_memory(
+    index::AgentMemoryIndex,
+    query_embeddings::AbstractMatrix;
+    top_k::Integer=5,
+)
+    retrieved = retrieve_qwen3_semantic_memory(index.semantic, query_embeddings; top_k)
+    return [_agent_memory_hits(index, results) for results in retrieved]
+end
+
+"""
+    search_agent_memory(bundle, index, query; instruction, top_k=5, max_length)
+    search_agent_memory(bundle, index, queries; batch_size=nothing, kwargs...)
+
+Search by text. A vector of strings returns one ranked hit list per query,
+in input order. `batch_size` controls the query embedding batch size.
+"""
 function search_agent_memory(
     bundle,
     index::AgentMemoryIndex,
@@ -935,15 +1005,25 @@ function search_agent_memory(
     top_k::Integer=5,
     max_length::Integer=bundle.model.max_seq_len,
 )
-    formatted = qwen3_embedding_query(query; instruction)
-    embedded = embed_texts(
-        bundle,
-        [formatted];
-        dimension=size(index.semantic.embeddings, 1),
-        max_length,
-        padding_side=:left,
+    retrieved = search_qwen3_semantic_memory(
+        bundle, index.semantic, query; instruction, top_k, max_length,
     )
-    return retrieve_agent_memory(index, vec(embedded.embeddings); top_k)
+    return _agent_memory_hits(index, retrieved)
+end
+
+function search_agent_memory(
+    bundle,
+    index::AgentMemoryIndex,
+    queries::AbstractVector{<:AbstractString};
+    instruction::AbstractString=QWEN3_EMBEDDING_RETRIEVAL_INSTRUCTION,
+    top_k::Integer=5,
+    max_length::Integer=bundle.model.max_seq_len,
+    batch_size=nothing,
+)
+    retrieved = search_qwen3_semantic_memory(
+        bundle, index.semantic, queries; instruction, top_k, max_length, batch_size,
+    )
+    return [_agent_memory_hits(index, results) for results in retrieved]
 end
 
 """Frozen retrieval evidence and the exact system text injected into a request."""

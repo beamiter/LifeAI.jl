@@ -89,6 +89,7 @@ include(joinpath(@__DIR__,"flint_tokenizer_fixture.jl"))
         _write_flint_test_tokenizer(directory)
         tokenizer = load_hf_flint_tokenizer(directory)
         @test vocab_size(tokenizer) == 260
+        @test encode(tokenizer, repeat("<|user|><|assistant|>", 1024)) == repeat([259, 260], 1024)
         for text in ("Hello, world!", "你好，世界！12345", "Café cafe\u0301", "\0\n\t", "<|user|>hi<|assistant|>")
             @test decode(tokenizer, encode(tokenizer,text)) == text
         end

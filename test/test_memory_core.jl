@@ -13,6 +13,7 @@ if isdefined(@__MODULE__, :LifeAI)
         MAX_AGENT_MEMORY_TEXT_BYTES,
         _agent_memory_record,
         _agent_memory_record_json,
+        agent_memory_fingerprint,
         append_agent_memory!,
         load_agent_memory_store
     _memory_test_hash(value) = LifeAI._sha256_hex(value)
@@ -33,6 +34,96 @@ function _memory_test_row(; sequence=1, text="record")
         "text_sha256" => _memory_test_hash(text),
         "metadata" => Any[],
     )
+end
+
+@testset "memory journal block boundaries and canonical digest" begin
+    mktempdir() do directory
+        path = joinpath(directory, "mixed.jsonl")
+        store = load_agent_memory_store(path; create=true)
+        @test agent_memory_fingerprint(store) == _memory_test_hash("")
+        records = [
+            AgentMemoryRecord("fact-$i", i, text, Dict("z" => "\n", "a" => "文"),
+                _memory_test_hash(text))
+            for (i, text) in enumerate(("first", "记忆"^30_000, "last"))
+        ]
+        lines = _agent_memory_record_json.(records)
+        canonical = join(lines, "\n") * "\n"
+        # Split the first CRLF and a UTF-8 codepoint across consecutive 64 KiB reads.
+        first_padding = 64 * 1024 - 1 - ncodeunits(lines[1])
+        first_unicode = first(findfirst("记", lines[2]))
+        second_padding = 64 * 1024 - 1 - first_unicode
+        write(path, " "^first_padding * lines[1] * "\r\n" *
+            " "^second_padding * lines[2] * "\n" * lines[3] * "\r\n")
+        chmod(path, 0o600)
+        loaded = load_agent_memory_store(path)
+        @test _agent_memory_record_json.(loaded.records) == lines
+        @test agent_memory_fingerprint(loaded) == _memory_test_hash(canonical)
+        loaded.records[1].metadata["z"] = "changed"
+        @test agent_memory_fingerprint(loaded) != _memory_test_hash(canonical)
+    end
+end
+
+if isdefined(@__MODULE__, :LifeAI)
+    struct _MemoryEmbeddingFixture
+        batches::Vector{Vector{String}}
+    end
+
+    function LifeAI.embed_texts(
+        bundle::_MemoryEmbeddingFixture, texts; dimension, max_length, padding_side,
+    )
+        @test (dimension, max_length, padding_side) == (2, 32, :left)
+        push!(bundle.batches, collect(texts))
+        embeddings = Matrix{Float32}(undef, 2, length(texts))
+        for (column, text) in enumerate(texts)
+            embeddings[1, column] = !endswith(text, "beta")
+            embeddings[2, column] = !endswith(text, "alpha")
+        end
+        return (; embeddings)
+    end
+
+    @testset "agent memory batched indexing, retrieval and text search" begin
+        mktempdir() do directory
+            store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
+            for text in ["alpha", "beta", "gamma"]
+                append_agent_memory!(store, text; id="id-$text", metadata=(; source=text))
+            end
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            index = LifeAI.build_agent_memory_index(
+                fixture, store; dimension=2, max_length=32, batch_size=2,
+            )
+            @test fixture.batches == [["alpha", "beta"], ["gamma"]]
+            @test index.store_sha256 == agent_memory_fingerprint(store)
+            queries = Float32[0 1 0; 1 0 1]
+            batched = LifeAI.retrieve_agent_memory(index, queries; top_k=2)
+            @test [first(hits).id for hits in batched] == ["id-beta", "id-alpha", "id-beta"]
+            describe(hits) = [
+                (h.rank, h.id, h.sequence, h.text, h.score, h.metadata) for h in hits
+            ]
+            for (hits, query) in zip(batched, eachcol(queries))
+                single = LifeAI.retrieve_agent_memory(index, query; top_k=2)
+                @test describe(hits) == describe(single)
+            end
+            empty!(fixture.batches)
+            for k in (true, 0, 4)
+                @test_throws ArgumentError LifeAI.search_agent_memory(
+                    fixture, index, "beta"; max_length=32, top_k=k,
+                )
+            end
+            @test isempty(fixture.batches)
+            texts = ["beta", "alpha", "beta"]
+            searched = LifeAI.search_agent_memory(
+                fixture, index, texts; instruction="find", top_k=2, max_length=32, batch_size=2,
+            )
+            formatted = ["Instruct: find\nQuery:$text" for text in texts]
+            @test fixture.batches == [formatted[1:2], formatted[3:3]]
+            @test describe.(searched) == describe.(batched)
+            single = LifeAI.search_agent_memory(fixture, index, "beta"; top_k=2, max_length=32)
+            @test describe(single) == describe(batched[1])
+            batched[1][1].metadata["source"] = "edited"
+            @test batched[3][1].metadata["source"] == "beta"
+            @test index.records[2].metadata["source"] == "beta"
+        end
+    end
 end
 
 @testset "memory resource and persistence contracts" begin
