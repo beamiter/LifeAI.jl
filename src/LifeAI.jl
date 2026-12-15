@@ -87,14 +87,6 @@ include("agent/visual_grounding.jl")
 include("agent/mujoco_visual.jl")
 include("agent/mujoco_push_policy.jl")
 
-# Model-based humanoid motion tracking.
-include("supermimic/SuperMimic.jl")
-export SuperMimic
-include("watch_your_step/WatchYourStep.jl")
-export WatchYourStep
-include("terrain_grounded_imagination/TerrainGroundedImagination.jl")
-export TerrainGroundedImagination
-
 # Task-level quality evaluation.
 include("eval/task_quality.jl")
 include("eval/memory_quality.jl")

@@ -23,7 +23,7 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 已接入 [Inkling 2 Mini](#inkling-2-mini)，支持加载官方 NVFP4 和 MXFP8 权重并在 Julia 中完成文本和图像到文本推理。
 
-G1 全身动作跟踪已接入 [SuperMimic Julia 版](notes/supermimic.md)，包含 GenCoord 和 MaxCoord 的 MuJoCo 采集、世界模型训练、想象中的 actor–critic 更新与策略回放。
+G1 运控代码、仿真脚本与评测记录已迁至同级仓库 `ReproduceEverything/motion`，使用独立的 Julia 包 `MotionControl`。
 
 已完成 [Ricursive Ripple-65B Preview 完整接入与实测](notes/ripple.md)：全部 65B 原始权重核验、完整 Float32 数学参考对齐、32.76GiB INT4 运行包、显存预算加载和原生 packed INT4 CUDA 解码。1,057-token 参考最大 logits 误差为 `3.51e-4`；当前共享 GPU、12GiB 权重常驻配置下，96-token decode 实测 `0.727 token/s`，数学、Python 函数、中文及默认 CLI smoke 通过。
 
@@ -807,48 +807,6 @@ julia --startup-file=no --threads=1,0 -O1 --project=. scripts/benchmark_inkling2
 原生路由直接生成零基专家 ID。DSW 的 CUPTI 采样在 128 和 512-token 输入上各记录到少 48 次 CUDA 内核启动，在 1,061-token 混合分块输入上少 96 次。32、128、512 和 1,061-token 输入的预填充、固定 16 步解码和缓存指纹均与各自的历史结果逐位一致。
 
 官方 1M 上下文上限与 MTP 推测解码留待单独验证和接入。
-
-## Watch Your Step
-
-`LifeAI.WatchYourStep` 在 Julia 中实现官方 G1 演示策略的单步推理。70 维本体状态预测左右脚的下一落点，按官方点阵规则采样两个 `7×7` 地形补丁，组成 201 维 actor 输入并输出 29 维关节动作。 [ETH Zürich 官方实现](https://github.com/leggedrobotics/foothold-prediction-model/tree/284555bddc9ef4817d82be0a3f6491fbe7a32af4)
-
-```bash
-python scripts/export_watch_your_step.py foot_model_29502.pt model_30000.pt demo.safetensors --oracle frames.json
-julia --project=. scripts/watch_your_step.jl demo.safetensors frames.json actions.json
-julia --project=. test/watch_your_step/runtests.jl
-```
-
-Python 用于一次性转换官方演示权重。Julia 接收同一关节顺序的本体状态、上步动作、世界系射线命中高度，以及机体和传感器位姿。四元数采用 `[w,x,y,z]`，雷达点阵为 `33×21`，X 索引变化最快。`g1_joint_targets` 可将 actor 输出转成相对默认姿态的关节位置目标。
-
-`foothold_training_samples` 从仿真回放生成严格未来的同脚接触标签，并在回合重置处隔离数据。`fit_foothold_predictor` 用 Julia 的 Adam 和 Huber 损失重新训练预测器。`should_refit_footholds` 给宿主训练循环提供重拟合时机。当前验证覆盖演示权重推理和独立 FPM 拟合，采集回放和更新 PPO 策略由仿真训练器提供。
-
-## Terrain-Grounded Imagination
-
-`LifeAI.TerrainGroundedImagination` 实现 Unitree G1 的 2.5D 世界模型。可微高度图提供 68 维动力学输入和 40 维 critic 扫描。双足接触力经由关节雅可比映射到广义力，加入自由运动增量。想象 rollout 在预测足底落到支撑不足的地面时切换到下一状态的 critic 估值。 [ETH Zürich 官方实现](https://github.com/leggedrobotics/terrain-grounded-imagination/tree/ac75a3233f4fcdffb9d677be9d7284fb801a7619/tgi)
-
-```julia
-using Random, LifeAI.TerrainGroundedImagination
-
-g1 = load_g1_kinematics("/path/to/g1_kinematics.xml")
-terrain = TerrainFeatures(HeightMap(zeros(Float32, 80, 80), (-2f0, -2f0), 0.05f0))
-wm = setup_impulse_world_model(Xoshiro(42), g1.kinematics.joint_mask)
-state = zeros(Float32, 71, 1)
-state[3:4, 1] .= (0.793f0, 1f0)
-state[8:36, 1] .= g1.kinematics.task.neutral_position
-action, command, conditioning = zeros(Float32, 29, 1), zeros(Float32, 3, 1), zeros(Float32, 9, 1)
-observation = grounded_policy_observation(terrain, g1.kinematics, state, action, command, g1.joint_order)
-next = grounded_step(wm.model, wm.parameters, terrain, g1.kinematics, state, action, action, conditioning)
-```
-
-状态、动作及特征采用 `特征 × 批次`，四元数采用 `[w,x,y,z]`。`grounded_policy_observation` 可接入 Watch Your Step 的 FPM 检查点，输出 99 维本体观测和 102 维落点扫描。使用 `Policy(hist=1)` 匹配官方 G1 2.5D 训练的单帧 actor，并通过 `grounded_critic_features` 构建 198 维 critic 输入。`supervised_rollout_loss` 接收仿真回放，`imagine_rollout` 接收策略、世界模型、奖励和 critic 回调。`grounded_reward` 提供官方软终止和每步奖励。仿真数据采集和训练循环由宿主提供。上例使用初始世界模型参数。
-
-```bash
-julia --project=. test/terrain_grounded_imagination/runtests.jl
-```
-
-DSW 的连续行走评测覆盖平地、三级台阶和单次落差。18 个回合保存了逐步状态、动作和接触力，供 TGI 拟合和八步留出验证。 [G1 行走和预测结果](notes/g1_rollout.md)
-
-在另行仿真的 36 个新回合里，使用当前和上一步记录动作估计双脚接触，垂直力平均绝对误差从线性回归的 19.09 N 降至 9.17 N。该结果用于离线对照，依赖同步的反馈动作。[冻结模型与复核](notes/g1_rollout.md#从记录动作估计双脚接触和垂直力)
 
 ## Flint：原生推理与权重量化
 

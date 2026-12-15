@@ -7,14 +7,6 @@ notebook/assets/
 # are reproducible, so the binaries do not belong in the repository.
 artifacts/
 benchmark_results/*
-!benchmark_results/g1_mujoco_rollout/
-benchmark_results/g1_mujoco_rollout/*
-!benchmark_results/g1_mujoco_rollout/tgi-contact-motion.json
-!benchmark_results/g1_mujoco_rollout/tgi-frozen-seeds.json
-!benchmark_results/g1_mujoco_rollout/tgi-motion-confirmation.json
-!benchmark_results/g1_mujoco_rollout/tgi-action-replication.json
-!benchmark_results/g1_mujoco_rollout/tgi-action-confirmation.json
-!benchmark_results/g1_mujoco_rollout/tgi-contact-motion.svg
 !benchmark_results/inkling2_mini/
 benchmark_results/inkling2_mini/*
 !benchmark_results/inkling2_mini/summary.json
