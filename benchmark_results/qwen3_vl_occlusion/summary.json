@@ -1,0 +1,2381 @@
+{
+  "model_sha256": "7de1838c87a5349b016c26a1c3f7d2bc400a3d485f95ef39a7059ffd734977a0",
+  "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+  "source_sha256": "2418d2c5cbcbeb45c7a60de31438c0bc67c2afa73464441dc6a22c12de17ee49",
+  "tracking_sha256": "ea98f5a22fc4b03ca9afe587a05f49d84df3de0c8618847b9c6afcbd73660020",
+  "scorer_sha256": "f10de2edc6a4ca9572ea8d3ca8b42303eae6e9871c951ee4091549e8ec5d3515",
+  "replay_sha256": "8b3c9cf80f5fc0e9e240bdafa2d0432a54e54fc720bd6827aee1c5f39f04b299",
+  "association_sha256": "3e7abead8a98c568725d7eb30125b38137eec9cdd5cdaeac3970882c000ed97d",
+  "before_filter": {
+    "single_gap": {
+      "status": "accepted",
+      "reason": null,
+      "false_detections": 0
+    },
+    "both_gap": {
+      "status": "rejected",
+      "reason": "distance exceeded",
+      "false_detections": 3
+    },
+    "cross": {
+      "status": "rejected",
+      "reason": "ambiguous assignment",
+      "false_detections": 4
+    },
+    "too_long": {
+      "status": "rejected",
+      "reason": "distance exceeded",
+      "false_detections": 6
+    }
+  },
+  "after_filter": {
+    "single_gap": {
+      "clip_sha256": "46dc0177115be389eee87846f669c81d7b163de3825e769e9aa8aad2723527c3",
+      "trace_sha256": "8dd1f08841c397220546b73aacbb7fb4632b285a102513f325a15e3ee93b391e",
+      "detection": {
+        "first_valid": 32,
+        "retries": 0,
+        "retry_valid": 0,
+        "invalid": 0,
+        "empty": 0,
+        "raw_detections": 59,
+        "discarded": 0
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7815471834764678,
+            1.3994284547628617
+          ],
+          "ious": [
+            0.8813388611716205,
+            0.796585314758562
+          ]
+        },
+        {
+          "frame": 1,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.6198765385053273,
+            2.4291562321102296
+          ],
+          "ious": [
+            0.7761138802429095,
+            0.7070716658756522
+          ]
+        },
+        {
+          "frame": 2,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.6876018487783213,
+            2.613882935404724
+          ],
+          "ious": [
+            0.75874593767922,
+            0.691352071928978
+          ]
+        },
+        {
+          "frame": 3,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.2976172038038151,
+            2.6508866441249426
+          ],
+          "ious": [
+            0.9392879847425301,
+            0.6937069282118864
+          ]
+        },
+        {
+          "frame": 4,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.0370419470783256,
+            1.4102708959629062
+          ],
+          "ious": [
+            0.8173499912018298,
+            0.8016844450302063
+          ]
+        },
+        {
+          "frame": 5,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8517192011749546,
+            1.8900328039481258
+          ],
+          "ious": [
+            0.764709650555716,
+            0.764235906316798
+          ]
+        },
+        {
+          "frame": 6,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8456261810019965,
+            2.2669239069717335
+          ],
+          "ious": [
+            0.779036827195467,
+            0.7151382550228191
+          ]
+        },
+        {
+          "frame": 7,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.32984845004940927,
+            0.7815471834764678
+          ],
+          "ious": [
+            0.8509189925119127,
+            0.7762046696472927
+          ]
+        },
+        {
+          "frame": 8,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7085308744155063,
+            1.0069836145638136
+          ],
+          "ious": [
+            0.7855706385118147,
+            0.7855706385118153
+          ]
+        },
+        {
+          "frame": 9,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.4269632090562112,
+            1.5341655712471152
+          ],
+          "ious": [
+            0.7905388312673922,
+            0.7953128496978612
+          ]
+        },
+        {
+          "frame": 10,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.8743088699081124,
+            1.129219199270014
+          ],
+          "ious": [
+            0.7858624541247807,
+            0.8426019548365357
+          ]
+        },
+        {
+          "frame": 11,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.6126140710104554,
+            1.5501019321322032
+          ],
+          "ious": [
+            0.8116883116883116,
+            0.7478465152701647
+          ]
+        },
+        {
+          "frame": 12,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.4664761515876275,
+            1.1142710621747374
+          ],
+          "ious": [
+            0.7959183673469388,
+            0.7510040160642562
+          ]
+        },
+        {
+          "frame": 13,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.46647615158762995,
+            1.2649110640673427
+          ],
+          "ious": [
+            0.7716049382716048,
+            0.7716049382716048
+          ]
+        },
+        {
+          "frame": 14,
+          "visible": 1,
+          "hidden": 1,
+          "detections": 1,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            3.2169948709937413
+          ],
+          "ious": [
+            0.6416222799905469
+          ]
+        },
+        {
+          "frame": 15,
+          "visible": 1,
+          "hidden": 1,
+          "detections": 1,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            2.0107869106397125
+          ],
+          "ious": [
+            0.7408975444538526
+          ]
+        },
+        {
+          "frame": 16,
+          "visible": 1,
+          "hidden": 1,
+          "detections": 1,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.692827220953167
+          ],
+          "ious": [
+            0.5580357142857141
+          ]
+        },
+        {
+          "frame": 17,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.5870059624910152,
+            3.3723961807593072
+          ],
+          "ious": [
+            0.8238261544431505,
+            0.5716238301643103
+          ]
+        },
+        {
+          "frame": 18,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.4370080090799312,
+            1.556693932666276
+          ],
+          "ious": [
+            0.8012820512820511,
+            0.7998398718975177
+          ]
+        },
+        {
+          "frame": 19,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.0401230696412866,
+            3.4684959276320244
+          ],
+          "ious": [
+            0.7581751354628464,
+            0.5573409410333329
+          ]
+        },
+        {
+          "frame": 20,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7621443432841241,
+            2.8284271247461903
+          ],
+          "ious": [
+            0.7656549083948587,
+            0.6344633281832227
+          ]
+        },
+        {
+          "frame": 21,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.40792156108742805,
+            1.761817243643618
+          ],
+          "ious": [
+            0.8053691275167784,
+            0.7030371203599547
+          ]
+        },
+        {
+          "frame": 22,
+          "visible": 1,
+          "hidden": 1,
+          "detections": 1,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.3920000000000075
+          ],
+          "ious": [
+            0.649513359533669
+          ]
+        },
+        {
+          "frame": 23,
+          "visible": 1,
+          "hidden": 1,
+          "detections": 1,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.0720000000000027
+          ],
+          "ious": [
+            0.7086193745232646
+          ]
+        },
+        {
+          "frame": 24,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            2.007729065387061,
+            2.828427124746194
+          ],
+          "ious": [
+            0.6363636363636361,
+            0.6282788842966622
+          ]
+        },
+        {
+          "frame": 25,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.32984845004940583,
+            1.761817243643618
+          ],
+          "ious": [
+            0.7989347536617842,
+            0.7315100720482282
+          ]
+        },
+        {
+          "frame": 26,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7872585344091184,
+            2.4841771273401623
+          ],
+          "ious": [
+            0.8369670979134382,
+            0.7033605869369227
+          ]
+        },
+        {
+          "frame": 27,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.103188107260038,
+            3.00672313324656
+          ],
+          "ious": [
+            0.798330122029544,
+            0.650598710469757
+          ]
+        },
+        {
+          "frame": 28,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.399428454762874,
+            1.841738309315418
+          ],
+          "ious": [
+            0.7906408906610508,
+            0.769165391806901
+          ]
+        },
+        {
+          "frame": 29,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.219468736786624,
+            1.7635600358366006
+          ],
+          "ious": [
+            0.8101084795423621,
+            0.7440708074921308
+          ]
+        },
+        {
+          "frame": 30,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.2052153334570537,
+            1.2868815019262743
+          ],
+          "ious": [
+            0.7899231426131511,
+            0.7723577235772354
+          ]
+        },
+        {
+          "frame": 31,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.9121403400793087,
+            2.4812899870833496
+          ],
+          "ious": [
+            0.8562839192019271,
+            0.7388613861386134
+          ]
+        }
+      ],
+      "localization_match_min_iou": 0.1,
+      "expected_overlong_rejection": false,
+      "status": "accepted",
+      "identities": [
+        {
+          "track_id": 1,
+          "truth_id": 1,
+          "mean_center_error_px": 1.087217464379344,
+          "max_center_error_px": 2.4812899870833496,
+          "mean_iou": 0.7815380423544878,
+          "missing_visible": 0,
+          "hallucinated_hidden": 0,
+          "id_switches": 0,
+          "wrong_identity_observations": 0,
+          "reacquired": [
+            17
+          ],
+          "expected_reacquired": [
+            17
+          ],
+          "recovery": [
+            {
+              "frame": 17,
+              "center_error_px": 0.5870059624910152,
+              "visible": true
+            }
+          ]
+        },
+        {
+          "track_id": 2,
+          "truth_id": 2,
+          "mean_center_error_px": 1.9181418919199298,
+          "max_center_error_px": 3.4684959276320244,
+          "mean_iou": 0.7286352984651583,
+          "missing_visible": 0,
+          "hallucinated_hidden": 0,
+          "id_switches": 0,
+          "wrong_identity_observations": 0,
+          "reacquired": [
+            24
+          ],
+          "expected_reacquired": [
+            24
+          ],
+          "recovery": [
+            {
+              "frame": 24,
+              "center_error_px": 2.828427124746194,
+              "visible": true
+            }
+          ]
+        }
+      ],
+      "overlong_rejection_confirmed": false
+    },
+    "both_gap": {
+      "clip_sha256": "e6fab84398bb4c0fec80c1212b40206966c33ef4761d17ad04d884eb730a265f",
+      "trace_sha256": "bd7e9a6d39ec33b9bb48ba436249e1675dfa13bffb50324a1d323417bdebfc6b",
+      "detection": {
+        "first_valid": 32,
+        "retries": 0,
+        "retry_valid": 0,
+        "invalid": 0,
+        "empty": 0,
+        "raw_detections": 61,
+        "discarded": 3
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7815471834764678,
+            1.3994284547628617
+          ],
+          "ious": [
+            0.8813388611716205,
+            0.796585314758562
+          ]
+        },
+        {
+          "frame": 1,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.6198765385053273,
+            2.4291562321102296
+          ],
+          "ious": [
+            0.7761138802429095,
+            0.7070716658756522
+          ]
+        },
+        {
+          "frame": 2,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.6876018487783213,
+            2.613882935404724
+          ],
+          "ious": [
+            0.75874593767922,
+            0.691352071928978
+          ]
+        },
+        {
+          "frame": 3,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.2976172038038151,
+            2.6508866441249426
+          ],
+          "ious": [
+            0.9392879847425301,
+            0.6937069282118864
+          ]
+        },
+        {
+          "frame": 4,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.0370419470783256,
+            1.4102708959629062
+          ],
+          "ious": [
+            0.8173499912018298,
+            0.8016844450302063
+          ]
+        },
+        {
+          "frame": 5,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8517192011749546,
+            1.8900328039481258
+          ],
+          "ious": [
+            0.764709650555716,
+            0.764235906316798
+          ]
+        },
+        {
+          "frame": 6,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8456261810019965,
+            2.2669239069717335
+          ],
+          "ious": [
+            0.779036827195467,
+            0.7151382550228191
+          ]
+        },
+        {
+          "frame": 7,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.32984845004940927,
+            0.7815471834764678
+          ],
+          "ious": [
+            0.8509189925119127,
+            0.7762046696472927
+          ]
+        },
+        {
+          "frame": 8,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7085308744155063,
+            1.0069836145638136
+          ],
+          "ious": [
+            0.7855706385118147,
+            0.7855706385118153
+          ]
+        },
+        {
+          "frame": 9,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.4269632090562112,
+            1.5341655712471152
+          ],
+          "ious": [
+            0.7905388312673922,
+            0.7953128496978612
+          ]
+        },
+        {
+          "frame": 10,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.8743088699081124,
+            1.129219199270014
+          ],
+          "ious": [
+            0.7858624541247807,
+            0.8426019548365357
+          ]
+        },
+        {
+          "frame": 11,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.6126140710104554,
+            1.5501019321322032
+          ],
+          "ious": [
+            0.8116883116883116,
+            0.7478465152701647
+          ]
+        },
+        {
+          "frame": 12,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.4664761515876275,
+            1.1142710621747374
+          ],
+          "ious": [
+            0.7959183673469388,
+            0.7510040160642562
+          ]
+        },
+        {
+          "frame": 13,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 14,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 15,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 16,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.2551589540771353,
+            2.082828845584775
+          ],
+          "ious": [
+            0.7831054504588871,
+            0.6954812397316085
+          ]
+        },
+        {
+          "frame": 17,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.37659527347007593,
+            2.7221638451790495
+          ],
+          "ious": [
+            0.8954326444470992,
+            0.6327440647952427
+          ]
+        },
+        {
+          "frame": 18,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.5602285248003733,
+            1.5268058160748503
+          ],
+          "ious": [
+            0.8341118377152013,
+            0.7832080200501255
+          ]
+        },
+        {
+          "frame": 19,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8539298800116528,
+            2.5169378220369225
+          ],
+          "ious": [
+            0.7392311564728886,
+            0.6691434143350462
+          ]
+        },
+        {
+          "frame": 20,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.9192692750222802,
+            1.2627842254320458
+          ],
+          "ious": [
+            0.7695556681871937,
+            0.7343047487775252
+          ]
+        },
+        {
+          "frame": 21,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.17888543819997937,
+            1.681903683330287
+          ],
+          "ious": [
+            0.8253094910591473,
+            0.7416704701049743
+          ]
+        },
+        {
+          "frame": 22,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.0799999999999983,
+            2.968636050444711
+          ],
+          "ious": [
+            0.868306801736614,
+            0.6556070008261126
+          ]
+        },
+        {
+          "frame": 23,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.3233654068321425,
+            2.0590327826433423
+          ],
+          "ious": [
+            0.7524909747292415,
+            0.707196029776675
+          ]
+        },
+        {
+          "frame": 24,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            2.007729065387061,
+            2.828427124746194
+          ],
+          "ious": [
+            0.6363636363636361,
+            0.6282788842966622
+          ]
+        },
+        {
+          "frame": 25,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.32984845004940583,
+            1.761817243643618
+          ],
+          "ious": [
+            0.7989347536617842,
+            0.7315100720482282
+          ]
+        },
+        {
+          "frame": 26,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7872585344091184,
+            2.4841771273401623
+          ],
+          "ious": [
+            0.8369670979134382,
+            0.7033605869369227
+          ]
+        },
+        {
+          "frame": 27,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.103188107260038,
+            3.00672313324656
+          ],
+          "ious": [
+            0.798330122029544,
+            0.650598710469757
+          ]
+        },
+        {
+          "frame": 28,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.399428454762874,
+            1.841738309315418
+          ],
+          "ious": [
+            0.7906408906610508,
+            0.769165391806901
+          ]
+        },
+        {
+          "frame": 29,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.219468736786624,
+            1.7635600358366006
+          ],
+          "ious": [
+            0.8101084795423621,
+            0.7440708074921308
+          ]
+        },
+        {
+          "frame": 30,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.2052153334570537,
+            1.2868815019262743
+          ],
+          "ious": [
+            0.7899231426131511,
+            0.7723577235772354
+          ]
+        },
+        {
+          "frame": 31,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.9121403400793087,
+            2.4812899870833496
+          ],
+          "ious": [
+            0.8562839192019271,
+            0.7388613861386134
+          ]
+        }
+      ],
+      "localization_match_min_iou": 0.1,
+      "expected_overlong_rejection": false,
+      "status": "accepted",
+      "identities": [
+        {
+          "track_id": 1,
+          "truth_id": 1,
+          "mean_center_error_px": 1.1004158662842478,
+          "max_center_error_px": 2.4812899870833496,
+          "mean_iou": 0.7947621449537309,
+          "missing_visible": 0,
+          "hallucinated_hidden": 0,
+          "id_switches": 0,
+          "wrong_identity_observations": 0,
+          "reacquired": [
+            16
+          ],
+          "expected_reacquired": [
+            16
+          ],
+          "recovery": [
+            {
+              "frame": 16,
+              "center_error_px": 1.2551589540771353,
+              "visible": true
+            }
+          ]
+        },
+        {
+          "track_id": 2,
+          "truth_id": 2,
+          "mean_center_error_px": 1.834206874214569,
+          "max_center_error_px": 3.00672313324656,
+          "mean_iou": 0.7413775301280001,
+          "missing_visible": 0,
+          "hallucinated_hidden": 0,
+          "id_switches": 0,
+          "wrong_identity_observations": 0,
+          "reacquired": [
+            16
+          ],
+          "expected_reacquired": [
+            16
+          ],
+          "recovery": [
+            {
+              "frame": 16,
+              "center_error_px": 2.082828845584775,
+              "visible": true
+            }
+          ]
+        }
+      ],
+      "overlong_rejection_confirmed": false
+    },
+    "cross": {
+      "clip_sha256": "eccc96bc41036f91ede79424ed02677ed1024b9ea6438543102188882c19ab55",
+      "trace_sha256": "44b8ced580c950f7a0c4f37bba6d4cea2c133b540b847bcc7d824237e717f494",
+      "detection": {
+        "first_valid": 32,
+        "retries": 0,
+        "retry_valid": 0,
+        "invalid": 0,
+        "empty": 0,
+        "raw_detections": 60,
+        "discarded": 4
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7286590423510829,
+            2.003133545223583
+          ],
+          "ious": [
+            0.8031959629941124,
+            0.6895193065405828
+          ]
+        },
+        {
+          "frame": 1,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.3646039718541043,
+            1.8434055440949535
+          ],
+          "ious": [
+            0.7448384707057039,
+            0.7036827373651597
+          ]
+        },
+        {
+          "frame": 2,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            2.162901754588035,
+            2.322701874972328
+          ],
+          "ious": [
+            0.6773074898597389,
+            0.6644237564138015
+          ]
+        },
+        {
+          "frame": 3,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.683729194377765,
+            2.003133545223583
+          ],
+          "ious": [
+            0.7165732586068853,
+            0.6895193065405828
+          ]
+        },
+        {
+          "frame": 4,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.5710901855223931,
+            1.3646039718541043
+          ],
+          "ious": [
+            0.7284382284382286,
+            0.728438228438228
+          ]
+        },
+        {
+          "frame": 5,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.24475293665244902,
+            1.680685574401113
+          ],
+          "ious": [
+            0.731850117096018,
+            0.7318501170960184
+          ]
+        },
+        {
+          "frame": 6,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.483718926650591,
+            1.3869333076972352
+          ],
+          "ious": [
+            0.6634819532908705,
+            0.6634819532908705
+          ]
+        },
+        {
+          "frame": 7,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8764391810021472,
+            2.1911239125161273
+          ],
+          "ious": [
+            0.6906464731454214,
+            0.667265938321117
+          ]
+        },
+        {
+          "frame": 8,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.4199809519490032,
+            1.308580910757909
+          ],
+          "ious": [
+            0.6579986313628469,
+            0.6579986313628469
+          ]
+        },
+        {
+          "frame": 9,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.9233304448274111,
+            2.5424397731313153
+          ],
+          "ious": [
+            0.5918560606060604,
+            0.5918560606060604
+          ]
+        },
+        {
+          "frame": 10,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7696648621315603,
+            1.7018766112735724
+          ],
+          "ious": [
+            0.5686988171064604,
+            0.5686988171064608
+          ]
+        },
+        {
+          "frame": 11,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.5517100687861264,
+            0.9977895569708126
+          ],
+          "ious": [
+            0.6269120818496412,
+            0.6269120818496412
+          ]
+        },
+        {
+          "frame": 12,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7696648621315653,
+            1.2304405715027344
+          ],
+          "ious": [
+            0.7603406326034061,
+            0.7603406326034059
+          ]
+        },
+        {
+          "frame": 13,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.24053274205397596,
+            2.160059258446394
+          ],
+          "ious": [
+            0.6382761437908493,
+            0.6382761437908494
+          ]
+        },
+        {
+          "frame": 14,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 15,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 16,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 17,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 18,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.2648471257159556,
+            2.1629017545880314
+          ],
+          "ious": [
+            0.6829108391608388,
+            0.6829108391608388
+          ]
+        },
+        {
+          "frame": 19,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7272523633512656,
+            1.4369745996363321
+          ],
+          "ious": [
+            0.7038288288288285,
+            0.7038288288288285
+          ]
+        },
+        {
+          "frame": 20,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.255158954077133,
+            1.3533011490425895
+          ],
+          "ious": [
+            0.6510416666666666,
+            0.6510416666666666
+          ]
+        },
+        {
+          "frame": 21,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.34353456885734246,
+            2.5779868114480364
+          ],
+          "ious": [
+            0.8589884551951616,
+            0.6787365416240031
+          ]
+        },
+        {
+          "frame": 22,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            2.068522177787802,
+            3.368142514799524
+          ],
+          "ious": [
+            0.5406574394463669,
+            0.5406574394463666
+          ]
+        },
+        {
+          "frame": 23,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.092930006908028,
+            2.185977127053251
+          ],
+          "ious": [
+            0.7017740848865931,
+            0.6724323429611848
+          ]
+        },
+        {
+          "frame": 24,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.24475293665246295,
+            2.1605332675059614
+          ],
+          "ious": [
+            0.7440476190476186,
+            0.6997824510514863
+          ]
+        },
+        {
+          "frame": 25,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.9611992509360457,
+            2.4004799520095963
+          ],
+          "ious": [
+            0.7901390644753473,
+            0.6774766770324296
+          ]
+        },
+        {
+          "frame": 26,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.6401999687597625,
+            1.6800761887485933
+          ],
+          "ious": [
+            0.6752012099605684,
+            0.6696667738133502
+          ]
+        },
+        {
+          "frame": 27,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.200959616306896,
+            2.000575917079879
+          ],
+          "ious": [
+            0.7759571451079245,
+            0.7086554494467181
+          ]
+        },
+        {
+          "frame": 28,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            2.173292433152976,
+            2.969713790923301
+          ],
+          "ious": [
+            0.6679536679536677,
+            0.6059479553903343
+          ]
+        },
+        {
+          "frame": 29,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            2.2812768354586015,
+            2.596194137579086
+          ],
+          "ious": [
+            0.6932779767375525,
+            0.6668642560758745
+          ]
+        },
+        {
+          "frame": 30,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.3646039718541043,
+            1.8434055440949535
+          ],
+          "ious": [
+            0.7448384707057039,
+            0.7036827373651597
+          ]
+        },
+        {
+          "frame": 31,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7201777558353205,
+            1.0401230696412727
+          ],
+          "ious": [
+            0.8141517476555837,
+            0.7837384744341999
+          ]
+        }
+      ],
+      "localization_match_min_iou": 0.1,
+      "expected_overlong_rejection": false,
+      "status": "accepted",
+      "identities": [
+        {
+          "track_id": 1,
+          "truth_id": 1,
+          "mean_center_error_px": 1.4004919397724096,
+          "max_center_error_px": 3.368142514799524,
+          "mean_iou": 0.6950647700954793,
+          "missing_visible": 0,
+          "hallucinated_hidden": 0,
+          "id_switches": 0,
+          "wrong_identity_observations": 0,
+          "reacquired": [
+            18
+          ],
+          "expected_reacquired": [
+            18
+          ],
+          "recovery": [
+            {
+              "frame": 18,
+              "center_error_px": 0.2648471257159556,
+              "visible": true
+            }
+          ]
+        },
+        {
+          "track_id": 2,
+          "truth_id": 2,
+          "mean_center_error_px": 1.5867502342543076,
+          "max_center_error_px": 2.5779868114480364,
+          "mean_iou": 0.6789662542583682,
+          "missing_visible": 0,
+          "hallucinated_hidden": 0,
+          "id_switches": 0,
+          "wrong_identity_observations": 0,
+          "reacquired": [
+            18
+          ],
+          "expected_reacquired": [
+            18
+          ],
+          "recovery": [
+            {
+              "frame": 18,
+              "center_error_px": 2.1629017545880314,
+              "visible": true
+            }
+          ]
+        }
+      ],
+      "overlong_rejection_confirmed": false
+    },
+    "too_long": {
+      "clip_sha256": "88aa4d7cef58b960d7a49d8eb433e931e4a7c71c183171b288ecba3085e90fca",
+      "trace_sha256": "ff2cbaa9cf8a7146598dc1eb25d1339a0679f9858f0f47ca75d9aa55f42d33ab",
+      "detection": {
+        "first_valid": 32,
+        "retries": 0,
+        "retry_valid": 0,
+        "invalid": 0,
+        "empty": 0,
+        "raw_detections": 58,
+        "discarded": 6
+      },
+      "frames": [
+        {
+          "frame": 0,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7815471834764678,
+            1.3994284547628617
+          ],
+          "ious": [
+            0.8813388611716205,
+            0.796585314758562
+          ]
+        },
+        {
+          "frame": 1,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.6198765385053273,
+            2.4291562321102296
+          ],
+          "ious": [
+            0.7761138802429095,
+            0.7070716658756522
+          ]
+        },
+        {
+          "frame": 2,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.6876018487783213,
+            2.613882935404724
+          ],
+          "ious": [
+            0.75874593767922,
+            0.691352071928978
+          ]
+        },
+        {
+          "frame": 3,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.2976172038038151,
+            2.6508866441249426
+          ],
+          "ious": [
+            0.9392879847425301,
+            0.6937069282118864
+          ]
+        },
+        {
+          "frame": 4,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.0370419470783256,
+            1.4102708959629062
+          ],
+          "ious": [
+            0.8173499912018298,
+            0.8016844450302063
+          ]
+        },
+        {
+          "frame": 5,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8517192011749546,
+            1.8900328039481258
+          ],
+          "ious": [
+            0.764709650555716,
+            0.764235906316798
+          ]
+        },
+        {
+          "frame": 6,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8456261810019965,
+            2.2669239069717335
+          ],
+          "ious": [
+            0.779036827195467,
+            0.7151382550228191
+          ]
+        },
+        {
+          "frame": 7,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.32984845004940927,
+            0.7815471834764678
+          ],
+          "ious": [
+            0.8509189925119127,
+            0.7762046696472927
+          ]
+        },
+        {
+          "frame": 8,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7085308744155063,
+            1.0069836145638136
+          ],
+          "ious": [
+            0.7855706385118147,
+            0.7855706385118153
+          ]
+        },
+        {
+          "frame": 9,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.4269632090562112,
+            1.5341655712471152
+          ],
+          "ious": [
+            0.7905388312673922,
+            0.7953128496978612
+          ]
+        },
+        {
+          "frame": 10,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.8743088699081124,
+            1.129219199270014
+          ],
+          "ious": [
+            0.7858624541247807,
+            0.8426019548365357
+          ]
+        },
+        {
+          "frame": 11,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.6126140710104554,
+            1.5501019321322032
+          ],
+          "ious": [
+            0.8116883116883116,
+            0.7478465152701647
+          ]
+        },
+        {
+          "frame": 12,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 13,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 14,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 15,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 16,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 17,
+          "visible": 0,
+          "hidden": 2,
+          "detections": 0,
+          "discarded": [
+            1
+          ],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [],
+          "ious": []
+        },
+        {
+          "frame": 18,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.0430723848324157,
+            2.620534296665487
+          ],
+          "ious": [
+            0.8528571428571429,
+            0.6586510730552734
+          ]
+        },
+        {
+          "frame": 19,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.8539298800116528,
+            3.9553993477271066
+          ],
+          "ious": [
+            0.7392311564728886,
+            0.5751538236155869
+          ]
+        },
+        {
+          "frame": 20,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7683332610267519,
+            1.2052153334570572
+          ],
+          "ious": [
+            0.7749540210667112,
+            0.7018528916339134
+          ]
+        },
+        {
+          "frame": 21,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.48239402981379276,
+            1.9312338025210738
+          ],
+          "ious": [
+            0.81190798376184,
+            0.7180733539549268
+          ]
+        },
+        {
+          "frame": 22,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.5870059624910152,
+            3.3723961807593072
+          ],
+          "ious": [
+            0.8088235294117648,
+            0.5842030484638949
+          ]
+        },
+        {
+          "frame": 23,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.3233654068321425,
+            3.045931056343853
+          ],
+          "ious": [
+            0.7524909747292415,
+            0.5985641050858709
+          ]
+        },
+        {
+          "frame": 24,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            2.007729065387061,
+            2.828427124746194
+          ],
+          "ious": [
+            0.6363636363636361,
+            0.6282788842966622
+          ]
+        },
+        {
+          "frame": 25,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.32984845004940583,
+            1.761817243643618
+          ],
+          "ious": [
+            0.7989347536617842,
+            0.7315100720482282
+          ]
+        },
+        {
+          "frame": 26,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.7872585344091184,
+            2.4841771273401623
+          ],
+          "ious": [
+            0.8369670979134382,
+            0.7033605869369227
+          ]
+        },
+        {
+          "frame": 27,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.103188107260038,
+            3.00672313324656
+          ],
+          "ious": [
+            0.798330122029544,
+            0.650598710469757
+          ]
+        },
+        {
+          "frame": 28,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.399428454762874,
+            1.841738309315418
+          ],
+          "ious": [
+            0.7906408906610508,
+            0.769165391806901
+          ]
+        },
+        {
+          "frame": 29,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.219468736786624,
+            1.7635600358366006
+          ],
+          "ious": [
+            0.8101084795423621,
+            0.7440708074921308
+          ]
+        },
+        {
+          "frame": 30,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            1.2052153334570537,
+            1.2868815019262743
+          ],
+          "ious": [
+            0.7899231426131511,
+            0.7723577235772354
+          ]
+        },
+        {
+          "frame": 31,
+          "visible": 2,
+          "hidden": 0,
+          "detections": 2,
+          "discarded": [],
+          "missed": 0,
+          "false_detections": 0,
+          "center_errors_px": [
+            0.9121403400793087,
+            2.4812899870833496
+          ],
+          "ious": [
+            0.8562839192019271,
+            0.7388613861386134
+          ]
+        }
+      ],
+      "localization_match_min_iou": 0.1,
+      "expected_overlong_rejection": true,
+      "status": "rejected",
+      "reason": "gap exceeded",
+      "identities": null,
+      "overlong_rejection_confirmed": true
+    }
+  },
+  "max_area_ratio": 4,
+  "max_gap": 4,
+  "max_distance": 250,
+  "min_margin": 20,
+  "direct_cli_exact": true,
+  "replicated_raw_responses": true
+}

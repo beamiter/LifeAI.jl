@@ -1,0 +1,52 @@
+#!/usr/bin/env julia
+# Run independent first-frame and video chats together. The second pass reuses
+# the first pass's K/V allocation and saves one replayable draw per step/column.
+using LifeAI, CUDA, JSON3
+using BFloat16s: BFloat16
+using Random: MersenneTwister
+
+function main(args)
+    length(args) in 2:4 || error("usage: julia --project=. examples/qwen3_vl_batch.jl MODEL_DIR VIDEO [MAX_NEW_TOKENS [uniform|adjacent_pairs]]")
+    dir, video_path = abspath.(args[1:2])
+    steps = length(args) >= 3 ? parse(Int, args[3]) : 32
+    steps > 0 || error("MAX_NEW_TOKENS must be positive")
+    frame_sampling = length(args) == 4 ? args[4] : "uniform"
+    video = qwen3_vl_decode_video_file(video_path; target_fps=2.0, max_frames=16, frame_sampling)
+    chats = [
+        [(role="user", content=Any[
+            (type="image", image=first(video.frames)),
+            (type="text", text="用一句中文说明图中物体的颜色、形状和位置。"),
+        ])],
+        [(role="user", content=Any[
+            (type="video", video=video),
+            (type="text", text="用一句中文描述视频里物体的运动。"),
+        ])],
+    ]
+
+    CUDA.functional() || error("This example requires CUDA")
+    vision = load_hf_qwen3_vl_vision_parameters(dir; target_dtype=BFloat16, to_device=CUDA.cu)
+    decoder = load_hf_qwen3_vl_text_parameters(dir; target_dtype=BFloat16, to_device=CUDA.cu)
+    tokenizer = load_hf_qwen3_vl_tokenizer(dir)
+    inputs = (vision, decoder, tokenizer, chats)
+    options = (; max_new_tokens=steps,
+        processor_spec=load_hf_qwen3_vl_processor_config(joinpath(dir, "preprocessor_config.json")),
+        video_processor_spec=load_hf_qwen3_vl_video_processor_config(joinpath(dir, "video_preprocessor_config.json")))
+    greedy = generate_hf_qwen3_vl_batch(inputs...; options..., cache=:static)
+    draws = rand(MersenneTwister(160), Float64, steps, length(chats))
+    sample_options = (; strategy=:sample, temperature=0.85f0, top_k=32, top_p=0.92f0,
+        sample_uniforms=draws, cache=greedy.cache)
+    sampled = generate_hf_qwen3_vl_batch(inputs...; options..., sample_options...)
+    replay = generate_hf_qwen3_vl_batch(inputs...; options..., sample_options...)
+    sampled.cache === greedy.cache === replay.cache || error("expected a shared cache")
+    rows = map(eachindex(chats)) do i
+        sampled.results[i].generated_ids == replay.results[i].generated_ids || error("replay failed")
+        (; input=i == 1 ? "first_frame" : "video", prompt_tokens=greedy.prompt_lengths[i],
+           greedy=greedy.results[i].completion, sampled=sampled.results[i].completion,
+           draws=draws[:, i])
+    end
+    JSON3.pretty(stdout, (; frame_sampling, frame_indices=video.frame_indices, capacity=greedy.cache.capacity,
+        replay_exact=true, rows))
+    println()
+end
+
+abspath(PROGRAM_FILE) == abspath(@__FILE__) && main(ARGS)

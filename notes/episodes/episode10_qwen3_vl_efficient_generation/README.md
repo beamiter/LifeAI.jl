@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录章节：Chapter 46–
+> 收录章节：Chapter 46–149、151–152、157–167
 
 ## 本卷主题
 
@@ -124,6 +124,17 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 104. [`Chapter 149 — Qwen3-VL 多图生成与上下文预算`](chapter149_qwen3_vl_multi_image.md)（Closed；双图 CPU/真实 GPU 验收通过，并修复 BF16 context GEMM 步长差异）
 105. [`Chapter 151 — Qwen3-VL 多帧视频理解与图文混合生成`](chapter151_qwen3_vl_video.md)（Closed；Episode 09/10 CPU `5,072/5,072` 通过，真实 2B Blackwell GPU 视频 Float32 8/8 token exact、最大 logits 误差 `3.7670e-5`、BF16 dynamic/static/reuse 逐位一致）
 106. [`Chapter 152 — Qwen3-VL 视频容器解码、采样生成与图文混合 Static Cache 复用`](chapter152_qwen3_vl_video_container.md)（Closed；真实 MP4 编解码/帧采样与 2B Blackwell GPU 单 `capacity=256` static cache 跨图像/8f MP4 greedy/8f MP4 sample/图文混合/16f MP4 五类请求指针身份不变且 dynamic==reused 逐位一致）
+107. [Chapter 157 — 长视频显存与 BF16 缓存一致性](chapter157_qwen3_vl_long_video.md)（Closed）
+108. [Chapter 158 — 不等长图像与视频批量生成](chapter158_qwen3_vl_batch.md)（Closed）
+109. [Chapter 159 — 批量静态缓存与跨请求复用](chapter159_qwen3_vl_batch_static.md)（Closed）
+110. [Chapter 160 — 批量采样、重放与独立 BF16 对照](chapter160_qwen3_vl_batch_sampling.md)（Closed）
+111. [Chapter 161 — 128 步 BF16 独立对照](chapter161_qwen3_vl_bf16_long.md)（Closed）
+112. [Chapter 162 — 视频抽帧与运动目标计数](chapter162_qwen3_vl_frame_pairs.md)（Closed）
+113. [Chapter 163 — 单目标定位与折返检测](chapter163_qwen3_vl_motion.md)（Closed）
+114. [Chapter 164 — 双图 BF16 分叉与可选 Float32 视觉塔](chapter164_qwen3_vl_precision.md)（Closed）
+115. [Chapter 165 — 同色双目标定位、跨帧关联与折返检测](chapter165_qwen3_vl_multi_motion.md)（Closed）
+116. [Chapter 166 — 双目标短时遮挡与身份恢复](chapter166_qwen3_vl_occlusion.md)（Closed）
+117. [Chapter 167 — 两段实拍视频的逐帧定位与首帧校准](chapter167_qwen3_vl_real_video.md)（Closed）
 
 ## 预期能力变化
 
@@ -137,6 +148,14 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
   记账，再以真实 GPU 长生成证据决定下一章优化对象。
 
 ## 当前进展
+
+第 166 章验证了合成视频上两个相似目标的短时遮挡与连续缺失保护。第 167 章将逐帧目标框评分扩展到两段带标注的实拍视频。两项实验的范围不同，实拍双目标遮挡仍需单独验证。
+
+第 164 章提供同前缀的混合精度对照和可选 Float32 视觉塔。第 165 章增加双目标轨迹关联，在四段无重叠的合成视频中检测到 52 次折返。整图编译和更多输入上的跨后端数值验证仍待推进。
+
+双图和长视频各完成 128 步 BF16 独立对照。视频容器可按相邻帧对抽样，单目标视频可按帧输出定位框并由坐标变化检测折返。计数和折返只在合成视频上验证。
+
+2026-12-22 已验证 128 帧视频、128-token 双图生成和三条不同长度的会话合批。单条与批量接口均支持动态缓存、预分配缓存复用、贪心生成及可重放采样。批量接口还支持左侧补齐和逐条停止。
 
 Chapter 147 已完成真实 2B GPU 的显式请求 cache 复用；Chapter 148 继续把高层 token/raw 图文接口扩展为可重放采样。temperature/top-k/top-p、固定 uniform、RNG 与 distribution trace 的 CPU 专项 `1345/1345` 已通过。真实 RTX PRO 5000 72GB BF16 的 32/128/256-token sampling 与复用已通过，逐步 logits、分布与有效 K/V exact，独立 oracle 和 top-k=1/greedy 对照通过。[报告](../../../benchmark_results/qwen3_vl_sampling/summary.json) 冻结模型、源码与随机流 provenance。DSW 默认集成 suite `16,825` 项通过，Chapter 148 于 2026-10-15 Closed；Episode 10 继续 Open。默认 greedy 及已记录的 BF16/HF Float32 数值边界不变。
 
@@ -241,8 +260,7 @@ prefix 仍与 HF exact，128/256 仍在 step 70 分叉。最终 logits 没有升
   峰值显存与 capacity 边界报告，区分冷编译、模型加载、vision prefill 和 decode。
 - 识别并有界复用主要 per-token decoder workspace；若暂不消除，必须量化并记录
   剩余分配来源，不能把 fixed K/V storage 写成 whole-loop zero allocation。
-- 为 BF16 strict oracle、长上下文和失败恢复建立各自的门禁；batch/padding、
-  Chapter 149 已完成 raw 双图 CPU/真实 GPU 验收，Chapter 151 已完成多帧视频与图文混合 CPU/真实 GPU 验收，Chapter 152 已完成本地视频容器解复用/官方帧采样、可重放采样及单缓存跨图像/8f/图文/16f 复用验收；超长视频（>100 帧）显存压测、batch/padding 和整图编译继续作为显式边界。sampling 已由 Chapter 148 完成独立验收。
+- 为 BF16 独立参考、长上下文和失败恢复建立各自的验收。Chapter 148–152 已覆盖采样、多图、视频与容器解码。Chapter 157 已完成 128 帧显存测试和超出容量后的数据保护检查。Chapter 158 已完成动态缓存下的批量补齐与独立停止。Chapter 159–160 已完成批量静态缓存、固定采样重放和三条短请求的独立 BF16 对照。第 161 章完成两组 128 步 BF16 独立对照，双图仍有分叉。第 162–163 章验证了简单运动目标计数和单目标折返。整图编译与跨后端长生成的分歧仍待处理。
 
 ## 为什么仍是 Open
 

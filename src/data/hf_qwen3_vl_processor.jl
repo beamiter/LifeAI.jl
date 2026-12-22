@@ -2197,7 +2197,10 @@ end
 """
     qwen3_vl_process_video(frames; fps=24.0, frame_indices=nothing,
                            target_fps=2.0, min_frames=4, max_frames=32,
-                           layout=:auto, spec=qwen3_vl_video_processor_spec())
+                           frame_sampling=:uniform, layout=:auto, spec=qwen3_vl_video_processor_spec())
+
+Use `frame_sampling=:adjacent_pairs` on a local container to group neighboring
+source frames. Already sampled RGB inputs keep their own source indices.
 
 Decode/normalize a local video container file path (MP4/MKV/WebM via ffmpeg),
 a sequence of video frames (vector of paths or 3D UInt8 arrays), or a 4D UInt8
@@ -2212,15 +2215,21 @@ function qwen3_vl_process_video(
     target_fps::Real=2.0,
     min_frames::Integer=4,
     max_frames::Integer=32,
+    frame_sampling=:uniform,
     layout::Symbol=:auto,
     spec::Qwen3VLProcessorSpec=qwen3_vl_video_processor_spec(),
 )
+    sampling = _qwen3_vl_frame_sampling(frame_sampling)
+    if sampling !== :uniform && (!(frames isa AbstractString) || frame_indices !== nothing)
+        throw(ArgumentError("frame_sampling applies only to unsampled local video containers"))
+    end
     if frames isa AbstractString
         decoded = qwen3_vl_decode_video_file(
             frames;
             target_fps,
             min_frames,
             max_frames,
+            frame_sampling=sampling,
             frame_factor=spec.temporal_patch_size,
         )
         return qwen3_vl_process_video(

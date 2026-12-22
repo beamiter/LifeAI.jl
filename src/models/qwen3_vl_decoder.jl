@@ -378,15 +378,15 @@ function _qwen3_vl_text_mrope(
 end
 
 function _qwen3_vl_text_apply_rope(x, cos_values, sin_values)
-    size(cos_values, 3) == 1 || throw(ArgumentError(
-        "Chapter 44 Qwen3-VL decoder prefill supports batch size one",
-    ))
-    cos_slice = reshape(cos_values, size(cos_values, 1), size(cos_values, 2))
-    sin_slice = reshape(sin_values, size(sin_values, 1), size(sin_values, 2))
-    eltype(x) === BFloat16 && return _bf16a_apply_rope(x, cos_slice, sin_slice)
     half = size(x, 1) ÷ 2
-    cosine = reshape(cos_slice, half, 1, size(x, 3), 1)
-    sine = reshape(sin_slice, half, 1, size(x, 3), 1)
+    cosine = reshape(cos_values, half, 1, size(x, 3), size(x, 4))
+    sine = reshape(sin_values, half, 1, size(x, 3), size(x, 4))
+    if eltype(x) === BFloat16
+        flattened = reshape(x, size(x, 1), size(x, 2), size(x, 3) * size(x, 4), 1)
+        result = _bf16a_apply_rope(flattened,
+            reshape(cos_values, half, :), reshape(sin_values, half, :))
+        return reshape(result, size(x))
+    end
     first_half = x[1:half, :, :, :]
     second_half = x[(half + 1):end, :, :, :]
     return cat(
@@ -422,7 +422,13 @@ function _qwen3_vl_text_f32_attention(
     )
     scores = batched_mul(q3, k3) .* scaling
     if mask !== nothing
-        scores = scores .+ reshape(mask, query_tokens, key_tokens, 1)
+        if ndims(mask) == 2
+            scores = scores .+ reshape(mask, query_tokens, key_tokens, 1)
+        else
+            scores = reshape(reshape(scores, query_tokens, key_tokens, num_heads, batch_size) .+
+                reshape(mask, query_tokens, key_tokens, 1, batch_size),
+                query_tokens, key_tokens, head_batches)
+        end
     end
     maxima = maximum(scores; dims=2)
     exponentials = exp.(scores .- maxima)

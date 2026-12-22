@@ -748,6 +748,39 @@ function _qwen3_vl_attention_core(
     )
 end
 
+# Batch adjacent equal-sized frames while bounding score storage per call.
+# The target covers one Float32 score tensor, with a minimum of one full
+# temporal group even if it alone exceeds the target. Softmax needs more space.
+function _qwen3_vl_frame_attention(queries, keys, values, frame_ranges;
+                                   score_budget_bytes::Int=16 * 1024 * 1024)
+    score_budget_bytes > 0 || throw(ArgumentError("score budget must be positive"))
+    head_dim, heads, _ = size(queries)
+    scaling = 1.0f0 / sqrt(Float32(head_dim))
+    chunks = Any[]
+    cursor = 1
+    while cursor <= length(frame_ranges)
+        first_range = frame_ranges[cursor]
+        n = length(first_range)
+        n > 0 || throw(ArgumentError("frame ranges must be nonempty"))
+        max_frames = max(1, score_budget_bytes ÷ sizeof(Float32) ÷ n ÷ n ÷ heads)
+        last_frame = cursor
+        while last_frame < length(frame_ranges) && last_frame - cursor + 1 < max_frames
+            next_range = frame_ranges[last_frame + 1]
+            length(next_range) == n && first(next_range) == last(frame_ranges[last_frame]) + 1 || break
+            last_frame += 1
+        end
+        span = first(first_range):last(frame_ranges[last_frame])
+        count_frames = last_frame - cursor + 1
+        q = reshape(queries[:, :, span], head_dim, heads, n, count_frames)
+        k = reshape(keys[:, :, span], head_dim, heads, n, count_frames)
+        v = reshape(values[:, :, span], head_dim, heads, n, count_frames)
+        context = _qwen3_vl_attention_core(q, k, v; scaling)
+        push!(chunks, reshape(context, head_dim * heads, length(span)))
+        cursor = last_frame + 1
+    end
+    return length(chunks) == 1 ? only(chunks) : hcat(chunks...)
+end
+
 function _qwen3_vl_vision_attention(
     spec,
     block,
@@ -768,19 +801,7 @@ function _qwen3_vl_vision_attention(
     )
     keys = _qwen3_vl_apply_vision_rope(keys, cos_values, sin_values)
 
-    chunks = map(frame_ranges) do range
-        q = reshape(queries[:, :, range], head_dim, spec.num_heads, length(range), 1)
-        k = reshape(keys[:, :, range], head_dim, spec.num_heads, length(range), 1)
-        v = reshape(values[:, :, range], head_dim, spec.num_heads, length(range), 1)
-        context = _qwen3_vl_attention_core(
-            q,
-            k,
-            v;
-            scaling=1.0f0 / sqrt(Float32(head_dim)),
-        )
-        reshape(context, hidden, length(range))
-    end
-    context = length(chunks) == 1 ? only(chunks) : hcat(chunks...)
+    context = _qwen3_vl_frame_attention(queries, keys, values, frame_ranges)
     return _qwen3_vl_linear(
         block.proj_weight, block.proj_bias, context,
     )

@@ -34,12 +34,22 @@ function _qwen3_vl_video_positive_real(value, label::AbstractString)
     return parsed
 end
 
+function _qwen3_vl_frame_sampling(value)
+    (value === :uniform || (value isa AbstractString && value == "uniform")) && return :uniform
+    (value === :adjacent_pairs || (value isa AbstractString && value == "adjacent_pairs")) &&
+        return :adjacent_pairs
+    throw(ArgumentError("frame_sampling must be :uniform or :adjacent_pairs"))
+end
+
 """
     qwen3_vl_sample_frame_indices(total_frames; source_fps, target_fps=2.0,
-                                  min_frames=4, max_frames=32, frame_factor=2)
+                                  min_frames=4, max_frames=32, frame_factor=2,
+                                  frame_sampling=:uniform)
 
-Compute deterministic 0-based frame indices matching Qwen3-VL's official
-`smart_nframes` and uniform linspace sampling policy.
+Compute deterministic 0-based frame indices using the existing frame-count policy.
+`frame_sampling=:uniform` keeps uniform individual frames. `:adjacent_pairs`
+requires factor two and samples adjacent source pairs across the full clip,
+with a centered pair when only two output frames are requested.
 """
 function qwen3_vl_sample_frame_indices(
     total_frames;
@@ -48,6 +58,7 @@ function qwen3_vl_sample_frame_indices(
     min_frames::Integer=4,
     max_frames::Integer=32,
     frame_factor::Integer=2,
+    frame_sampling=:uniform,
 )
     total = _qwen3_vl_positive_host_int(total_frames, "total_frames")
     src_fps = _qwen3_vl_video_positive_real(source_fps, "source_fps")
@@ -55,6 +66,9 @@ function qwen3_vl_sample_frame_indices(
     min_f = _qwen3_vl_positive_host_int(min_frames, "min_frames")
     max_f = _qwen3_vl_positive_host_int(max_frames, "max_frames")
     factor = _qwen3_vl_positive_host_int(frame_factor, "frame_factor")
+    sampling = _qwen3_vl_frame_sampling(frame_sampling)
+    sampling === :adjacent_pairs && factor != 2 && throw(ArgumentError(
+        "adjacent_pairs requires frame_factor=2"))
 
     min_f <= max_f || throw(ArgumentError(
         "min_frames ($min_f) must not exceed max_frames ($max_f)",
@@ -79,6 +93,18 @@ function qwen3_vl_sample_frame_indices(
     rounded = round(Int, clamped / Float64(factor)) * factor
     nframes = clamp(rounded, effective_min, effective_max)
 
+    if sampling === :adjacent_pairs
+        pairs = nframes ÷ 2
+        indices = Vector{Int}(undef, nframes)
+        for pair in 1:pairs
+            # Round half up without losing endpoint precision for large frame counts.
+            start = pairs == 1 ? cld(total - 2, 2) :
+                Int(div(widemul(pair - 1, total - 2) + (pairs - 1) ÷ 2, pairs - 1))
+            indices[2pair - 1] = start
+            indices[2pair] = start + 1
+        end
+        return indices
+    end
     if nframes == 1
         return Int[0]
     end
@@ -243,7 +269,7 @@ end
 
 """
     qwen3_vl_decode_video_file(path; target_fps=2.0, min_frames=4, max_frames=32,
-                               frame_factor=2, max_file_bytes=512MiB,
+                               frame_factor=2, frame_sampling=:uniform, max_file_bytes=512MiB,
                                max_decoded_bytes=256MiB,
                                ffmpeg_path=nothing, ffprobe_path=nothing)
 
@@ -257,11 +283,15 @@ function qwen3_vl_decode_video_file(
     min_frames::Integer=4,
     max_frames::Integer=32,
     frame_factor::Integer=2,
+    frame_sampling=:uniform,
     max_file_bytes::Integer=QWEN3_VL_DEFAULT_VIDEO_MAX_FILE_BYTES,
     max_decoded_bytes::Integer=QWEN3_VL_DEFAULT_VIDEO_MAX_DECODED_BYTES,
     ffmpeg_path=nothing,
     ffprobe_path=nothing,
 )
+    sampling = _qwen3_vl_frame_sampling(frame_sampling)
+    sampling === :adjacent_pairs && frame_factor != 2 && throw(ArgumentError(
+        "adjacent_pairs requires frame_factor=2"))
     max_dec = _qwen3_vl_positive_host_int(max_decoded_bytes, "max_decoded_bytes")
     meta = qwen3_vl_probe_video_file(path; max_file_bytes, ffprobe_path)
     frame_bytes = _qwen3_vl_checked_mul(
@@ -276,50 +306,61 @@ function qwen3_vl_decode_video_file(
     ff_cmd = _qwen3_vl_resolve_ffmpeg_cmd(:ffmpeg; explicit_path=ffmpeg_path)
     decode_cmd = `$ff_cmd -v error -i $(meta.source_path) -map 0:v:0 -vsync 0 -f rawvideo -pix_fmt rgb24 pipe:1`
 
-    raw_frames = Array{UInt8,3}[]
-    total_decoded_bytes = 0
-    err_buf = IOBuffer()
+    # Retain only sampled frames. Retry with actual counts when metadata is estimated.
     frame_buf = Vector{UInt8}(undef, frame_bytes)
-
-    proc = open(pipeline(ignorestatus(decode_cmd); stderr=err_buf), "r")
-    try
-        while !eof(proc)
-            got = readbytes!(proc, frame_buf, frame_bytes)
-            got == 0 && break
-            got == frame_bytes || throw(ArgumentError(
-                "truncated RGB frame from ffmpeg (got $got of $frame_bytes bytes)",
-            ))
-            total_decoded_bytes += frame_bytes
-            total_decoded_bytes <= max_dec || throw(ArgumentError(
-                "decoded video stream exceeds max_decoded_bytes ($max_dec)",
-            ))
-            # rawvideo rgb24 is row-major (H, W, 3) => Julia reshape (3, W, H) then permute (3, 2, 1).
-            chw = reshape(copy(frame_buf), 3, meta.width, meta.height)
-            push!(raw_frames, permutedims(chw, (3, 2, 1)))
+    function decode_pass(consume)
+        err_buf = IOBuffer()
+        proc = open(pipeline(ignorestatus(decode_cmd); stderr=err_buf), "r")
+        count = 0
+        try
+            while !eof(proc)
+                got = readbytes!(proc, frame_buf, frame_bytes)
+                got == 0 && break
+                got == frame_bytes || throw(ArgumentError(
+                    "truncated RGB frame from ffmpeg (got $got of $frame_bytes bytes)",
+                ))
+                count < div(max_dec, frame_bytes) || throw(ArgumentError(
+                    "decoded video stream exceeds max_decoded_bytes ($max_dec)",
+                ))
+                consume(count, frame_buf)
+                count += 1
+            end
+        finally
+            close(proc)
+            wait(proc)
         end
-    finally
-        close(proc)
-        wait(proc)
-    end
-    success(proc) || throw(ArgumentError(
-        "ffmpeg decode failed for $(meta.source_path): $(strip(String(take!(err_buf))))",
-    ))
-
-    actual_total = length(raw_frames)
-    actual_total >= _qwen3_vl_positive_host_int(frame_factor, "frame_factor") ||
-        throw(ArgumentError(
-            "decoded video contains only $actual_total frame(s); need at least $frame_factor",
+        success(proc) || throw(ArgumentError(
+            "ffmpeg decode failed for $(meta.source_path): $(strip(String(take!(err_buf))))",
         ))
-
-    indices = qwen3_vl_sample_frame_indices(
-        actual_total;
-        source_fps=meta.source_fps,
-        target_fps,
-        min_frames,
-        max_frames,
-        frame_factor,
-    )
-    sampled_frames = Array{UInt8,3}[raw_frames[idx + 1] for idx in indices]
+        return count
+    end
+    # Clamp untrusted metadata before constructing the bounded sample index list.
+    expected_total = min(meta.total_frames, div(max_dec, frame_bytes))
+    function sample_indices(total)
+        qwen3_vl_sample_frame_indices(total; source_fps=meta.source_fps,
+            target_fps, min_frames, max_frames, frame_factor, frame_sampling=sampling)
+    end
+    indices = expected_total >= frame_factor ? sample_indices(expected_total) : Int[]
+    sampled_frames = Array{UInt8,3}[]
+    function collect_samples()
+        empty!(sampled_frames)
+        next_sample = 1
+        decode_pass() do idx, bytes
+            if next_sample <= length(indices) && idx == indices[next_sample]
+                push!(sampled_frames, permutedims(reshape(bytes, 3, meta.width, meta.height), (3, 2, 1)))
+                next_sample += 1
+            end
+        end
+    end
+    actual_total = collect_samples()
+    if actual_total != expected_total || isempty(indices)
+        indices = sample_indices(actual_total)
+        second_total = collect_samples()
+        second_total == actual_total || throw(ArgumentError(
+            "video frame count changed between decoding passes"))
+    end
+    length(sampled_frames) == length(indices) || throw(ArgumentError(
+        "video sampling did not produce all requested frames"))
     duration = Float64(actual_total) / meta.source_fps
     eff_fps = length(sampled_frames) / max(duration, 1e-6)
     return Qwen3VLDecodedVideo(

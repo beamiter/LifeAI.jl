@@ -1,0 +1,799 @@
+{
+  "date": "2026-12-22",
+  "checkpoint": "Qwen/Qwen3-VL-2B-Instruct",
+  "source_commit": "a8fcf2108923e3a349ce66eb7917a70d1a9d64eb",
+  "memory_unit": "bytes",
+  "pool_limit_bytes": 34359738368,
+  "memory_scope": "CUDA per-process pool high water mark after reset; includes weights and shared static cache, one request per mode",
+  "control_notes": {
+    "before": "original sources; Float32 report recovered from printed JSON after the initial file writer failed",
+    "reduction-only": "original sources with only the long CUDA sum! fix. Unpatched BF16 failed at 128 frames."
+  },
+  "bf16_diagnostic": {
+    "prompt_tokens": 1341,
+    "capacity": 1348,
+    "first_differing_step": 4,
+    "first_differing_kv_layer": 10,
+    "first_differing_kv_position": 1344,
+    "step_max_abs": [
+      0,
+      0,
+      0,
+      0.375,
+      0.25,
+      0.3125,
+      0.25,
+      0.3125
+    ],
+    "ids_agreed": true,
+    "after_step_max_abs": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "after_valid_kv_exact": true
+  },
+  "token_id_base": 1,
+  "results": {
+    "float32": {
+      "control": "before",
+      "control_script_sha256": "fd2f48e20105d0e334e2472750bc4a6e1a1b11cb199d2cc0e9cb1833abfc1c75",
+      "control_signatures_exact": true,
+      "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+      "julia": "1.12.6",
+      "cuda": "6.2.1",
+      "dtype": "float32",
+      "source_frames": 256,
+      "source_fps": 8,
+      "file_sha256": "00ec7fe8c341f6c76f7d8f9844da0d30927da6dd92a9a959c232d440baf6fc0d",
+      "model_sha256": "7de1838c87a5349b016c26a1c3f7d2bc400a3d485f95ef39a7059ffd734977a0",
+      "script_sha256": "94e26c622b2bf177eb3ad7ee2120ccff894d09ce7b073ff7c3146a33b323e9cc",
+      "capacity": 1348,
+      "kv_bytes": 309198848,
+      "kv_buffers": 56,
+      "overflow_preserved_cache": true,
+      "dynamic_reused_exact": true,
+      "measurements": {
+        "video128": {
+          "sampled_frames": 128,
+          "steps": 8,
+          "dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 25848332886,
+            "peak_reserved": 25870467072,
+            "additional_used": 17029005910
+          },
+          "reused": {
+            "used_before": 8819326976,
+            "peak_used": 25826361942,
+            "peak_reserved": 25836912640,
+            "additional_used": 17007034966
+          },
+          "signature": {
+            "prompt_tokens": 1341,
+            "prompt_sha256": "d12d21172bcd0225af2a772c8fd0b58baa1b5b894c5e1af85ff120083fa4b3d3",
+            "generated_ids": [
+              786,
+              9335,
+              12034,
+              519,
+              280,
+              5623,
+              1291,
+              9132
+            ],
+            "completion": "The square begins at the bottom right corner",
+            "position": 1348,
+            "rope_delta": -512,
+            "logits_sha256": "650ec3aaa6643eab900e5fdcef235a52516228c3f20087aa6233d3f9adc030bd",
+            "valid_kv_sha256": "206eac6fa9d166add131c0824b056ef7de5bbd3880024c5e9d8d2d9d9a59a38c"
+          },
+          "limited_dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 17158807976,
+            "peak_reserved": 17179869184,
+            "additional_used": 8339481000
+          },
+          "limited_reused": {
+            "used_before": 8819326976,
+            "peak_used": 17150333644,
+            "peak_reserved": 17179869184,
+            "additional_used": 8331006668
+          },
+          "control_dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 30792402183,
+            "peak_reserved": 30802968576,
+            "additional_used": 21973075207
+          },
+          "control_reused": {
+            "used_before": 8819326976,
+            "peak_used": 30929998023,
+            "peak_reserved": 30937186304,
+            "additional_used": 22110671047
+          }
+        },
+        "video16": {
+          "sampled_frames": 16,
+          "steps": 8,
+          "dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 15274781090,
+            "peak_reserved": 15300820992,
+            "additional_used": 6455454114
+          },
+          "reused": {
+            "used_before": 8819326976,
+            "peak_used": 14976133538,
+            "peak_reserved": 14998831104,
+            "additional_used": 6156806562
+          },
+          "signature": {
+            "prompt_tokens": 182,
+            "prompt_sha256": "945d8692c37a418ff863b24cf1f9427150a816cefa9e58b8e5feb4b9aa427c34",
+            "generated_ids": [
+              786,
+              9335,
+              12034,
+              519,
+              280,
+              5623,
+              1291,
+              9132
+            ],
+            "completion": "The square begins at the bottom right corner",
+            "position": 189,
+            "rope_delta": -64,
+            "logits_sha256": "2794800f3041152e3e0b2d465377ed6822dbc3c5608832d1742c6bf202bbcfba",
+            "valid_kv_sha256": "3f17080b1204554a3addf325d25ba794d7e1c1b6205085953394ed04bcd6bfc4"
+          },
+          "limited_dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 15274780870,
+            "peak_reserved": 15300820992,
+            "additional_used": 6455453894
+          },
+          "limited_reused": {
+            "used_before": 8819326976,
+            "peak_used": 14976133318,
+            "peak_reserved": 14998831104,
+            "additional_used": 6156806342
+          },
+          "control_dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 15312532514,
+            "peak_reserved": 15334375424,
+            "additional_used": 6493205538
+          },
+          "control_reused": {
+            "used_before": 8819326976,
+            "peak_used": 15013884962,
+            "peak_reserved": 15032385536,
+            "additional_used": 6194557986
+          }
+        },
+        "two_images": {
+          "sampled_frames": 0,
+          "steps": 128,
+          "dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 17481410459,
+            "peak_reserved": 17515413504,
+            "additional_used": 8662083483
+          },
+          "reused": {
+            "used_before": 8819326976,
+            "peak_used": 17346379837,
+            "peak_reserved": 17381195776,
+            "additional_used": 8527052861
+          },
+          "signature": {
+            "prompt_tokens": 164,
+            "prompt_sha256": "1f3e2a8f80a9edaf7dce46d1bdde5d63f46d8144c88a29e3a8d0009a8611e780",
+            "generated_ids": [
+              786,
+              1379,
+              5336,
+              526,
+              7010,
+              19517,
+              12,
+              715,
+              1053,
+              526,
+              265,
+              2422,
+              1377,
+              11800,
+              305,
+              280,
+              6172,
+              324,
+              863,
+              9893,
+              383,
+              13,
+              3071,
+              1191,
+              66964,
+              11734,
+              5336,
+              4566,
+              265,
+              3176,
+              12,
+              6438,
+              13754,
+              9335,
+              625,
+              13,
+              3071,
+              4708,
+              66964,
+              577,
+              13754,
+              9335,
+              375,
+              34229,
+              305,
+              280,
+              4723,
+              7951,
+              93287,
+              316,
+              280,
+              2169,
+              305,
+              2177,
+              9186,
+              625,
+              13,
+              3071,
+              8707,
+              66964,
+              577,
+              4005,
+              305,
+              2177,
+              5336,
+              375,
+              265,
+              6438,
+              12,
+              6320,
+              6304,
+              1895,
+              383,
+              786,
+              6029,
+              6673,
+              375,
+              280,
+              3071,
+              3488,
+              316,
+              280,
+              13754,
+              9335,
+              335,
+              14,
+              759,
+              280,
+              1157,
+              2169,
+              12,
+              280,
+              13754,
+              9335,
+              375,
+              7408,
+              305,
+              280,
+              8417,
+              6702,
+              93287,
+              14,
+              759,
+              280,
+              2087,
+              2169,
+              12,
+              433,
+              375,
+              7408,
+              305,
+              280,
+              4723,
+              7951,
+              93287,
+              14,
+              577,
+              2733,
+              316,
+              280,
+              9125,
+              5425,
+              12,
+              2671,
+              280,
+              4005,
+              324,
+              280
+            ],
+            "completion": "The two images are nearly identical, but there are a few key differences in the objects and their positions.\n\n- **Object:** Both images feature a single, solid yellow square.\n- **Location:** The yellow square is positioned in the lower-left quadrant of the image in both pictures.\n- **Background:** The background in both images is a solid, dark blue color.\n\nThe primary difference is the **position of the yellow square**. In the first image, the yellow square is located in the upper-right quadrant. In the second image, it is located in the lower-left quadrant. The rest of the visual elements, including the background and the",
+            "position": 291,
+            "rope_delta": -120,
+            "logits_sha256": "73f3bb9ec488adb732bf95c7d3f0f3ece177250b291b220a3ed5a336f1066a9a",
+            "valid_kv_sha256": "8aae864d67dd763257295c2021a7f2181982d5705ddfcc6d853858d49fbf817d"
+          },
+          "limited_dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 16461265755,
+            "peak_reserved": 16475226112,
+            "additional_used": 7641938779
+          },
+          "limited_reused": {
+            "used_before": 8819326976,
+            "peak_used": 16511285733,
+            "peak_reserved": 16542334976,
+            "additional_used": 7691958757
+          },
+          "control_dynamic": {
+            "used_before": 8819326976,
+            "peak_used": 17449973403,
+            "peak_reserved": 17481859072,
+            "additional_used": 8630646427
+          },
+          "control_reused": {
+            "used_before": 8819326976,
+            "peak_used": 17332087592,
+            "peak_reserved": 17347641344,
+            "additional_used": 8512760616
+          }
+        }
+      },
+      "limited_pool_bytes": 17179869184,
+      "limited_signatures_exact": true
+    },
+    "bfloat16": {
+      "control": "reduction-only",
+      "control_script_sha256": "94e26c622b2bf177eb3ad7ee2120ccff894d09ce7b073ff7c3146a33b323e9cc",
+      "control_signatures_exact": true,
+      "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+      "julia": "1.12.6",
+      "cuda": "6.2.1",
+      "dtype": "bfloat16",
+      "source_frames": 256,
+      "source_fps": 8,
+      "file_sha256": "00ec7fe8c341f6c76f7d8f9844da0d30927da6dd92a9a959c232d440baf6fc0d",
+      "model_sha256": "7de1838c87a5349b016c26a1c3f7d2bc400a3d485f95ef39a7059ffd734977a0",
+      "script_sha256": "94e26c622b2bf177eb3ad7ee2120ccff894d09ce7b073ff7c3146a33b323e9cc",
+      "capacity": 1348,
+      "kv_bytes": 154599424,
+      "kv_buffers": 56,
+      "overflow_preserved_cache": true,
+      "dynamic_reused_exact": true,
+      "measurements": {
+        "video128": {
+          "sampled_frames": 128,
+          "steps": 8,
+          "dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 25777029465,
+            "peak_reserved": 25803358208,
+            "additional_used": 21360921797
+          },
+          "reused": {
+            "used_before": 4416107668,
+            "peak_used": 30926667081,
+            "peak_reserved": 30937186304,
+            "additional_used": 26510559413
+          },
+          "signature": {
+            "prompt_tokens": 1341,
+            "prompt_sha256": "d12d21172bcd0225af2a772c8fd0b58baa1b5b894c5e1af85ff120083fa4b3d3",
+            "generated_ids": [
+              786,
+              9335,
+              12034,
+              519,
+              280,
+              5623,
+              1291,
+              9132
+            ],
+            "completion": "The square begins at the bottom right corner",
+            "position": 1348,
+            "rope_delta": -512,
+            "logits_sha256": "d87fed60e7fb40a417dad7613e4024a63e2868beff114c0518d63ab5ffa596dd",
+            "valid_kv_sha256": "ce28a4bfe7f56c250d4c238a4174d8cb150540dabf2dfab8e1a7b57a0d20ce0b"
+          },
+          "limited_dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 16337432404,
+            "peak_reserved": 16341008384,
+            "additional_used": 11921324736
+          },
+          "limited_reused": {
+            "used_before": 4416107668,
+            "peak_used": 16326446932,
+            "peak_reserved": 16341008384,
+            "additional_used": 11910339264
+          },
+          "control_dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 25771971744,
+            "peak_reserved": 25803358208,
+            "additional_used": 21355864076
+          },
+          "control_reused": {
+            "used_before": 4416107668,
+            "peak_used": 25829769732,
+            "peak_reserved": 25870467072,
+            "additional_used": 21413662064
+          }
+        },
+        "video16": {
+          "sampled_frames": 16,
+          "steps": 8,
+          "dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 9468187458,
+            "peak_reserved": 9495904256,
+            "additional_used": 5052079790
+          },
+          "reused": {
+            "used_before": 4416107668,
+            "peak_used": 9080719867,
+            "peak_reserved": 9093251072,
+            "additional_used": 4664612199
+          },
+          "signature": {
+            "prompt_tokens": 182,
+            "prompt_sha256": "945d8692c37a418ff863b24cf1f9427150a816cefa9e58b8e5feb4b9aa427c34",
+            "generated_ids": [
+              786,
+              9335,
+              12034,
+              519,
+              280,
+              5623,
+              1291,
+              9132
+            ],
+            "completion": "The square begins at the bottom right corner",
+            "position": 189,
+            "rope_delta": -64,
+            "logits_sha256": "9b9c896a49e27c787083912fb787d98bb3ca46da79056889501aedca88cb5f4a",
+            "valid_kv_sha256": "a39f0fec2a7c227d2df1e07ea0a169fd0fb9e611856e7f56c076b011cdc89c9d"
+          },
+          "limited_dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 9080719867,
+            "peak_reserved": 9093251072,
+            "additional_used": 4664612199
+          },
+          "limited_reused": {
+            "used_before": 4416107668,
+            "peak_used": 9080719867,
+            "peak_reserved": 9093251072,
+            "additional_used": 4664612199
+          },
+          "control_dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 9487061826,
+            "peak_reserved": 9529458688,
+            "additional_used": 5070954158
+          },
+          "control_reused": {
+            "used_before": 4416107668,
+            "peak_used": 9099594235,
+            "peak_reserved": 9126805504,
+            "additional_used": 4683486567
+          }
+        },
+        "two_images": {
+          "sampled_frames": 0,
+          "steps": 128,
+          "dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 11856575315,
+            "peak_reserved": 11878268928,
+            "additional_used": 7440467647
+          },
+          "reused": {
+            "used_before": 4416107668,
+            "peak_used": 10909893920,
+            "peak_reserved": 10938744832,
+            "additional_used": 6493786252
+          },
+          "signature": {
+            "prompt_tokens": 164,
+            "prompt_sha256": "1f3e2a8f80a9edaf7dce46d1bdde5d63f46d8144c88a29e3a8d0009a8611e780",
+            "generated_ids": [
+              786,
+              1379,
+              5336,
+              526,
+              7010,
+              19517,
+              12,
+              715,
+              1053,
+              526,
+              265,
+              2422,
+              1377,
+              11800,
+              305,
+              280,
+              6172,
+              324,
+              863,
+              9893,
+              383,
+              13,
+              3071,
+              1191,
+              66964,
+              11734,
+              5336,
+              4566,
+              265,
+              3176,
+              12,
+              6438,
+              13754,
+              9335,
+              625,
+              13,
+              3071,
+              4708,
+              66964,
+              577,
+              13754,
+              9335,
+              375,
+              34229,
+              305,
+              280,
+              4723,
+              7951,
+              93287,
+              316,
+              280,
+              2169,
+              305,
+              2177,
+              9186,
+              625,
+              13,
+              3071,
+              8707,
+              66964,
+              577,
+              4005,
+              305,
+              2177,
+              5336,
+              375,
+              265,
+              6438,
+              12,
+              6320,
+              6304,
+              1895,
+              383,
+              786,
+              6029,
+              6673,
+              375,
+              280,
+              3071,
+              3488,
+              316,
+              280,
+              13754,
+              9335,
+              335,
+              14,
+              759,
+              280,
+              1157,
+              2169,
+              12,
+              280,
+              13754,
+              9335,
+              375,
+              7408,
+              305,
+              280,
+              8417,
+              6702,
+              93287,
+              14,
+              759,
+              280,
+              2087,
+              2169,
+              12,
+              433,
+              375,
+              7408,
+              305,
+              280,
+              4723,
+              7951,
+              93287,
+              14,
+              577,
+              2733,
+              316,
+              280,
+              9125,
+              5425,
+              12,
+              2671,
+              280,
+              4005,
+              324,
+              280
+            ],
+            "completion": "The two images are nearly identical, but there are a few key differences in the objects and their positions.\n\n- **Object:** Both images feature a single, solid yellow square.\n- **Location:** The yellow square is positioned in the lower-left quadrant of the image in both pictures.\n- **Background:** The background in both images is a solid, dark blue color.\n\nThe primary difference is the **position of the yellow square**. In the first image, the yellow square is located in the upper-right quadrant. In the second image, it is located in the lower-left quadrant. The rest of the visual elements, including the background and the",
+            "position": 291,
+            "rope_delta": -120,
+            "logits_sha256": "b2633fc639e634b3a9c985cb6ad22cc13d78b907e0bd21116ee779ab97e841cb",
+            "valid_kv_sha256": "5b4d6249a2d131c72c3d6d333a494c8fcf5178b1979ecc04dc93ae5ce361a072"
+          },
+          "limited_dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 8889598908,
+            "peak_reserved": 8891924480,
+            "additional_used": 4473491240
+          },
+          "limited_reused": {
+            "used_before": 4416107668,
+            "peak_used": 8889598908,
+            "peak_reserved": 8891924480,
+            "additional_used": 4473491240
+          },
+          "control_dynamic": {
+            "used_before": 4416107668,
+            "peak_used": 11880138674,
+            "peak_reserved": 11911823360,
+            "additional_used": 7464031006
+          },
+          "control_reused": {
+            "used_before": 4416107668,
+            "peak_used": 10937419040,
+            "peak_reserved": 10972299264,
+            "additional_used": 6521311372
+          }
+        }
+      },
+      "limited_pool_bytes": 17179869184,
+      "limited_signatures_exact": true
+    }
+  },
+  "attention_benchmark": {
+    "device": "NVIDIA RTX PRO 5000 72GB Blackwell",
+    "cuda": "6.2.1",
+    "julia": "1.12.6",
+    "seed": 157,
+    "temporal_groups": 64,
+    "results": [
+      {
+        "dtype": "Float32",
+        "exact": true,
+        "pairs": [
+          {
+            "sequential_ms": 26.626621,
+            "grouped_ms": 3.306365
+          },
+          {
+            "sequential_ms": 27.377835,
+            "grouped_ms": 3.465246
+          },
+          {
+            "sequential_ms": 28.742401,
+            "grouped_ms": 3.569276
+          },
+          {
+            "sequential_ms": 24.998423,
+            "grouped_ms": 6.55074
+          },
+          {
+            "sequential_ms": 27.559656,
+            "grouped_ms": 3.807417
+          },
+          {
+            "sequential_ms": 25.197835,
+            "grouped_ms": 2.703112
+          },
+          {
+            "sequential_ms": 27.392965,
+            "grouped_ms": 4.48468
+          },
+          {
+            "sequential_ms": 25.334135,
+            "grouped_ms": 2.075099
+          },
+          {
+            "sequential_ms": 21.697509,
+            "grouped_ms": 3.847098
+          },
+          {
+            "sequential_ms": 26.170979,
+            "grouped_ms": 3.608467
+          }
+        ],
+        "shape": [
+          64,
+          16,
+          3072
+        ],
+        "sequential_ms": 26.3988,
+        "grouped_ms": 3.5888714999999998
+      },
+      {
+        "dtype": "BFloat16",
+        "exact": true,
+        "pairs": [
+          {
+            "sequential_ms": 91.680568,
+            "grouped_ms": 45.856349
+          },
+          {
+            "sequential_ms": 50.45024,
+            "grouped_ms": 44.306081
+          },
+          {
+            "sequential_ms": 49.288495,
+            "grouped_ms": 28.263569
+          },
+          {
+            "sequential_ms": 46.17865,
+            "grouped_ms": 37.966913
+          },
+          {
+            "sequential_ms": 47.433016,
+            "grouped_ms": 27.151614
+          },
+          {
+            "sequential_ms": 47.215915,
+            "grouped_ms": 26.600501
+          },
+          {
+            "sequential_ms": 45.9998,
+            "grouped_ms": 25.031804
+          },
+          {
+            "sequential_ms": 68.423252,
+            "grouped_ms": 35.577462
+          },
+          {
+            "sequential_ms": 45.003465,
+            "grouped_ms": 25.109335
+          },
+          {
+            "sequential_ms": 44.02585,
+            "grouped_ms": 25.601897
+          }
+        ],
+        "shape": [
+          64,
+          16,
+          3072
+        ],
+        "sequential_ms": 47.3244655,
+        "grouped_ms": 27.7075915
+      }
+    ]
+  }
+}

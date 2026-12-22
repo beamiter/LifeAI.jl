@@ -19,6 +19,20 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[双目标短时遮挡](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter166_qwen3_vl_occlusion.md)在三段固定尺度的合成视频中正确恢复 6 次身份，第四段连续缺失过长时拒绝输出。面积过滤需要显式启用。[实拍逐帧定位](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter167_qwen3_vl_real_video.md)使用 David 和 FaceOcc2 各 32 帧。输入放大两倍后 BF16 定位框的平均交并比从 0.343 提升到 0.493，中心误差在 20 像素以内的帧数从 54 降至 49。
+
+Qwen3-VL 可显式启用 [Float32 视觉塔与 BF16 文本解码](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter164_qwen3_vl_precision.md)。双图 128 步对照中，相对 CPU Float32 的平均绝对误差降低 36.4%，选出的 token 保持一致。默认仍要求两塔同精度。
+
+[双目标视频跟踪](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter165_qwen3_vl_multi_motion.md)在四段合成视频中定位两个可见的同色方块。126/128 帧首次返回两个有效框，两帧经复核恢复。独立评分匹配 52 次折返，没有身份互换。后续遮挡和实拍评估见第 166–167 章。
+
+Qwen3-VL 新增[相邻帧配对](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter162_qwen3_vl_frame_pairs.md)。在八段合成视频、两档帧预算的计数实验中，正确数从 8/16 提高到 16/16。可在视频消息项设置 `frame_sampling=:adjacent_pairs`，默认仍为 `:uniform`。[单目标定位和折返检测](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter163_qwen3_vl_motion.md)在四段合成视频上匹配 23 次折返。直接视频描述仍未完整说明折返。
+
+[128 步 BF16 独立对照](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter161_qwen3_vl_bf16_long.md)中，128 帧视频的全部输出 token 与 Transformers 一致，双图在第 38 步首次分叉。同前缀下共 254/256 步首选相同。
+
+Qwen3-VL 批量生成现在支持[预分配 K/V 跨请求复用](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter159_qwen3_vl_batch_static.md)和[可重放采样](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter160_qwen3_vl_batch_sampling.md)。三条聊天各生成 32 枚 token 的实测中，复用缓存减少了 3.03 GB（Float32）和 1.51 GB（BF16）的累计 GPU 分配。用[中文示例](examples/qwen3_vl_batch.jl)可将一个视频及其首帧作为两个独立问题合批推理。
+
+Qwen3-VL-2B-Instruct 已在 DSW 上通过[长视频和双图缓存复用](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter157_qwen3_vl_long_video.md)与[不等长批量生成](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter158_qwen3_vl_batch.md)验收。128 帧视频的输入共 1,341 个 token。新接口 `generate_hf_qwen3_vl_batch` 可在同一批处理图像、视频与混合会话，Float32 输出与独立 Transformers 单条参考的 24 枚 token 全部一致。
+
 [语义记忆支持分批建库与多查询检索](#分批建库与多查询检索)。本轮继续优化 CPU 贪心与采样选词、Qwen3 / GPT-2 / Flint / Ripple 分词、训练窗口统计与智能体日志加载。[CPU 分配量对照和复现步骤](notes/cpu_generation_memory.md)使用小型分词器和合成输入，无需 GPU 或模型权重。
 
 已接入 [Inkling 2 Mini](#inkling-2-mini)，支持加载官方 NVFP4 和 MXFP8 权重并在 Julia 中完成文本和图像到文本推理。
@@ -31,7 +45,7 @@ DLC 单节点 8 卡 BF16 TP8 的历史短请求基准为 **2.48 → 6.15 token/s
 
 **阶段判断：Qwen3 dense family 真实权重 parity 与 BF16 GPU 推理全闭环，Qwen3-Embedding-0.6B 与最小 dense exact semantic memory 也已完成真实 BF16 parity；RTX 4090 D 上的 dense 容量上限仍是已实证生成的 14B mixed RTN，日常部署选择 Qwen3-8B BF16。原始 Qwen3-30B-A3B 现已具备 40K-capacity BF16 GPU resident/offload session、global/layer-balanced device expert cache、scalar 与 grouped WMMA 直接消费分散 BF16 cache matrices 的 generation-safe CUDA dispatch，以及经过 storage I/O 验证的当前层 bounded parallel miss reads。grouped-scattered 对相同 grouped 数值契约逐位一致，2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。Qwen3-VL-2B-Instruct 已从双 registry 资产契约、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE 和完整 decoder prefill，继续闭合到 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 上 static/dynamic 的四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。智能体侧已具备工具、跨请求持久记忆、由环境终态评分并可联合 replay 的 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索和无反馈后续执行。**
 
-Chapter 01—156 均已 Closed。Episode 06/07/08/09/11 已 Closed，Episode 10 保持 Open。此前 DSW 全仓默认 `test/runtests.jl` **`37,076` 项通过、0 失败、0 错误**（2 项 opt-in broken 跳过）。
+Chapter 01—167 均已 Closed。Episode 06/07/08/09/11 已 Closed，Episode 10 保持 Open。DSW 全仓通过 42,444 项，2 项按配置跳过。真实权重与 CUDA 的 Episode 09/10 专项通过 8,445 项。
 - [`Chapter 150 — Adapter-Agnostic 动作安全契约`](notes/episodes/episode08_environment_action_loop/chapter150_adapter_action_safety.md)（Closed，2026-11-25）：为任意 `AbstractAgentEnvironment` 提供超时控制、执行失败确定性分类、手动/外部联锁 e-stop、有界幂等执行与离线可验证审计日志，Episode 08 回归 `379/379` 通过，Episode 08 正式 Closed。
 - [`Chapter 151 — Qwen3-VL 多帧视频理解与图文混合生成`](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter151_qwen3_vl_video.md)（Closed，2026-11-25）：补齐 Qwen3-VL 多帧视频预处理、时间戳占位符展开、视频/图文混合 3D mRoPE 与 cache/复用生成；真实 `Qwen3-VL-2B-Instruct` 在 Blackwell GPU 上对照 Transformers 4.57.6 实现像素误差 `0.0`、Float32 8/8 greedy token exact（最大 logits 误差 `3.7670e-5`）与 BF16 dynamic/static/reuse 逐位一致。
 - [`Chapter 152 — Qwen3-VL 视频容器解码、采样生成与图文混合 Static Cache 复用`](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter152_qwen3_vl_video_container.md)（Closed，2026-11-25）：新增本地视频容器解复用与官方均匀帧采样（`ffmpeg`/`ffprobe` + `FFMPEG_jll` 自动回退与字节预算门禁）；真实 `Qwen3-VL-2B-Instruct` Blackwell GPU 在 Float32/BF16 下各以单块 `capacity=256` 静态缓存连续完成单图 / 8 帧 MP4 greedy / 8 帧 MP4 可重放采样 / 图文混合 / 16 帧 MP4 五轮请求，56 块 K/V 指针身份不变且与 dynamic 逐位一致。
@@ -339,18 +353,10 @@ Chapter 01—156 均已 Closed。Episode 06/07/08/09/11 已 Closed，Episode 10 
 - ANN/reranker、通用 redaction/摘要/遗忘、并发 writer、规划与反思；Chapter 42 仍是 single-writer
   append-only journal，同 run ID 幂等但不同 run 可重复写同一事实，只接纳 clean successful GridWorld
   episode，不是完整长期记忆系统。
-- Qwen3-VL 当前已从 raw PNG/JPEG/RGB image 接到 content-list chat、vision、
-  decoder prefill、dynamic KV 与 bounded static KV、增量 decode、可 reset request
-  state 和 greedy image-to-text generation；
-  Chapter 147 已在真实 2B GPU 上验证显式 cache 的图像/文本/图像请求复用。
-  Chapter 148 已实现可重放的 temperature/top-k/top-p 采样，CPU 专项 `1345/1345`
-  及 RTX PRO 5000 72GB BF16 的 32/128/256-token GPU 采样验收通过；DSW 默认
-  集成 suite `16,825` 项通过，章节已 Closed。Chapter 149 将真实权重验收扩至两张不同尺寸图像的 8-token 请求，仍为 batch 1 与全一
-  attention mask 边界。256-token HF Float32/CPU oracle 与 allocation profile 已完成；
-  目前 BF16 自由生成在 step 70 与 HF Float32 分叉，这是已记录的跨 dtype 边界。
-  Chapter 149 已通过 raw 双图的 CPU/真实 GPU 验收，长多图生成仍待验证。
-  稳态单步 CPU/GPU 零分配不等于整条生成调用零分配。padding、video、
-  长上下文、整条执行图静态编译、音频与其他传感器输入仍未实现。
+- Qwen3-VL 已支持图像、本地视频和混合会话。单条支持动态及预分配缓存、贪心与采样。
+  已在 96×128 视频上实测 128 帧，双图生成实测 128 个 token。批量入口支持左侧补齐、
+  动态与静态缓存、按会话独立停止的贪心生成和采样。运行中增删会话、整图编译、音频理解和
+  更长视频的显存上限仍待验证。BF16 与 Float32 的长序列贪心输出仍可能分叉。
 - 连续控制、动力学、外部 simulator 与实体机器人 adapter；Chapter 40/42 只有离散确定性 GridWorld，
   生产记忆强制 exact-spec，cross-spec 只用于 diagnostic control。timeout、execution failure、e-stop 与
   idempotent action safety 尚未定义，不等于具备真实设备控制或物理安全。

@@ -739,24 +739,7 @@ function _qwen3_vl_static_cache_layout(
     )
 end
 
-"""
-    init_qwen3_vl_static_kv_cache(text_parameters; capacity, batch_size=1)
-
-Allocate bounded Qwen3-VL K/V storage on the same device and with the same
-element type as the text embedding. `capacity` is required deliberately: the
-official context limit is large enough that silently allocating the maximum
-would consume excessive host or accelerator memory.
-"""
-function init_qwen3_vl_static_kv_cache(
-    text_parameters;
-    capacity::Integer,
-    batch_size::Integer=1,
-)
-    requested_capacity = _strict_host_int(capacity, "capacity")
-    batch = _strict_host_int(batch_size, "batch_size")
-    batch == 1 || throw(ArgumentError(
-        "Qwen3-VL static generation currently supports batch size one",
-    ))
+function _qwen3_vl_allocate_static_layers(text_parameters, requested_capacity::Int, batch::Int)
     spec = _qwen3_vl_cache_spec(text_parameters)
     dimensions = _qwen3_vl_static_cache_dimensions(spec)
     length(text_parameters.blocks) == dimensions.num_layers ||
@@ -778,13 +761,34 @@ function init_qwen3_vl_static_kv_cache(
         dtype,
     )
 
-    layers = ntuple(dimensions.num_layers) do _
+    return ntuple(dimensions.num_layers) do _
         keys = similar(text_parameters.embedding, dtype, layout.shape)
         values = similar(text_parameters.embedding, dtype, layout.shape)
         fill!(keys, zero(dtype))
         fill!(values, zero(dtype))
         Qwen3VLStaticLayerKVCache(keys, values)
     end
+end
+
+"""
+    init_qwen3_vl_static_kv_cache(text_parameters; capacity, batch_size=1)
+
+Allocate bounded Qwen3-VL K/V storage on the same device and with the same
+element type as the text embedding. `capacity` is required deliberately: the
+official context limit is large enough that silently allocating the maximum
+would consume excessive host or accelerator memory.
+"""
+function init_qwen3_vl_static_kv_cache(
+    text_parameters;
+    capacity::Integer,
+    batch_size::Integer=1,
+)
+    requested_capacity = _strict_host_int(capacity, "capacity")
+    batch = _strict_host_int(batch_size, "batch_size")
+    batch == 1 || throw(ArgumentError(
+        "Qwen3-VL static generation currently supports batch size one",
+    ))
+    layers = _qwen3_vl_allocate_static_layers(text_parameters, requested_capacity, batch)
     cache = Qwen3VLStaticKVCache(layers, 0, 0, batch, requested_capacity)
     # The blocks tuple is copied once here. The first decode used to copy it
     # again while installing the steady-step pack.
@@ -830,6 +834,10 @@ function _validate_qwen3_vl_static_kv_cache(
         ),
     )
 
+    return _qwen3_vl_check_static_storage(parameters, dimensions, cache)
+end
+
+function _qwen3_vl_check_static_storage(parameters, dimensions, cache)
     expected_shape = (
         dimensions.head_dim,
         dimensions.num_kv_heads,
@@ -1966,7 +1974,8 @@ function _qwen3_vl_static_cache_block!(
         ))
 
         write_range = write_start:write_stop
-        if sequence_length != 1 || !_qwen3_vl_device_write_kv!(
+        # The fused single-token writer addresses only the first batch column.
+        if sequence_length != 1 || size(x, 3) != 1 || !_qwen3_vl_device_write_kv!(
             layer_cache.keys,
             layer_cache.values,
             keys,

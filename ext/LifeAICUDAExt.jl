@@ -3651,9 +3651,14 @@ function LifeAI._qwen3_vl_device_attention_sum!(
     seq::Int,
 )
     threads = CUDA.nextwarp(CUDA.device(), seq)
-    if threads > _qwen3_attention_sum_thread_limit(dest, src) ||
-        threads < 1 || size(src, 2) != seq
+    if threads < 1 || size(src, 2) != seq
         return nothing
+    end
+    if threads > _qwen3_attention_sum_thread_limit(dest, src)
+        # Use GPUArrays' explicit neutral element, as in sum(exponents; dims=2).
+        # Base's two-argument sum! can select a different multi-block reduction
+        # order and round the subsequent BF16 attention weights differently.
+        return sum!(identity, dest, src)
     end
     if isassigned(_QWEN3_SUM_KERNEL)
         return _qwen3_run_attention_sum!(

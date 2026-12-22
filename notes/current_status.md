@@ -4,6 +4,36 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-22 遮挡后的身份恢复与实拍逐帧定位
+
+[第 166 章](episodes/episode10_qwen3_vl_efficient_generation/chapter166_qwen3_vl_occlusion.md)使用实际观测间隔预测位置，遮挡时留空。合成实验中，固定尺度面积过滤移除 13 个整幅误检框。三组短遮挡中 6 次目标重现均恢复原身份，六帧连续缺失时拒绝输出轨迹。
+
+[第 167 章](episodes/episode10_qwen3_vl_efficient_generation/chapter167_qwen3_vl_real_video.md)覆盖两段实拍视频共 64 帧。BF16 输入放大两倍后，交并比至少 0.5 的帧数从 7 增到 41，中心偏差至多 20 像素的帧数从 54 降到 49。首帧标注校准另行比较后 31 帧。David 上有改善，FaceOcc2 上未超过固定沿用首帧框的平均交并比。尚未验证实拍双目标的遮挡恢复。
+
+## 2026-12-22 双图分叉分析与双目标跟踪
+
+[第 164 章](episodes/episode10_qwen3_vl_efficient_generation/chapter164_qwen3_vl_precision.md)在双图第 38 步发现，最终 BF16 舍入前两个后端的候选次序已经不同。更换为相同的输出层输入后，128 次首选全部相同。独立 Float32 参考在该步也选出 4707，因此保留正常选词规则。单条与批量接口新增可选的 `allow_fp32_vision=true`，用于加载了 Float32 视觉权重与 BF16 文本权重的情况。
+
+[第 165 章](episodes/episode10_qwen3_vl_efficient_generation/chapter165_qwen3_vl_multi_motion.md)增加严格多框解析、镜像复核和双目标关联。快慢运动、静止与相向运动四段合成视频的 256 个框，平均中心误差为 3.75 像素。没有身份互换，折返最大时间偏差为 0.5 秒。仅验证了目标始终可见且不重叠的情形。
+
+## 2026-12-22 长序列对照与视频运动理解
+
+[第 161 章](episodes/episode10_qwen3_vl_efficient_generation/chapter161_qwen3_vl_bf16_long.md)的双图和视频输入各生成 128 步。Julia 动态缓存和复用静态缓存的 logits 与 K/V 逐位一致。独立 BF16 参考中，双图在第 38 步首次分叉，视频的 128 个输出 token 全部一致。
+
+[第 162 章](episodes/episode10_qwen3_vl_efficient_generation/chapter162_qwen3_vl_frame_pairs.md)的相邻帧采样在 16 次合成计数请求中全部答对，均匀抽帧为 8 次。该选项不改变默认抽帧方式。模型直接描述运动时仍然遗漏折返。[第 163 章](episodes/episode10_qwen3_vl_efficient_generation/chapter163_qwen3_vl_motion.md)通过逐帧定位和位移阈值确认 23 次折返，最大时间误差为 0.5 秒。仅覆盖四段合成单目标视频。
+
+## 2026-12-22 Qwen3-VL 批量缓存复用与采样
+
+[Chapter 159](episodes/episode10_qwen3_vl_efficient_generation/chapter159_qwen3_vl_batch_static.md) 在同一套 56 块 K/V 存储上切换三、二、一、三条请求。每种精度内，动态、新建静态和显式复用的逐步 logits、K/V 前缀及生成结果逐位一致。三条各生成 32 枚 token 时，复用缓存使累计 GPU 分配在 Float32 下减少 11.34%，在 BF16 下减少 10.54%。
+
+[Chapter 160](episodes/episode10_qwen3_vl_efficient_generation/chapter160_qwen3_vl_batch_sampling.md) 增加批量 temperature、top-k、top-p、固定抽样矩阵及分布记录。独立的 Transformers BF16 逐条贪心输出与 Julia 批量输出在三条短请求中一致，共 24 枚 token。同前缀 logits 的最大绝对差为 0.75。合成视频里只有一个运动方块，16 帧和 32 帧时模型误答两个。64 帧和 128 帧时数量正确，仍未说明折返运动。详见第 160 章的单条与合批对照。
+
+## 2026-12-22 Qwen3-VL 长视频与不等长批量生成
+
+[Chapter 157](episodes/episode10_qwen3_vl_efficient_generation/chapter157_qwen3_vl_long_video.md) 覆盖 128 帧视频和双图 128-token 生成。修复 BF16 长序列 softmax 的求和顺序后，动态缓存与显式复用缓存的逐步 logits 和有效 K/V 分别在 Float32、BF16 下逐位一致。
+
+[Chapter 158](episodes/episode10_qwen3_vl_efficient_generation/chapter158_qwen3_vl_batch.md) 支持图像、视频、混合请求同时预填充与增量解码。三条输入长度为 86、52、126，提前结束测试输出长度为 1、8、8。Float32 全词表 logits 对独立 Transformers 的最大绝对误差为 5.436e-5。BF16 批量与单条生成选出相同的 24 枚 token，logits 仍有差异。
+
 ## 2026-12-12 Flint 1.1 单查询分块注意力
 
 DSW 上的 24 对解码计时全部缩短。128、1K、4K、8K 输入时中位吞吐分别达到 118.20、118.33、113.02、104.78 token/s。132 个完整词表向量逐位一致，7 组贪心生成相同。8K 预填充占总耗时的大部分，整次请求耗时缩短约 4.7%。[方法与复现](flint_dsw.md#parallel-split-k-for-one-query) · [逐次计时](../benchmark_results/flint_1_1_decode/attention.json)
@@ -489,13 +519,8 @@ Chapter 06 GQA benchmark（CPU）记录于 `benchmark_results/week06/`：固定�
 - 任务规划与反思，以及 tools 版 `/api/generate`；工具调用协议已在 Chapter 36
   完成 HF 逐字节 parity 与单请求内闭环，任务级质量对照已由 Chapter 38 完成，
   但当前仍是按冻结官方模板手写的 renderer，不是通用 Jinja 引擎。
-- Qwen3-VL 已从 raw PNG/JPEG/RGB image、content-list chat 接到 vision、decoder
-  prefill、dynamic KV 与 bounded static KV、增量 decode、reset/reuse 与 greedy
-  image-to-text generation。Chapter 148 的 sampled generation 已实现并通过 CPU
-  `1345/1345`，真实 PRO 5000 32/128/256-token 采样验收通过，DSW 默认集成 `16,825` 项通过；video 未实现。Chapter 149 的真实权重验收已覆盖双图、
-  batch 1、全一 attention mask 与 8-token 请求；长多图生成仍待完成。padding、长上下文、whole-loop
-  zero-allocation/static compilation、音频、非符号环境状态和机器人传感器输入也未实现；Chapter 40/42 observation
-  仍只有结构化 GridWorld 坐标。
+- Qwen3-VL 批量入口已支持动态与预分配缓存、贪心生成和可重放采样。运行中替换已结束的会话、
+  音频理解、整图编译和跨后端的长生成分歧仍待后续工作。
 - 连续动作、动力学、外部 simulator 和真实设备适配器；Chapter 40/42 只有确定性离散 GridWorld、
   enum action、硬预算与 clean-success memory policy。生产 retrieval 强制 exact-spec，cross-spec 只用于
   diagnostic distractor。
@@ -798,7 +823,7 @@ action 等跨 adapter 安全仍不在当前结论内。
 | 模型基本组件 | Qwen3 六尺寸真实权重 parity 全闭环 + native BF16 推理 + CUDA/XLA 加速 + 8B XLA single-residency 4K greedy 部署/常驻服务 + 可预算 INT4/INT8/BF16 计划与 diagonal activation-aware 校准（14B RTN 16/16，weight/activation MSE 均 4/16）；30B-A3B MoE grouped/scalar scattered cache；Qwen3-VL-2B raw processor/content-list chat、vision tower、DeepStack/mRoPE injection、decoder prefill、dynamic KV baseline、bounded static KV/reset、单图 greedy generation Float32 strict parity，以及 BF16 decode 的 attention、MLP、RoPE、QK norm、hidden norm、gate/up、residual、tied logits、QKV 与 token embedding scratch；GPT-2 真实 parity；流式加载；五类版本化 Tokenizer 与中文数据管线 | Qwen3-VL BF16 decode 的 profiled 最后一步已是 `0` GPU bytes，稳态一步 CPU 分配是 `0` bytes；采样到的第一次 decode CPU 和 GPU 都是 `0` bytes，warmup 的第一次构建仍要分配。256-token prefill CPU 是 `5,657,880` bytes。BF16 自由生成与 HF Float32 仍在 step 70 分叉；另有完整 AWQ/GPTQ 或量化 GEMM |
 | 高效训练与推理 | modern / GQA / rotate_half 已兼容 Zygote / XLA 与两类 KV Cache；Qwen3-0.6B compiled decode、Qwen3-8B 4K XLA single-residency/service 与 30B-A3B BF16 offload/cache/grouped-scattered + bounded reuse/storage-verified parallel miss 已在 GPU 实证；adjacent coalescing 负结果与 decode copy-elision 正结果已冻结 | route/attention 临时数组复用、grouped workspace byte cap、fused/FlashAttention、动态 batch、低精度 kernel 与长上下文专项 |
 | 智能体核心 | 官方 chat template 全分支 HF 逐字节 parity + 沙箱化工具与单请求多 step + 工具任务成功率配对测量 + append-only source journal/exact retrieval + clean environment-event 显式写回/exact-spec context + observation/action/transition 联合 replay | ANN/reranker、通用 redaction/forgetting、并发 writer、planning 与反思 |
-| 多模态感知 | Qwen3-VL-2B 已从 raw image、content-list chat、exact pixels/grid/tokens/T/H/W mRoPE 接到 per-temporal-frame vision tower、main/DeepStack visual injection、dynamic/bounded-static KV、reset/reuse、单 token decode、真实 greedy image-to-text，BF16 decode attention scratch、跨层 MLP activation scratch、跨层 QK RoPE scratch，以及跨层 QK norm、hidden norm、gate/up、residual、tied logits、QKV 与 token embedding scratch。Float32 GPU 四阶段 strict gate 通过。256-token HF Float32 oracle 上，Float32 CUDA teacher-forced 为 256/256；BF16 自由生成的 128/256 在 step 70 分叉。position `107 / 203 / 331` 的最后一步 GPU allocation 是 `0` bytes | 稳态一步 CPU 分配是 `0` bytes。采样到的第一次 decode CPU 和 GPU 都是 `0` bytes，warmup 的第一次构建仍要分配。256-token prefill CPU 是 `5,657,880` bytes。strided GEMM 不逐位，也不把最终 logits 升成 Float32。Chapter 148 sampling CPU 与真实 PRO 5000 GPU 已通过，默认集成 `16,825` 项通过；Chapter 149 已完成 raw 双图 CPU/真实 GPU 验收；随后是 video、batch/padding、audio/sensor |
+| 多模态感知 | Qwen3-VL-2B 已从 raw image、content-list chat、exact pixels/grid/tokens/T/H/W mRoPE 接到 per-temporal-frame vision tower、main/DeepStack visual injection、dynamic/bounded-static KV、reset/reuse、单 token decode、真实 greedy image-to-text，BF16 decode attention scratch、跨层 MLP activation scratch、跨层 QK RoPE scratch，以及跨层 QK norm、hidden norm、gate/up、residual、tied logits、QKV 与 token embedding scratch。Float32 GPU 四阶段 strict gate 通过。256-token HF Float32 oracle 上，Float32 CUDA teacher-forced 为 256/256；BF16 自由生成的 128/256 在 step 70 分叉。position `107 / 203 / 331` 的最后一步 GPU allocation 是 `0` bytes | 稳态一步 CPU 分配是 `0` bytes。采样到的第一次 decode CPU 和 GPU 都是 `0` bytes，warmup 的第一次构建仍要分配。256-token prefill CPU 是 `5,657,880` bytes。strided GEMM 不逐位，也不把最终 logits 升成 Float32。Chapter 148 sampling CPU 与真实 PRO 5000 GPU 已通过，默认集成 `16,825` 项通过；Chapter 149 已完成 raw 双图 CPU/真实 GPU 验收；Chapter 151–152 接入容器视频，Chapter 157–158 完成长视频显存实测及左补齐批量生成。Chapter 159–160 增加批量静态缓存、可重放采样和 BF16 短请求参考。后续关注整图编译和视频回答质量 |
 | 具身闭环 | GridWorld 任务记忆与动作安全契约已验证。外部 MuJoCo 进程支持连续动作、视觉到达和接触推物，Chapter 156 的真实 VLM 在固定布局上完成两类任务 | 扩大仿真任务和布局覆盖，评估长回合成功率 |
 | 持续学习与生命感 | 处于愿景阶段 | 长期状态、适应、主动性与安全边界 |
-| 学习记录 | Chapter 01—156 已 Closed，Episode 06/07/08/09/11 已 Closed，Episode 10 保持 Open | Episode 10 的超长视频显存评估、batch/padding 与整图编译 |
+| 学习记录 | Chapter 01—167 已 Closed，Episode 06/07/08/09/11 已 Closed，Episode 10 保持 Open | Episode 10 的整图编译、长生成分歧与实拍双目标遮挡恢复 |

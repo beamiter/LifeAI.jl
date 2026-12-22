@@ -699,7 +699,9 @@ function _qwen3_vl_generation_media(messages)
                 target_fps = _qwen3_vl_content_value(item, :target_fps; default=2.0)
                 min_frames = _qwen3_vl_content_value(item, :min_frames; default=4)
                 max_frames = _qwen3_vl_content_value(item, :max_frames; default=32)
-                push!(media, (; kind=:video, payload=video, fps, frame_indices, target_fps, min_frames, max_frames))
+                frame_sampling = _qwen3_vl_frame_sampling(
+                    _qwen3_vl_content_value(item, :frame_sampling; default=:uniform))
+                push!(media, (; kind=:video, payload=video, fps, frame_indices, target_fps, min_frames, max_frames, frame_sampling))
             end
         end
     end
@@ -785,6 +787,7 @@ function _qwen3_vl_generation_process_media(
                 target_fps=entry.target_fps,
                 min_frames=entry.min_frames,
                 max_frames=entry.max_frames,
+                frame_sampling=entry.frame_sampling,
                 spec=video_processor_spec,
             )
             push!(pixel_blocks, item.pixel_values)
@@ -854,42 +857,20 @@ function _qwen3_vl_generation_vision_features(
     )
 end
 
-"""
-    generate_hf_qwen3_vl(vision_parameters, text_parameters, tokenizer,
-                         messages; max_new_tokens=32, ...)
+# Only merged visual tokens enter the language model. Avoid converting the
+# larger per-patch output or retaining it in the generation cache.
+function _qwen3_vl_chat_features(vision, processed, requested, text)
+    features = _qwen3_vl_generation_vision_features(vision, processed, requested)
+    features === nothing && return nothing
+    eltype(vision.patch_weight) === eltype(text.embedding) && return features
+    # The only mixed combination admitted by _qwen3_vl_check_generation_model
+    # is Float32 vision with a BF16 decoder on the same device.
+    return (; visual_embeddings=BFloat16.(features.visual_embeddings),
+            deepstack=map(feature -> BFloat16.(feature), features.deepstack))
+end
 
-Run the raw image/video Qwen3-VL chat path: exact image/video processing,
-content-list rendering, per-grid placeholder and timestamp expansion, tokenizer
-encoding, mRoPE layout, vision tower, cached multimodal prefill, and
-incremental decode. Image content must carry a local path or 3D UInt8 array in
-`image`; video content must carry a frame sequence (paths or 3D UInt8 frames)
-or a 4D UInt8 tensor in `video` (with optional `fps` and `frame_indices`).
-"""
-function generate_hf_qwen3_vl(
-    vision_parameters,
-    text_parameters,
-    tokenizer::HFQwen3Tokenizer,
-    messages;
-    max_new_tokens::Integer=32,
-    stop_token_ids=nothing,
-    tools=nothing,
-    add_vision_id::Bool=false,
-    capture_logits::Bool=false,
-    decode_errors::Symbol=:replace,
-    skip_special_tokens::Bool=true,
-    processor_spec::Qwen3VLProcessorSpec=qwen3_vl_processor_spec(),
-    video_processor_spec::Qwen3VLProcessorSpec=qwen3_vl_video_processor_spec(),
-    cache::Union{Symbol,Qwen3VLStaticKVCache}=:dynamic,
-    static_capacity=nothing,
-    capture_prefill_states::Bool=false,
-    strategy::Symbol=:greedy,
-    temperature=nothing,
-    top_k=nothing,
-    top_p=nothing,
-    rng::AbstractRNG=default_rng(),
-    sample_uniforms=nothing,
-    capture_distribution::Bool=false,
-)
+function _qwen3_vl_check_generation_model(vision_parameters, text_parameters, tokenizer;
+                                          allow_fp32_vision::Bool=false)
     tokenizer.profile === :qwen3_vl_generation || throw(ArgumentError(
         "generate_hf_qwen3_vl requires a Qwen3-VL tokenizer",
     ))
@@ -898,30 +879,24 @@ function generate_hf_qwen3_vl(
             "Qwen3-VL vision output width does not match text hidden size",
         ))
     vision_dtype = eltype(vision_parameters.patch_weight)
-    vision_dtype == eltype(text_parameters.embedding) || throw(ArgumentError(
-        "Qwen3-VL vision and text parameter dtypes must match",
+    text_dtype = eltype(text_parameters.embedding)
+    mixed = allow_fp32_vision && vision_dtype === Float32 && text_dtype === BFloat16
+    (vision_dtype === text_dtype || mixed) || throw(ArgumentError(
+        "Qwen3-VL vision and text parameter dtypes must match unless Float32 vision " *
+        "and BF16 text are explicitly enabled with allow_fp32_vision=true",
     ))
     get_device(vision_parameters.patch_weight) ==
         get_device(text_parameters.embedding) || throw(ArgumentError(
             "Qwen3-VL vision and text parameters must reside on the same device",
         ))
+    return nothing
+end
 
-    resolved_stops = stop_token_ids === nothing ?
-        tokenizer.eos_ids : stop_token_ids
-    preflight = _qwen3_vl_generation_preflight(
-        text_parameters,
-        resolved_stops,
-        max_new_tokens,
-        cache,
-        static_capacity,
-        decode_errors,
-    )
-    requested = preflight.max_new_tokens
-    sampling = _qwen3_vl_generation_sampling(
-        text_parameters.spec.vocab_size, requested;
-        strategy, temperature, top_k, top_p, sample_uniforms, capture_distribution,
-    )
-
+function _qwen3_vl_prepare_chat(
+    text_parameters, tokenizer, messages, requested;
+    processor_spec, video_processor_spec, tools, add_vision_id,
+    cache=:dynamic, static_capacity=nothing,
+)
     message_list = collect(Any, messages)
     media = _qwen3_vl_generation_media(message_list)
     processed = _qwen3_vl_generation_process_media(
@@ -958,7 +933,7 @@ function generate_hf_qwen3_vl(
         text_parameters,
         prompt_ids,
         requested,
-        preflight.static_capacity,
+        static_capacity,
     )
     _qwen3_vl_generation_existing_capacity(cache, required_capacity)
     rope_layout = qwen3_vl_rope_layout(
@@ -980,32 +955,11 @@ function generate_hf_qwen3_vl(
         requested,
         prompt_ids,
     )
+    return (; prompt, expanded_prompt, prompt_ids, processed, rope_layout, has_videos)
+end
 
-    vision_features = _qwen3_vl_generation_vision_features(
-        vision_parameters,
-        processed,
-        requested,
-    )
-    generated = generate_hf_qwen3_vl_tokens(
-        text_parameters,
-        prompt_ids,
-        rope_layout;
-        vision_features,
-        max_new_tokens=requested,
-        stop_token_ids=preflight.stops,
-        capture_logits,
-        cache,
-        static_capacity=preflight.static_capacity,
-        capture_prefill_states,
-        strategy=sampling.strategy,
-        temperature=sampling.temperature,
-        top_k=sampling.top_k,
-        top_p=sampling.top_p,
-        rng,
-        sample_uniforms=sampling.uniforms,
-        capture_distribution,
-        allow_video=has_videos,
-    )
+function _qwen3_vl_finish_chat(tokenizer, request, generated, decode_errors, skip_special_tokens)
+    (; prompt, expanded_prompt, processed, rope_layout) = request
     completion = decode(
         tokenizer,
         generated.generated_ids;
@@ -1035,4 +989,191 @@ function generate_hf_qwen3_vl(
         video_timestamps=processed.video_timestamps,
         rope_layout,
     ))
+end
+
+"""
+    generate_hf_qwen3_vl(vision_parameters, text_parameters, tokenizer,
+                         messages; max_new_tokens=32, ...)
+
+Run the raw image/video Qwen3-VL chat path: exact image/video processing,
+content-list rendering, per-grid placeholder and timestamp expansion, tokenizer
+encoding, mRoPE layout, vision tower, cached multimodal prefill, and
+incremental decode. Image content must carry a local path or 3D UInt8 array in
+`image`; video content must carry a frame sequence (paths or 3D UInt8 frames),
+a 4D UInt8 tensor (with optional `fps` and `frame_indices`), a decoded video,
+or a local container path in `video`.
+
+Pass `allow_fp32_vision=true` to use a Float32 vision tower with a BF16
+decoder. The main and DeepStack features are cast after visual merging.
+The model weights must already be loaded with the desired dtypes.
+"""
+function generate_hf_qwen3_vl(
+    vision_parameters,
+    text_parameters,
+    tokenizer::HFQwen3Tokenizer,
+    messages;
+    max_new_tokens::Integer=32,
+    stop_token_ids=nothing,
+    tools=nothing,
+    add_vision_id::Bool=false,
+    allow_fp32_vision::Bool=false,
+    capture_logits::Bool=false,
+    decode_errors::Symbol=:replace,
+    skip_special_tokens::Bool=true,
+    processor_spec::Qwen3VLProcessorSpec=qwen3_vl_processor_spec(),
+    video_processor_spec::Qwen3VLProcessorSpec=qwen3_vl_video_processor_spec(),
+    cache::Union{Symbol,Qwen3VLStaticKVCache}=:dynamic,
+    static_capacity=nothing,
+    capture_prefill_states::Bool=false,
+    strategy::Symbol=:greedy,
+    temperature=nothing,
+    top_k=nothing,
+    top_p=nothing,
+    rng::AbstractRNG=default_rng(),
+    sample_uniforms=nothing,
+    capture_distribution::Bool=false,
+)
+    _qwen3_vl_check_generation_model(vision_parameters, text_parameters, tokenizer; allow_fp32_vision)
+    resolved_stops = stop_token_ids === nothing ?
+        tokenizer.eos_ids : stop_token_ids
+    preflight = _qwen3_vl_generation_preflight(
+        text_parameters,
+        resolved_stops,
+        max_new_tokens,
+        cache,
+        static_capacity,
+        decode_errors,
+    )
+    requested = preflight.max_new_tokens
+    sampling = _qwen3_vl_generation_sampling(
+        text_parameters.spec.vocab_size, requested;
+        strategy, temperature, top_k, top_p, sample_uniforms, capture_distribution,
+    )
+
+    request = _qwen3_vl_prepare_chat(
+        text_parameters, tokenizer, messages, requested;
+        processor_spec, video_processor_spec, tools, add_vision_id,
+        cache, static_capacity=preflight.static_capacity,
+    )
+    (; prompt_ids, rope_layout, processed, has_videos) = request
+    vision_features = _qwen3_vl_chat_features(
+        vision_parameters, processed, requested, text_parameters,
+    )
+    generated = generate_hf_qwen3_vl_tokens(
+        text_parameters,
+        prompt_ids,
+        rope_layout;
+        vision_features,
+        max_new_tokens=requested,
+        stop_token_ids=preflight.stops,
+        capture_logits,
+        cache,
+        static_capacity=preflight.static_capacity,
+        capture_prefill_states,
+        strategy=sampling.strategy,
+        temperature=sampling.temperature,
+        top_k=sampling.top_k,
+        top_p=sampling.top_p,
+        rng,
+        sample_uniforms=sampling.uniforms,
+        capture_distribution,
+        allow_video=has_videos,
+    )
+    return _qwen3_vl_finish_chat(tokenizer, request, generated, decode_errors, skip_special_tokens)
+end
+
+"""
+    generate_hf_qwen3_vl_batch(vision_parameters, text_parameters, tokenizer,
+                               conversations; max_new_tokens=32, max_prefill_tokens=2048, ...)
+
+Greedy or sampled Qwen3-VL generation for a vector of independent image/video chats. Each
+element is a message list accepted by `generate_hf_qwen3_vl`. Process all media
+in one vision pass. Left-pad the decoder inputs to the longest expanded prompt
+and use a dynamic or static batch cache. The per-prompt prefill limit applies to the
+padded width. Attention storage also scales with the number of conversations.
+
+The returned `results` are in input order, with unpadded prompt IDs, completions
+and individual stop reasons. `attention_mask` has shape (prompt width, batch).
+All token IDs, including the masked filler `pad_token_id`, are one-based.
+Pass `cache=:static` or a reusable `Qwen3VLBatchStaticKVCache` for bounded K/V
+storage. Use `strategy=:sample` with optional temperature, top-k and top-p.
+As for a single chat, `allow_fp32_vision=true` permits a Float32 vision tower
+and BF16 text decoder, with conversion only after visual merging.
+For reproducible draws, pass `sample_uniforms[step, column]` as described in
+[`generate_hf_qwen3_vl_batch_tokens`](@ref).
+"""
+function generate_hf_qwen3_vl_batch(
+    vision_parameters, text_parameters, tokenizer::HFQwen3Tokenizer,
+    conversations::AbstractVector;
+    max_new_tokens::Integer=32,
+    max_prefill_tokens::Integer=2048,
+    pad_token_id::Integer=1,
+    stop_token_ids=nothing,
+    cache=:dynamic,
+    static_capacity=nothing,
+    strategy::Symbol=:greedy,
+    temperature=nothing,
+    top_k=nothing,
+    top_p=nothing,
+    rng::AbstractRNG=default_rng(),
+    sample_uniforms=nothing,
+    capture_distribution::Bool=false,
+    tools=nothing,
+    add_vision_id::Bool=false,
+    allow_fp32_vision::Bool=false,
+    capture_logits::Bool=false,
+    decode_errors::Symbol=:replace,
+    skip_special_tokens::Bool=true,
+    processor_spec::Qwen3VLProcessorSpec=qwen3_vl_processor_spec(),
+    video_processor_spec::Qwen3VLProcessorSpec=qwen3_vl_video_processor_spec(),
+)
+    isempty(conversations) && throw(ArgumentError("Qwen3-VL requires at least one chat"))
+    Base.require_one_based_indexing(conversations)
+    _qwen3_vl_check_generation_model(vision_parameters, text_parameters, tokenizer; allow_fp32_vision)
+    decode_errors in (:strict, :replace) || throw(ArgumentError(
+        "decode_errors must be :strict or :replace"))
+    options = _qwen3_vl_batch_options(text_parameters, length(conversations),
+        max_new_tokens, max_prefill_tokens, pad_token_id,
+        stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids,
+        cache, static_capacity, strategy, temperature, top_k, top_p, sample_uniforms,
+        capture_distribution)
+    (; requested, limit) = options
+    prompts = map(conversations) do messages
+        item = _qwen3_vl_prepare_chat(
+            text_parameters, tokenizer, messages, requested;
+            processor_spec, video_processor_spec, tools, add_vision_id,
+            static_capacity=options.capacity,
+        )
+        length(item.prompt_ids) <= limit || throw(ArgumentError("batch prefill exceeds max_prefill_tokens"))
+        item
+    end
+
+    # Input grids, merged patches and DeepStack features all follow chat order.
+    # Split only at complete chat boundaries, including mixed image/video chats.
+    features = if requested > 0
+        combined = (;
+            pixel_values=reduce(hcat, [p.processed.pixel_values for p in prompts]),
+            grid_thw=reduce(hcat, [p.processed.grid_thw for p in prompts]),
+        )
+        _qwen3_vl_chat_features(vision_parameters, combined, requested, text_parameters)
+    end
+    offset = 0
+    requests = map(prompts) do p
+        n = count(p.rope_layout.visual_mask)
+        cols = (offset + 1):(offset + n)
+        offset += n
+        vision_features = if features !== nothing
+            (; visual_embeddings=features.visual_embeddings[:, cols],
+                deepstack=map(f -> f[:, cols], features.deepstack))
+        end
+        (; input_ids=p.prompt_ids, p.rope_layout, vision_features, allow_video=p.has_videos)
+    end
+    if features !== nothing && offset != size(features.visual_embeddings, 2)
+        throw(DimensionMismatch("Qwen3-VL batch visual count does not match the merged features"))
+    end
+    batch = _qwen3_vl_run_batch(text_parameters, requests, options, rng, capture_logits)
+    results = map(prompts, batch.results) do p, result
+        _qwen3_vl_finish_chat(tokenizer, p, result, decode_errors, skip_special_tokens)
+    end
+    return merge(batch, (; results))
 end

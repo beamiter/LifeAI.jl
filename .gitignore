@@ -189,3 +189,35 @@ benchmark_results/qwen3_vl_multi_image/*
 
 # MuJoCo simulator warnings
 /MUJOCO_LOG.TXT
+
+# Qwen3-VL on DSW. Keep the large logits and generated media outside Git.
+!benchmark_results/qwen3_vl_long_video/
+benchmark_results/qwen3_vl_long_video/*
+!benchmark_results/qwen3_vl_long_video/summary.json
+!benchmark_results/qwen3_vl_batch/
+benchmark_results/qwen3_vl_batch/*
+!benchmark_results/qwen3_vl_batch/summary.json
+!benchmark_results/qwen3_vl_batch_static/
+benchmark_results/qwen3_vl_batch_static/*
+!benchmark_results/qwen3_vl_batch_static/summary.json
+!benchmark_results/qwen3_vl_bf16_long/
+benchmark_results/qwen3_vl_bf16_long/*
+!benchmark_results/qwen3_vl_bf16_long/summary.json
+!benchmark_results/qwen3_vl_frame_pairs/
+benchmark_results/qwen3_vl_frame_pairs/*
+!benchmark_results/qwen3_vl_frame_pairs/summary.json
+!benchmark_results/qwen3_vl_motion/
+benchmark_results/qwen3_vl_motion/*
+!benchmark_results/qwen3_vl_motion/summary.json
+!benchmark_results/qwen3_vl_precision/
+benchmark_results/qwen3_vl_precision/*
+!benchmark_results/qwen3_vl_precision/summary.json
+!benchmark_results/qwen3_vl_multi_motion/
+benchmark_results/qwen3_vl_multi_motion/*
+!benchmark_results/qwen3_vl_multi_motion/summary.json
+!benchmark_results/qwen3_vl_occlusion/
+benchmark_results/qwen3_vl_occlusion/*
+!benchmark_results/qwen3_vl_occlusion/summary.json
+!benchmark_results/qwen3_vl_real_video/
+benchmark_results/qwen3_vl_real_video/*
+!benchmark_results/qwen3_vl_real_video/summary.json

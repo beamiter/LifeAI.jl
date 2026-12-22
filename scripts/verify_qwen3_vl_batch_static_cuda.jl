@@ -1,0 +1,176 @@
+#!/usr/bin/env julia
+# Chapters 159–160. Reuse Chapter 158 inputs, checkpoint checks and CUDA loader.
+include(joinpath(@__DIR__, "verify_qwen3_vl_batch_cuda.jl"))
+using Random: MersenneTwister
+
+function run_batch_case(m, chats, cache, steps; capture_logits=true, stop_token_ids=Int[], kwargs...)
+    generate_hf_qwen3_vl_batch(m.vision, m.text, m.tokenizer, chats;
+        cache, max_new_tokens=steps, capture_logits, stop_token_ids,
+        processor_spec=m.processor_spec, video_processor_spec=m.video_processor_spec, kwargs...)
+end
+
+# Reconstruct the top-k / nucleus support independently. Rank by score then
+# token ID, and perform inverse CDF sampling in vocabulary order.
+function check_sample(step, draw)
+    values = step.logits ./ step.temperature
+    ranked = sortperm(values; rev=true, alg=Base.Sort.MergeSort)[1:step.top_k]
+    mass = exp.(Float64.(values[ranked]) .- maximum(values))
+    cutoff = findfirst(>=(Float64(step.top_p) * sum(mass)), cumsum(mass))
+    ids = sort(ranked[1:cutoff])
+    prob = exp.(Float64.(values[ids]) .- maximum(values))
+    prob ./= sum(prob)
+    dist = step.distribution
+    ids == dist.token_ids && values[ids] == dist.logits || error("filter mismatch")
+    isapprox(prob, dist.probabilities; rtol=2e-6, atol=2e-7) || error("probability mismatch")
+    selected = findfirst(>(draw), cumsum(prob))
+    step.sample_uniform === draw && ids[selected] == step.token_id || error("draw mismatch")
+    step.sampled_probability == dist.probabilities[selected] || error("trace mismatch")
+    return maximum(abs, prob .- dist.probabilities)
+end
+
+function batch_signature(batch)
+    for (col, result) in enumerate(batch.results)
+        count(batch.cache_mask[:, col]) == length(result.prompt_ids) + length(result.generated_ids) - 1 ||
+            error("invalid key mask")
+    end
+    all(size(t)[3:4] == size(batch.cache_mask)
+        for layer in batch.cache_layers for t in (layer.keys, layer.values)) ||
+        error("invalid logical KV prefix")
+    # Include padded and finished positions as well as live keys and values.
+    kv = array_digest(t for l in batch.cache_layers for t in (l.keys, l.values))
+    logits = [array_digest(s.logits for s in r.trace) for r in batch.results]
+    return (; logits, kv, ids=[r.generated_ids .- 1 for r in batch.results],
+        lengths=batch.prompt_lengths, position=size(batch.cache_mask, 1))
+end
+
+function compare_case(model, chats, shared, name, steps; kwargs...)
+    dynamic = run_batch_case(model, chats, :dynamic, steps; kwargs...)
+    signature = batch_signature(dynamic)
+    for cache in (:static, shared)
+        result = run_batch_case(model, chats, cache, steps; kwargs...)
+        result.cache_mask == dynamic.cache_mask || error("$name: different cache masks")
+        result.attention_mask == dynamic.attention_mask || error("$name: different prompt masks")
+        for (r, d) in zip(result.results, dynamic.results)
+            r.prompt_ids == d.prompt_ids && r.generated_ids == d.generated_ids &&
+                r.stop_reason == d.stop_reason && r.completion == d.completion &&
+                isequal(r.trace, d.trace) || error("$name: different output or trace")
+        end
+        batch_signature(result) == signature || error("$name: logits or KV bits differ")
+        result.cache.position == signature.position || error("wrong cache position")
+        result.cache.active_batch_size == length(chats) || error("wrong active column count")
+        if cache === :static
+            result.cache.capacity == maximum(signature.lengths) + steps - 1 ||
+                error("unexpected inferred capacity")
+        else
+            result.cache === shared || error("cache replaced")
+        end
+    end
+    @info "Matched dynamic, fresh and reused" name signature.position
+    flush(stderr)
+    return signature, dynamic.results
+end
+
+function measured_case(model, chats, cache, expected)
+    GC.gc(true)
+    CUDA.synchronize()
+    timed = CUDA.@timed run_batch_case(model, chats, cache, 32; capture_logits=false)
+    [r.generated_ids .- 1 for r in timed.value.results] == expected || error("timed IDs changed")
+    return (; seconds=timed.time, gpu_bytes=timed.gpu_bytes)
+end
+
+function check_batch_storage(model, previous)
+    chats = batch_chats()
+    cache = init_qwen3_vl_batch_static_kv_cache(model.text; capacity=157, batch_size=3)
+    storage = kv_tensors(cache)
+    ptrs = pointer.(storage)
+    length(unique(ptrs)) == 56 || error("aliased K/V storage")
+    function check_storage()
+        all(kv_tensors(cache) .=== storage) && pointer.(kv_tensors(cache)) == ptrs ||
+            error("KV storage changed")
+    end
+    greedy, rows = compare_case(model, chats, cache, "greedy", 8)
+    for (i, row) in enumerate(previous["results"])
+        greedy.logits[i] == row["logits_sha256"] && greedy.ids[i] == row["generated_ids"] ||
+            error("Chapter 158 trace changed at row $i")
+    end
+    check_storage()
+    small, _ = compare_case(model, chats[2:3], cache, "two rows", 4)
+    check_storage()
+    one, _ = compare_case(model, chats[2:2], cache, "one row", 6)
+    check_storage()
+    early, _ = compare_case(model, chats, cache, "early EOS", 8;
+        stop_token_ids=[rows[1].generated_ids[1]])
+    length.(early.ids) == [1, 8, 8] && early.ids[2:3] == greedy.ids[2:3] ||
+        error("early stop changed another row")
+    check_storage()
+    draws = rand(MersenneTwister(160), Float64, 8, 3)
+    sampled, sr = compare_case(model, chats, cache, "sampling", 8; strategy=:sample,
+        temperature=0.85f0, top_k=32, top_p=0.92f0, capture_distribution=true, sample_uniforms=draws)
+    check_storage()
+    errors = [check_sample(sr[b].trace[s], draws[s,b]) for s in 1:8, b in 1:3]
+    sampled.ids != greedy.ids || error("sampled fixture did not exercise a different path")
+    long, _ = compare_case(model, chats, cache, "exact capacity", 32)
+    check_storage()
+    long.position == cache.capacity || error("expected a full cache")
+    for steps in (33, 8)
+        try
+            if steps == 33
+                run_batch_case(model, chats, cache, steps)
+            else
+                run_batch_case(model, chats, cache, steps; strategy=:sample,
+                    sample_uniforms=fill(NaN, 8, 3))
+            end
+            error("expected preflight rejection")
+        catch err
+            err isa ArgumentError || rethrow()
+        end
+        cache.position == 157 && cache.active_batch_size == 3 &&
+            array_digest(storage) == long.kv || error("rejection modified the previous request")
+    end
+    # Warm up the no-trace calls. Exclude GC and initial cache allocation.
+    for mode in (:dynamic, cache)
+        measured_case(model, chats, mode, long.ids)
+    end
+    pairs = map(1:4) do i
+        a, b = isodd(i) ? (:dynamic, cache) : (cache, :dynamic)
+        x = measured_case(model, chats, a, long.ids)
+        y = measured_case(model, chats, b, long.ids)
+        isodd(i) ? (; dynamic=x, reused=y) : (; dynamic=y, reused=x)
+    end
+    check_storage()
+    reset_qwen3_vl_static_kv_cache!(cache; clear=true)
+    all(a -> all(iszero, a), storage) && isempty(cache) || error("clear failed")
+    check_storage()
+    return (; greedy, small, one, early, sampled, long,
+        sample_uniforms_by_row=[draws[:,b] for b in axes(draws, 2)],
+        sample_probability_max_abs=maximum(errors), sampled_decisions=length(errors),
+        exact_traces_and_kv=true, capacity=cache.capacity, kv_buffers=length(ptrs),
+        storage_bytes=sum(sizeof, storage), reset_clear=true, rejection_preserved_cache=true,
+        pairs)
+end
+
+function static_batch_main(args)
+    length(args) == 3 || error("usage: MODEL_DIR OUTPUT_DIR float32|bfloat16")
+    dir, out, label = args
+    dtype = Dict("float32"=>Float32, "bfloat16"=>BFloat16)[label]
+    CUDA.functional() || error("CUDA is required")
+    CUDA.allowscalar(false)
+    for (file, expected) in _STATIC_EXPECTED_ASSET_SHA256
+        _static_file_sha256(joinpath(dir, file)) == expected || error("unexpected $file")
+    end
+    history = joinpath(@__DIR__, "..", "benchmark_results", "qwen3_vl_batch", "summary.json")
+    previous = only(filter(r -> r["dtype"] == label, JSON3.read(read(history, String))["cuda"]))
+    model = load_vl(dir, dtype)
+    summary = check_batch_storage(model, previous)
+    mkpath(out)
+    open(joinpath(out, "$label.json"), "w") do io
+        JSON3.pretty(io, (; device=CUDA.name(CUDA.device()), julia=string(VERSION),
+            cuda=string(pkgversion(CUDA)), dtype=label, token_id_base=0,
+            verifier_sha256=_static_file_sha256(@__FILE__),
+            chapter158_sha256=_static_file_sha256(history),
+            model_sha256=_STATIC_EXPECTED_ASSET_SHA256["model.safetensors"], summary...))
+        println(io)
+    end
+end
+
+abspath(PROGRAM_FILE) == abspath(@__FILE__) && static_batch_main(ARGS)

@@ -1,0 +1,297 @@
+# Treat a (sequence, batch) visual mask in column-major order as one long
+# sequence for scatter only. This preserves the order of images within chats.
+function _qwen3_vl_batch_visual(x, features, mask, layer)
+    flat = reshape(x, size(x, 1), :, 1)
+    if layer == 0
+        values = reduce(hcat, [f.visual_embeddings for f in features])
+        flat = _qwen3_vl_replace_visual_embeddings(flat, values, mask)
+    else
+        values = reduce(hcat, [f.deepstack[layer] for f in features])
+        flat = _qwen3_vl_add_deepstack(flat, values, mask)
+    end
+    return reshape(flat, size(x))
+end
+
+function _qwen3_vl_batch_mask(reference, valid, sequence)
+    keys, batch = size(valid)
+    T = eltype(reference)
+    blocked = T === BFloat16 ? _BF16_MASK_MIN : -floatmax(Float32)
+    mask = zeros(T, sequence, keys, batch)
+    for b in 1:batch, k in 1:keys, q in 1:sequence
+        pos = keys - sequence + q
+        # Give inactive queries a finite diagonal. No live query can
+        # attend to a padding key or to a finished sequence's filler.
+        if valid[pos, b] ? (!valid[k, b] || k > pos) : k != pos
+            mask[q, k, b] = blocked
+        end
+    end
+    return _bf16a_device_mover(reference)(mask)
+end
+
+"""
+    init_qwen3_vl_batch_static_kv_cache(parameters; capacity, batch_size)
+
+Reserve `batch_size` columns of `capacity` tokens each on the embedding device.
+Pass this object as `cache` to either batch generator. It can be reused for
+smaller batches. A successful generation starts a new logical prefix. Results
+borrow K/V storage until the next use or reset. Use one cache per active call.
+"""
+function init_qwen3_vl_batch_static_kv_cache(parameters; capacity::Integer, batch_size::Integer)
+    width = _qwen3_vl_positive_host_int(capacity, "capacity")
+    batch = _qwen3_vl_positive_host_int(batch_size, "batch_size")
+    layers = _qwen3_vl_allocate_static_layers(parameters, width, batch)
+    return Qwen3VLBatchStaticKVCache(layers, width, batch)
+end
+
+"""Fixed batch K/V storage. `position` counts physical positions including left padding."""
+mutable struct Qwen3VLBatchStaticKVCache{L}
+    const layers::L
+    const capacity::Int
+    const batch_size::Int
+    position::Int
+    active_batch_size::Int
+
+    function Qwen3VLBatchStaticKVCache(layers::Tuple, capacity::Int, batch_size::Int)
+        _validate_qwen3_vl_static_cache_layers(layers, batch_size, capacity)
+        return new{typeof(layers)}(layers, capacity, batch_size, 0, 0)
+    end
+end
+
+Base.length(cache::Qwen3VLBatchStaticKVCache) = cache.position
+Base.isempty(cache::Qwen3VLBatchStaticKVCache) = iszero(cache.position)
+
+function reset_qwen3_vl_static_kv_cache!(cache::Qwen3VLBatchStaticKVCache; clear::Bool=false)
+    if clear
+        for layer in cache.layers
+            fill!(layer.keys, zero(eltype(layer.keys)))
+            fill!(layer.values, zero(eltype(layer.values)))
+        end
+    end
+    cache.position = 0
+    cache.active_batch_size = 0
+    return cache
+end
+
+function _qwen3_vl_batch_capacity(parameters, cache, static_capacity, batch)
+    if cache isa Qwen3VLBatchStaticKVCache
+        static_capacity === nothing || throw(ArgumentError(
+            "static_capacity cannot be combined with an existing batch cache"))
+        batch <= cache.batch_size || throw(ArgumentError("batch exceeds cache column count"))
+        dimensions = _qwen3_vl_static_cache_dimensions(parameters.spec)
+        length(cache.layers) == dimensions.num_layers ||
+            throw(DimensionMismatch("batch cache layer count does not match the decoder"))
+        _validate_qwen3_vl_static_cache_layers(cache.layers, cache.batch_size, cache.capacity)
+        _qwen3_vl_check_static_storage(parameters, dimensions, cache)
+        capacity = cache.capacity
+    elseif cache === :static
+        static_capacity === nothing && return nothing
+        capacity = _qwen3_vl_positive_host_int(static_capacity, "static_capacity")
+    elseif cache === :dynamic
+        static_capacity === nothing || throw(ArgumentError("static_capacity requires cache=:static"))
+        return nothing
+    else
+        throw(ArgumentError("cache must be :dynamic, :static, or a Qwen3VLBatchStaticKVCache"))
+    end
+    capacity <= parameters.spec.max_position_embeddings ||
+        throw(ArgumentError("batch cache capacity exceeds the decoder context"))
+    return capacity
+end
+
+function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_tokens,
+    pad_token_id, stop_token_ids, cache, static_capacity, strategy, temperature, top_k,
+    top_p, sample_uniforms, capture_distribution)
+    spec = _qwen3_vl_cache_spec(parameters)
+    requested = _strict_host_int(max_new_tokens, "max_new_tokens")
+    requested >= 0 || throw(ArgumentError("max_new_tokens must be non-negative"))
+    limit = _qwen3_vl_positive_host_int(max_prefill_tokens, "max_prefill_tokens")
+    pad = _qwen3_vl_positive_host_int(pad_token_id, "pad_token_id")
+    pad <= spec.vocab_size || throw(ArgumentError("pad token outside vocabulary"))
+    size(parameters.embedding) == (spec.hidden_size, spec.vocab_size) ||
+        throw(DimensionMismatch("Qwen3-VL embedding does not match the decoder"))
+    length(parameters.blocks) == spec.num_hidden_layers ||
+        throw(DimensionMismatch("Qwen3-VL decoder parameter layer count is invalid"))
+    stops = _qwen3_vl_generation_stop_ids(parameters, stop_token_ids)
+    capacity = _qwen3_vl_batch_capacity(parameters, cache, static_capacity, batch)
+    if sample_uniforms !== nothing
+        sample_uniforms isa AbstractMatrix && size(sample_uniforms) == (requested, batch) ||
+            throw(ArgumentError("sample_uniforms must have shape (max_new_tokens, batch_size)"))
+    end
+    sampling = _qwen3_vl_generation_sampling(spec.vocab_size, requested;
+        strategy, temperature, top_k, top_p, capture_distribution,
+        sample_uniforms=sample_uniforms === nothing ? nothing : vec(sample_uniforms))
+    draws = sampling.uniforms === nothing ? nothing : reshape(sampling.uniforms, requested, batch)
+    return (; requested, limit, pad, stops, cache, capacity, sampling, draws, capture_distribution)
+end
+
+# Project only the active batch columns. No K/V payload is copied here.
+function _qwen3_vl_batch_layers(cache, batch)
+    batch == cache.batch_size && return cache.layers
+    return map(cache.layers) do layer
+        Qwen3VLStaticLayerKVCache(view(layer.keys, :, :, :, 1:batch),
+                                 view(layer.values, :, :, :, 1:batch))
+    end
+end
+
+"""
+    generate_hf_qwen3_vl_batch_tokens(parameters, requests; max_new_tokens=32,
+        stop_token_ids=nothing, capture_logits=false, pad_token_id=1,
+        max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
+        strategy=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
+        rng=default_rng(), sample_uniforms=nothing, capture_distribution=false)
+
+Each named tuple contains unpadded `input_ids` and `rope_layout`, optionally
+`vision_features` and `allow_video`. Token IDs are one-based. The padded prompt
+and up to `max_new_tokens - 1` decode positions must fit each cache column.
+Use `cache=:static` to allocate once, or pass a `Qwen3VLBatchStaticKVCache`.
+The returned `cache_layers` cover only the current physical prefix and borrow
+static storage. `cache_mask` excludes padding and inactive positions.
+
+For `strategy=:sample`, supply a (steps, batch) matrix of draws in [0,1) for
+replay. Otherwise each step draws one value per column in input order, even
+for finished columns, so early stopping cannot change another row's draws.
+"""
+function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
+    max_new_tokens::Integer=32, stop_token_ids=nothing, capture_logits::Bool=false,
+    pad_token_id=1, max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
+    strategy::Symbol=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
+    rng::AbstractRNG=default_rng(), sample_uniforms=nothing, capture_distribution::Bool=false)
+    isempty(requests) && throw(ArgumentError("batch must contain at least one request"))
+    Base.require_one_based_indexing(requests)
+    options = _qwen3_vl_batch_options(parameters, length(requests), max_new_tokens,
+        max_prefill_tokens, pad_token_id, stop_token_ids, cache, static_capacity, strategy,
+        temperature, top_k, top_p, sample_uniforms, capture_distribution)
+    return _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
+end
+
+function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
+    (; requested, limit, pad, stops, cache, capacity, sampling, draws, capture_distribution) = options
+    spec = parameters.spec
+    prompts = Matrix{Int}[]
+    features = Any[]
+    for request in requests
+        request isa NamedTuple && haskey(request, :input_ids) && haskey(request, :rope_layout) ||
+            throw(ArgumentError("each batch request must contain input_ids and rope_layout"))
+        ids = _qwen3_vl_token_matrix(request.input_ids)
+        layout = request.rope_layout
+        layout isa Qwen3VLRopeLayout || throw(ArgumentError("invalid rope_layout"))
+        all(layout.attention_mask) || throw(ArgumentError("batch requests must contain unpadded prompts"))
+        feature = get(request, :vision_features, nothing)
+        _qwen3_vl_generation_prompt_contract(parameters, ids, layout, feature, requested;
+            allow_video=get(request, :allow_video, false))
+        push!(prompts, ids)
+        feature === nothing || push!(features, feature)
+    end
+    lengths = [size(ids, 1) for ids in prompts]
+    width, batch = maximum(lengths), length(requests)
+    width <= limit || throw(ArgumentError("batch prefill exceeds max_prefill_tokens"))
+    required = _qwen3_vl_generation_limits(spec, width, requested)
+    capacity === nothing || required <= capacity ||
+        throw(ArgumentError("batch static cache is smaller than the processed generation context"))
+    tokens = fill(pad, width, batch)
+    valid = falses(width, batch)
+    positions = zeros(Int, 3, width, batch)
+    visual = falses(width, batch)
+    for b in 1:batch
+        offset = width - lengths[b]
+        tokens[(offset + 1):end, b] .= vec(prompts[b])
+        valid[(offset + 1):end, b] .= true
+        positions[:, (offset + 1):end, b] .= requests[b].rope_layout.position_ids[:, :, 1]
+        visual[(offset + 1):end, b] .= requests[b].rope_layout.visual_mask[:, 1]
+    end
+    flat_mask = reshape(visual, :, 1)
+    original_mask = valid
+    generated = [Int[] for _ in 1:batch]
+    traces = [NamedTuple[] for _ in 1:batch]
+    reasons = fill(:length, batch)
+    active = trues(batch)
+    # Delay logical reset until the entire new request has passed preflight.
+    # On an execution failure a partly written prefix must never appear valid.
+    static = if cache === :static
+        init_qwen3_vl_batch_static_kv_cache(parameters;
+            capacity=something(capacity, required), batch_size=batch)
+    elseif cache isa Qwen3VLBatchStaticKVCache
+        cache
+    end
+    if static === nothing || requested == 0
+        caches = LayerKVCache[LayerKVCache() for _ in 1:spec.num_hidden_layers]
+    else
+        caches = _qwen3_vl_batch_layers(static, batch)
+    end
+    static === nothing || reset_qwen3_vl_static_kv_cache!(static)
+    position = 0
+    host = cpu_device()
+    for step in 1:requested
+        sequence = size(tokens, 1)
+        x = reshape(gather(parameters.embedding, tokens), spec.hidden_size, sequence, batch)
+        if step == 1 && !isempty(features)
+            x = _qwen3_vl_batch_visual(x, features, flat_mask, 0)
+        end
+        cosines, sines = _qwen3_vl_text_mrope(spec, parameters.embedding, positions)
+        device_mask = _qwen3_vl_batch_mask(parameters.embedding, valid, sequence)
+        for layer in 1:spec.num_hidden_layers
+            if static === nothing
+                x, caches[layer] = _qwen3_vl_cache_block(spec, parameters.blocks[layer], x,
+                    cosines, sines, device_mask, caches[layer])
+            else
+                x, _ = _qwen3_vl_static_cache_block!(spec, parameters.blocks[layer], x,
+                    cosines, sines, device_mask, caches[layer], position + 1)
+            end
+            if step == 1 && layer <= 3 && !isempty(features)
+                x = _qwen3_vl_batch_visual(x, features, flat_mask, layer)
+            end
+        end
+        position += sequence
+        hidden = _qwen3_vl_text_rmsnorm(x[:, end:end, :], parameters.final_norm, spec.rms_norm_eps)
+        logits = host(_qwen3_vl_project_tied(parameters.embedding, hidden))
+        next_tokens = fill(pad, 1, batch)
+        for b in 1:batch
+            # Keep step-major RNG order fixed when a neighbor reaches EOS.
+            uniform = if sampling.strategy === :sample
+                draws === nothing ? rand(rng, Float32) : draws[step, b]
+            end
+            active[b] || continue
+            column = view(logits, :, :, b:b)
+            token, trace = if sampling.strategy === :greedy
+                _hf_greedy_choice(column, identity, capture_logits)
+            else
+                _hf_sample_choice(column, identity, rng;
+                    temperature=sampling.temperature, top_k=sampling.top_k,
+                    top_p=sampling.top_p, sample_uniform=uniform,
+                    capture_logits, capture_distribution)
+            end
+            push!(generated[b], token)
+            push!(traces[b], merge((; step), trace))
+            next_tokens[1, b] = token
+            if token in stops
+                active[b] = false
+                reasons[b] = :eos
+            end
+        end
+        (step == requested || !any(active)) && break
+        tokens = next_tokens
+        valid = vcat(valid, reshape(copy(active), 1, batch))
+        positions = zeros(Int, 3, 1, batch)
+        for b in 1:batch
+            positions[:, 1, b] .= lengths[b] + step - 1 + only(requests[b].rope_layout.rope_deltas)
+        end
+    end
+    results = map(1:batch) do b
+        prompt_ids = vec(copy(prompts[b]))
+        (; prompt_ids, generated_ids=generated[b], token_ids=vcat(prompt_ids, generated[b]),
+            stop_reason=reasons[b], strategy=sampling.strategy, trace=Tuple(traces[b]))
+    end
+    layers = if static === nothing || position == 0
+        Tuple(caches)
+    else
+        prefix = map(caches) do layer
+            LayerKVCache(view(layer.keys, :, :, 1:position, :),
+                         view(layer.values, :, :, 1:position, :))
+        end
+        static.position = position
+        static.active_batch_size = batch
+        prefix
+    end
+    return (; results, attention_mask=original_mask, prompt_lengths=lengths,
+        cache_layers=layers, cache_mask=requested == 0 ? falses(0, batch) : valid,
+        batch_size=batch, cache=static, cache_mode=static === nothing ? :dynamic : :static)
+end

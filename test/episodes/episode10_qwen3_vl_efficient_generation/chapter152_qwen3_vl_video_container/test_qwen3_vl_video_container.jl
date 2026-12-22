@@ -79,6 +79,22 @@ using LifeAI
     @test decoded.height == 64 && decoded.width == 64
     @test all(f -> size(f) == (64, 64, 3), decoded.frames)
 
+    full_decode = qwen3_vl_decode_video_file(mp4_path; target_fps=4.0, min_frames=8, max_frames=8,
+        max_decoded_bytes=8 * 64 * 64 * 3)
+    @test decoded.frames == full_decode.frames[decoded.frame_indices .+ 1]
+    @test_throws ArgumentError qwen3_vl_decode_video_file(mp4_path;
+        max_decoded_bytes=8 * 64 * 64 * 3 - 1)
+    if Sys.isunix()
+        fake_probe = joinpath(tmp, "probe-estimate")
+        write(fake_probe, "#!/bin/sh\nprintf '%s' '{\"streams\":[{\"width\":64,\"height\":64,\"avg_frame_rate\":\"4/1\",\"nb_frames\":\"100\",\"duration\":\"25\"}]}'\n")
+        chmod(fake_probe, 0o755)
+        estimated = qwen3_vl_decode_video_file(mp4_path; ffprobe_path=fake_probe,
+            target_fps=2.0, min_frames=4, max_frames=8)
+        @test estimated.total_frames == 8
+        @test estimated.frame_indices == decoded.frame_indices
+        @test estimated.frames == decoded.frames
+    end
+
     # Processing directly from the MP4 path matches processing from the DecodedVideo struct.
     vspec = qwen3_vl_video_processor_spec()
     proc_path = qwen3_vl_process_video(mp4_path; target_fps=2.0, min_frames=4, max_frames=8, spec=vspec)

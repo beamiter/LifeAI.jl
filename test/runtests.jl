@@ -572,6 +572,67 @@ end
             "test_qwen3_vl_video_container.jl",
         ))
     end
+    @testset "Chapter 157 — long video frame attention" begin
+        include(chapter_test(
+            "episode10_qwen3_vl_efficient_generation",
+            "chapter157_qwen3_vl_long_video",
+            "test_qwen3_vl_frame_attention.jl",
+        ))
+    end
+    @testset "Chapter 158 — left-padded batched generation" begin
+        episode = "episode10_qwen3_vl_efficient_generation"
+        chapter = "chapter158_qwen3_vl_batch"
+        include(chapter_test(episode, chapter, "test_qwen3_vl_batch.jl"))
+        include(chapter_test(episode, chapter, "test_qwen3_vl_batch_chat.jl"))
+    end
+    @testset "Chapter 159 — bounded batch KV storage" begin
+        include(chapter_test(
+            "episode10_qwen3_vl_efficient_generation",
+            "chapter159_qwen3_vl_batch_static",
+            "test_qwen3_vl_batch_static.jl",
+        ))
+    end
+    @testset "Chapter 160 — batch sampling and replay" begin
+        include(chapter_test(
+            "episode10_qwen3_vl_efficient_generation",
+            "chapter160_qwen3_vl_batch_sampling",
+            "test_qwen3_vl_batch_sampling.jl",
+        ))
+    end
+    @testset "Chapter 162 — adjacent video frame pairs" begin
+        include(chapter_test(
+            "episode10_qwen3_vl_efficient_generation",
+            "chapter162_qwen3_vl_frame_pairs",
+            "test_qwen3_vl_frame_pairs.jl",
+        ))
+    end
+    @testset "Chapter 163 — motion from localized frames" begin
+        include(chapter_test(
+            "episode10_qwen3_vl_efficient_generation",
+            "chapter163_qwen3_vl_motion",
+            "test_qwen3_vl_motion.jl",
+        ))
+    end
+    @testset "Chapter 164 — visual precision" begin
+        include(chapter_test(
+            "episode10_qwen3_vl_efficient_generation",
+            "chapter164_qwen3_vl_precision",
+            "test_qwen3_vl_precision.jl",
+        ))
+    end
+    @testset "Chapter 165 — multiple boxes and identity association" begin
+        episode = "episode10_qwen3_vl_efficient_generation"
+        chapter = "chapter165_qwen3_vl_multi_motion"
+        include(chapter_test(episode, chapter, "test_qwen3_vl_grounding_boxes.jl"))
+        include(chapter_test(episode, chapter, "test_qwen3_vl_pair_tracking.jl"))
+    end
+    @testset "Chapter 166 — occlusion and identity recovery" begin
+        include(chapter_test(
+            "episode10_qwen3_vl_efficient_generation",
+            "chapter166_qwen3_vl_occlusion",
+            "test_qwen3_vl_occlusion.jl",
+        ))
+    end
 end
 
 @testset "Episode 11 — Embodied multimodal agent loop" begin
