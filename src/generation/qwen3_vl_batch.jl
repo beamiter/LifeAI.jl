@@ -2,11 +2,14 @@
 # sequence for scatter only. This preserves the order of images within chats.
 function _qwen3_vl_batch_visual(x, features, mask, layer)
     flat = reshape(x, size(x, 1), :, 1)
+    # Raw chats already went through a single vision pass in scatter order.
+    # Only token-level callers can supply separately allocated features.
+    matrix(f) = layer == 0 ? f.visual_embeddings : f.deepstack[layer]
+    values = length(features) == 1 ? matrix(only(features)) :
+        reduce(hcat, [matrix(f) for f in features])
     if layer == 0
-        values = reduce(hcat, [f.visual_embeddings for f in features])
         flat = _qwen3_vl_replace_visual_embeddings(flat, values, mask)
     else
-        values = reduce(hcat, [f.deepstack[layer] for f in features])
         flat = _qwen3_vl_add_deepstack(flat, values, mask)
     end
     return reshape(flat, size(x))
@@ -101,8 +104,15 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
     pad_token_id, stop_token_ids, cache, static_capacity, strategy, temperature, top_k,
     top_p, sample_uniforms, capture_distribution)
     spec = _qwen3_vl_cache_spec(parameters)
-    requested = _strict_host_int(max_new_tokens, "max_new_tokens")
-    requested >= 0 || throw(ArgumentError("max_new_tokens must be non-negative"))
+    budgets = if max_new_tokens isa AbstractVector
+        length(max_new_tokens) == batch ||
+            throw(ArgumentError("max_new_tokens must contain one value per batch column"))
+        _strict_host_int_array(max_new_tokens, "max_new_tokens")
+    else
+        fill(_strict_host_int(max_new_tokens, "max_new_tokens"), batch)
+    end
+    all(>=(0), budgets) || throw(ArgumentError("max_new_tokens must be non-negative"))
+    requested = maximum(budgets)
     limit = _qwen3_vl_positive_host_int(max_prefill_tokens, "max_prefill_tokens")
     pad = _qwen3_vl_positive_host_int(pad_token_id, "pad_token_id")
     pad <= spec.vocab_size || throw(ArgumentError("pad token outside vocabulary"))
@@ -114,13 +124,21 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
     capacity = _qwen3_vl_batch_capacity(parameters, cache, static_capacity, batch)
     if sample_uniforms !== nothing
         sample_uniforms isa AbstractMatrix && size(sample_uniforms) == (requested, batch) ||
-            throw(ArgumentError("sample_uniforms must have shape (max_new_tokens, batch_size)"))
+            throw(ArgumentError("sample_uniforms must have shape (largest token budget, batch_size)"))
     end
     sampling = _qwen3_vl_generation_sampling(spec.vocab_size, requested;
         strategy, temperature, top_k, top_p, capture_distribution,
         sample_uniforms=sample_uniforms === nothing ? nothing : vec(sample_uniforms))
     draws = sampling.uniforms === nothing ? nothing : reshape(sampling.uniforms, requested, batch)
-    return (; requested, limit, pad, stops, cache, capacity, sampling, draws, capture_distribution)
+    return (; requested, budgets, limit, pad, stops, cache, capacity, sampling, draws, capture_distribution)
+end
+
+function _qwen3_vl_batch_context(spec, width, options)
+    width <= options.limit || throw(ArgumentError("batch prefill exceeds max_prefill_tokens"))
+    required = _qwen3_vl_generation_limits(spec, width, options.requested)
+    options.capacity === nothing || required <= options.capacity ||
+        throw(ArgumentError("batch static cache is smaller than the processed generation context"))
+    return required
 end
 
 # Project only the active batch columns. No K/V payload is copied here.
@@ -140,18 +158,21 @@ end
         rng=default_rng(), sample_uniforms=nothing, capture_distribution=false)
 
 Each named tuple contains unpadded `input_ids` and `rope_layout`, optionally
-`vision_features` and `allow_video`. Token IDs are one-based. The padded prompt
-and up to `max_new_tokens - 1` decode positions must fit each cache column.
+`vision_features` and `allow_video`. Token IDs are one-based. `max_new_tokens`
+is a nonnegative integer or a vector of budgets in request order. Each cache
+column must fit the longest prompt plus the largest budget minus one (at
+least the prompt width). A zero budget keeps the prompt in `attention_mask`
+but requires no vision features and has no valid positions in `cache_mask`.
 Use `cache=:static` to allocate once, or pass a `Qwen3VLBatchStaticKVCache`.
 The returned `cache_layers` cover only the current physical prefix and borrow
 static storage. `cache_mask` excludes padding and inactive positions.
 
-For `strategy=:sample`, supply a (steps, batch) matrix of draws in [0,1) for
-replay. Otherwise each step draws one value per column in input order, even
+For `strategy=:sample`, supply a (largest budget, batch) matrix of draws in
+[0,1) for replay. Otherwise each step draws one value per column in input order, even
 for finished columns, so early stopping cannot change another row's draws.
 """
 function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
-    max_new_tokens::Integer=32, stop_token_ids=nothing, capture_logits::Bool=false,
+    max_new_tokens=32, stop_token_ids=nothing, capture_logits::Bool=false,
     pad_token_id=1, max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
     strategy::Symbol=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
     rng::AbstractRNG=default_rng(), sample_uniforms=nothing, capture_distribution::Bool=false)
@@ -163,12 +184,13 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
     return _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
 end
 
-function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
-    (; requested, limit, pad, stops, cache, capacity, sampling, draws, capture_distribution) = options
+function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
+                             merged_features=nothing)
+    (; requested, budgets, pad, stops, cache, capacity, sampling, draws, capture_distribution) = options
     spec = parameters.spec
     prompts = Matrix{Int}[]
-    features = Any[]
-    for request in requests
+    features = merged_features === nothing ? Any[] : (merged_features,)
+    for (request, budget) in zip(requests, budgets)
         request isa NamedTuple && haskey(request, :input_ids) && haskey(request, :rope_layout) ||
             throw(ArgumentError("each batch request must contain input_ids and rope_layout"))
         ids = _qwen3_vl_token_matrix(request.input_ids)
@@ -176,34 +198,34 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
         layout isa Qwen3VLRopeLayout || throw(ArgumentError("invalid rope_layout"))
         all(layout.attention_mask) || throw(ArgumentError("batch requests must contain unpadded prompts"))
         feature = get(request, :vision_features, nothing)
-        _qwen3_vl_generation_prompt_contract(parameters, ids, layout, feature, requested;
+        _qwen3_vl_generation_prompt_contract(parameters, ids, layout, feature, budget;
             allow_video=get(request, :allow_video, false))
         push!(prompts, ids)
-        feature === nothing || push!(features, feature)
+        if merged_features === nothing && budget > 0 && feature !== nothing
+            push!(features, feature)
+        end
     end
     lengths = [size(ids, 1) for ids in prompts]
     width, batch = maximum(lengths), length(requests)
-    width <= limit || throw(ArgumentError("batch prefill exceeds max_prefill_tokens"))
-    required = _qwen3_vl_generation_limits(spec, width, requested)
-    capacity === nothing || required <= capacity ||
-        throw(ArgumentError("batch static cache is smaller than the processed generation context"))
+    required = _qwen3_vl_batch_context(spec, width, options)
     tokens = fill(pad, width, batch)
-    valid = falses(width, batch)
+    original_mask = falses(width, batch)
     positions = zeros(Int, 3, width, batch)
     visual = falses(width, batch)
+    active = budgets .> 0
     for b in 1:batch
         offset = width - lengths[b]
+        original_mask[(offset + 1):end, b] .= true
+        active[b] || continue
         tokens[(offset + 1):end, b] .= vec(prompts[b])
-        valid[(offset + 1):end, b] .= true
         positions[:, (offset + 1):end, b] .= requests[b].rope_layout.position_ids[:, :, 1]
         visual[(offset + 1):end, b] .= requests[b].rope_layout.visual_mask[:, 1]
     end
     flat_mask = reshape(visual, :, 1)
-    original_mask = valid
+    valid = all(active) ? original_mask : original_mask .& reshape(active, 1, batch)
     generated = [Int[] for _ in 1:batch]
     traces = [NamedTuple[] for _ in 1:batch]
     reasons = fill(:length, batch)
-    active = trues(batch)
     # Delay logical reset until the entire new request has passed preflight.
     # On an execution failure a partly written prefix must never appear valid.
     static = if cache === :static
@@ -265,6 +287,8 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
             if token in stops
                 active[b] = false
                 reasons[b] = :eos
+            elseif step == budgets[b]
+                active[b] = false
             end
         end
         (step == requested || !any(active)) && break
@@ -272,6 +296,7 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
         valid = vcat(valid, reshape(copy(active), 1, batch))
         positions = zeros(Int, 3, 1, batch)
         for b in 1:batch
+            active[b] || continue
             positions[:, 1, b] .= lengths[b] + step - 1 + only(requests[b].rope_layout.rope_deltas)
         end
     end

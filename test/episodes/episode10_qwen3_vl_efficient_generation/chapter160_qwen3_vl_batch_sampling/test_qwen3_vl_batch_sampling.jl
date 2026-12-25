@@ -83,6 +83,14 @@ end
         @test all(r -> r.stop_reason === :eos, stopped.results)
         @test count(stopped.cache_mask[:, 1]) == 8
         @test count(stopped.cache_mask[:, 2]) == 5
+        capped = generate_hf_qwen3_vl_batch_tokens(tied, requests; options...,
+            top_k=2, top_p=1.0f0, stop_token_ids=[1],
+            max_new_tokens=[1, 2], sample_uniforms=eos_draws[1:2, :], cache)
+        @test capped.results[1].stop_reason === :eos # EOS on the budget boundary
+        @test capped.results[2].stop_reason === :length
+        @test capped.results[2].trace == stopped.results[2].trace[1:2]
+        @test cache.position == 9
+        @test vec(sum(capped.cache_mask; dims=1)) == [8, 4]
         # A seeded run must also preserve every other column's draws after EOS.
         seed_options = (; options..., sample_uniforms=nothing, top_k=2, top_p=1.0f0)
         seed = first(i for i in 1:100 if begin
@@ -97,19 +105,39 @@ end
         n = length(early.results[2].trace)
         @test n >= 2
         @test early.results[2].trace == free.results[2].trace[1:n]
+        # Reaching a column's budget must preserve the other column's RNG
+        # stream, even if the first column never enters the vision tower.
+        bare = (; visual.input_ids, visual.rope_layout)
+        for k in (0, 1)
+            limited = generate_hf_qwen3_vl_batch_tokens(tied,
+                [k == 0 ? bare : visual, requests[2]]; seed_options...,
+                rng=MersenneTwister(seed), max_new_tokens=[k, 3], cache)
+            @test limited.results[1].trace == free.results[1].trace[1:k]
+            @test limited.results[2].trace == free.results[2].trace
+            @test count(limited.cache_mask[:, 1]) == (k == 0 ? 0 : 8)
+            @test count(limited.attention_mask[:, 1]) == 8
+        end
         snapshot = deepcopy(cache)
         for invalid in ((;strategy=:unknown), (;temperature=0), (;top_k=0), (;top_p=1.1),
             (;sample_uniforms=zeros(2, 2)), (;sample_uniforms=zeros(3, 1)),
             (;sample_uniforms=[0.1, 0.2, 0.3]), (;sample_uniforms=fill(NaN, 3, 2)),
+            (;max_new_tokens=[3]), (;max_new_tokens=[3, -1]),
+            (;max_new_tokens=Any[3, true]), (;max_new_tokens=Any[3, 1.5]),
+            (;max_new_tokens=[3, big(typemax(Int)) + 1]), (;max_new_tokens=[1, 2]),
             (;sample_uniforms=fill(1.0, 3, 2)), (;sample_uniforms=fill(-0.1, 3, 2)))
             @test_throws ArgumentError generate_hf_qwen3_vl_batch_tokens(p, requests;
                 options..., cache, invalid...)
             @test all(isequal(cache.layers[i].keys, snapshot.layers[i].keys) &&
                 isequal(cache.layers[i].values, snapshot.layers[i].values) for i in eachindex(cache.layers))
+            @test cache.position == snapshot.position
+            @test cache.active_batch_size == snapshot.active_batch_size
         end
-        no_output = generate_hf_qwen3_vl_batch_tokens(p, requests; options..., cache,
-            max_new_tokens=0, sample_uniforms=zeros(0, 2))
-        @test all(r -> isempty(r.trace) && isempty(r.generated_ids), no_output.results)
+        for budget in (0, [0, 0])
+            no_output = generate_hf_qwen3_vl_batch_tokens(p, requests; options..., cache,
+                max_new_tokens=budget, sample_uniforms=zeros(0, 2))
+            @test all(r -> isempty(r.trace) && isempty(r.generated_ids), no_output.results)
+            @test cache.position == cache.active_batch_size == 0
+        end
     end
 end
 

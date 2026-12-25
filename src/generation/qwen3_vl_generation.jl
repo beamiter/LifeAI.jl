@@ -1082,13 +1082,27 @@ function generate_hf_qwen3_vl(
     return _qwen3_vl_finish_chat(tokenizer, request, generated, decode_errors, skip_special_tokens)
 end
 
+function _qwen3_vl_batch_chat_features(vision, text, prompts, options)
+    options.requested == 0 && return nothing
+    media = [p.processed for (p, budget) in zip(prompts, options.budgets) if budget > 0]
+    combined = (;
+        pixel_values=reduce(hcat, [m.pixel_values for m in media]),
+        grid_thw=reduce(hcat, [m.grid_thw for m in media]),
+    )
+    features = _qwen3_vl_chat_features(vision, combined, options.requested, text)
+    # The decoder needs only merged tokens. Drop the larger per-patch output.
+    return (; features.visual_embeddings, features.deepstack)
+end
+
 """
     generate_hf_qwen3_vl_batch(vision_parameters, text_parameters, tokenizer,
                                conversations; max_new_tokens=32, max_prefill_tokens=2048, ...)
 
 Greedy or sampled Qwen3-VL generation for a vector of independent image/video chats. Each
-element is a message list accepted by `generate_hf_qwen3_vl`. Process all media
-in one vision pass. Left-pad the decoder inputs to the longest expanded prompt
+element is a message list accepted by `generate_hf_qwen3_vl`. Pass an integer
+`max_new_tokens` or one nonnegative budget per conversation, e.g. `[8, 0, 32]`.
+Zero-budget chats keep their input metadata and skip the vision tower. Process
+all other media in one vision pass. Left-pad to the longest expanded prompt
 and use a dynamic or static batch cache. The per-prompt prefill limit applies to the
 padded width. Attention storage also scales with the number of conversations.
 
@@ -1105,7 +1119,7 @@ For reproducible draws, pass `sample_uniforms[step, column]` as described in
 function generate_hf_qwen3_vl_batch(
     vision_parameters, text_parameters, tokenizer::HFQwen3Tokenizer,
     conversations::AbstractVector;
-    max_new_tokens::Integer=32,
+    max_new_tokens=32,
     max_prefill_tokens::Integer=2048,
     pad_token_id::Integer=1,
     stop_token_ids=nothing,
@@ -1137,41 +1151,44 @@ function generate_hf_qwen3_vl_batch(
         stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids,
         cache, static_capacity, strategy, temperature, top_k, top_p, sample_uniforms,
         capture_distribution)
-    (; requested, limit) = options
-    prompts = map(conversations) do messages
+    (; budgets, limit) = options
+    prompts = map(conversations, budgets) do messages, budget
         item = _qwen3_vl_prepare_chat(
-            text_parameters, tokenizer, messages, requested;
+            text_parameters, tokenizer, messages, budget;
             processor_spec, video_processor_spec, tools, add_vision_id,
             static_capacity=options.capacity,
         )
         length(item.prompt_ids) <= limit || throw(ArgumentError("batch prefill exceeds max_prefill_tokens"))
         item
     end
+    # The longest prompt and the largest budget can belong to different chats.
+    # Check the physical padded horizon before touching the vision tower.
+    width = maximum(p -> length(p.prompt_ids), prompts)
+    _qwen3_vl_batch_context(text_parameters.spec, width, options)
 
     # Input grids, merged patches and DeepStack features all follow chat order.
-    # Split only at complete chat boundaries, including mixed image/video chats.
-    features = if requested > 0
-        combined = (;
-            pixel_values=reduce(hcat, [p.processed.pixel_values for p in prompts]),
-            grid_thw=reduce(hcat, [p.processed.grid_thw for p in prompts]),
-        )
-        _qwen3_vl_chat_features(vision_parameters, combined, requested, text_parameters)
+    # Use views for per-chat validation, then scatter the merged output directly.
+    features = _qwen3_vl_batch_chat_features(vision_parameters, text_parameters, prompts, options)
+    counts = map(prompts, budgets) do p, budget
+        budget > 0 ? count(p.rope_layout.visual_mask) : 0
+    end
+    if features !== nothing
+        length(features.deepstack) == 3 || throw(DimensionMismatch(
+            "Qwen3-VL generation prefill requires exactly three DeepStack features"))
+        _validate_qwen3_vl_text_feature_geometry(text_parameters, features, sum(counts))
     end
     offset = 0
-    requests = map(prompts) do p
-        n = count(p.rope_layout.visual_mask)
-        cols = (offset + 1):(offset + n)
-        offset += n
-        vision_features = if features !== nothing
-            (; visual_embeddings=features.visual_embeddings[:, cols],
-                deepstack=map(f -> f[:, cols], features.deepstack))
+    requests = map(prompts, counts) do p, n
+        vision_features = if n > 0
+            cols = (offset + 1):(offset + n)
+            offset += n
+            (; visual_embeddings=view(features.visual_embeddings, :, cols),
+                deepstack=map(f -> view(f, :, cols), features.deepstack))
         end
         (; input_ids=p.prompt_ids, p.rope_layout, vision_features, allow_video=p.has_videos)
     end
-    if features !== nothing && offset != size(features.visual_embeddings, 2)
-        throw(DimensionMismatch("Qwen3-VL batch visual count does not match the merged features"))
-    end
-    batch = _qwen3_vl_run_batch(text_parameters, requests, options, rng, capture_logits)
+    batch = _qwen3_vl_run_batch(text_parameters, requests, options, rng, capture_logits;
+                                 merged_features=features)
     results = map(prompts, batch.results) do p, result
         _qwen3_vl_finish_chat(tokenizer, p, result, decode_errors, skip_special_tokens)
     end

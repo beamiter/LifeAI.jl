@@ -44,9 +44,36 @@ using Test, LifeAI
                 @test Float32.(logits) ≈ Float32.(single.trace[step].logits) atol=(bf16 ? 2f-3 : 2f-6)
             end
         end
+        # Only active chats contribute vision features. The zero-budget
+        # middle column must not shift the mixed chat's visual embeddings.
+        budgets = [1, 0, 3]
+        before = f.tower.calls[]
+        limited = generate_hf_qwen3_vl_batch(args..., chats; options...,
+            max_new_tokens=budgets, cache=:static)
+        @test f.tower.calls[] == before + 1
+        @test size(f.tower.features[].visual_embeddings, 2) ==
+            sum(count(batch.results[b].rope_layout.visual_mask) for b in (1, 3))
+        @test limited.attention_mask == batch.attention_mask
+        @test vec(sum(limited.cache_mask; dims=1)) ==
+            [batch.prompt_lengths[1], 0, batch.prompt_lengths[3] + 2]
+        for (actual, full, budget) in zip(limited.results, batch.results, budgets)
+            @test actual.prompt_ids == full.prompt_ids
+            @test actual.video_timestamps == full.video_timestamps
+            @test actual.generated_ids == first(full.generated_ids, budget)
+            @test actual.trace == full.trace[1:budget]
+            @test actual.stop_reason == :length
+        end
         calls = f.tower.calls[]
         empty = generate_hf_qwen3_vl_batch(args..., chats; options..., max_new_tokens=0)
         @test all(r -> isempty(r.completion) && isempty(r.generated_ids), empty.results)
+        # Each prompt would fit separately. The longest padded row and
+        # longest generation together exceed capacity, before vision runs.
+        uneven = ones(Int, 3)
+        uneven[argmin(batch.prompt_lengths)] = 2
+        @test_throws ArgumentError generate_hf_qwen3_vl_batch(args..., chats; options...,
+            max_new_tokens=uneven, cache=:static, static_capacity=maximum(batch.prompt_lengths))
+        @test_throws ArgumentError generate_hf_qwen3_vl_batch(args..., chats; options...,
+            max_new_tokens=[1, 2])
         @test_throws ArgumentError generate_hf_qwen3_vl_batch(args..., []; options...)
         @test_throws ArgumentError generate_hf_qwen3_vl_batch(args..., chats; options...,
             max_prefill_tokens=maximum(batch.prompt_lengths) - 1)

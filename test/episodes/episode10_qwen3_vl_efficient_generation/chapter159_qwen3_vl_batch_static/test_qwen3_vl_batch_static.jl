@@ -68,12 +68,26 @@ end
             @test cache.position == size(s.cache_mask, 1)
             @test all(l.keys === saved[1] && l.values === saved[2] for (l, saved) in zip(cache.layers, storage))
         end
+        # The first column is at its final mRoPE coordinate. It may predict
+        # once while the second column continues to append decode positions.
+        edge = _ch159_text(3)
+        shift = p.spec.max_position_embeddings - length(edge.input_ids)
+        edge.rope_layout.position_ids .+= shift
+        edge.rope_layout.rope_deltas .+= shift
+        mixed = [edge, visual]
+        opts = (; kwargs..., max_new_tokens=[1, 4])
+        d = generate_hf_qwen3_vl_batch_tokens(p, mixed; opts...)
+        s = generate_hf_qwen3_vl_batch_tokens(p, mixed; opts..., cache)
+        _ch159_compare(d, s)
+        @test vec(sum(s.cache_mask; dims=1)) == [3, 11]
+        @test length.(getproperty.(s.results, :generated_ids)) == [1, 4]
         before = _ch159_snapshot(cache)
         invalid = deepcopy(_ch159_text(3))
         invalid.input_ids[1] = 0
         badshape = merge(p, (; embedding=p.embedding[1:end-1, :]))
         otherdtype = _ch158_convert(p, T === Float32 ? BFloat16 : Float32)
         for operation in (
+            () -> generate_hf_qwen3_vl_batch_tokens(p, mixed; cache, max_new_tokens=[2, 4]),
             () -> generate_hf_qwen3_vl_batch_tokens(p, [visual, invalid]; cache, max_new_tokens=2),
             () -> generate_hf_qwen3_vl_batch_tokens(p, requests; cache, max_new_tokens=10),
             () -> generate_hf_qwen3_vl_batch_tokens(p, fill(_ch159_text(2), 4); cache, max_new_tokens=2),

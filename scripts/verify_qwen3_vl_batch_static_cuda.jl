@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# Chapters 159–160. Reuse Chapter 158 inputs, checkpoint checks and CUDA loader.
+# Chapters 159–160 and 168. Reuse Chapter 158 inputs, checkpoint checks and CUDA loader.
 include(joinpath(@__DIR__, "verify_qwen3_vl_batch_cuda.jl"))
 using Random: MersenneTwister
 
@@ -30,7 +30,9 @@ end
 
 function batch_signature(batch)
     for (col, result) in enumerate(batch.results)
-        count(batch.cache_mask[:, col]) == length(result.prompt_ids) + length(result.generated_ids) - 1 ||
+        valid = isempty(result.generated_ids) ? 0 :
+            length(result.prompt_ids) + length(result.generated_ids) - 1
+        count(batch.cache_mask[:, col]) == valid ||
             error("invalid key mask")
     end
     all(size(t)[3:4] == size(batch.cache_mask)
@@ -59,7 +61,8 @@ function compare_case(model, chats, shared, name, steps; kwargs...)
         result.cache.position == signature.position || error("wrong cache position")
         result.cache.active_batch_size == length(chats) || error("wrong active column count")
         if cache === :static
-            result.cache.capacity == maximum(signature.lengths) + steps - 1 ||
+            budget = steps isa Integer ? steps : maximum(steps)
+            result.cache.capacity == maximum(signature.lengths) + max(0, budget - 1) ||
                 error("unexpected inferred capacity")
         else
             result.cache === shared || error("cache replaced")
@@ -94,6 +97,14 @@ function check_batch_storage(model, previous)
             error("Chapter 158 trace changed at row $i")
     end
     check_storage()
+    # Unequal budgets must preserve each active prefix and the padded width.
+    budgets = [1, 3, 8]
+    limited, lr = compare_case(model, chats, cache, "per-chat limits", budgets)
+    for (r, full, n) in zip(lr, rows, budgets)
+        r.generated_ids == first(full.generated_ids, n) && isequal(r.trace, full.trace[1:n]) ||
+            error("a neighboring limit changed the greedy prefix")
+    end
+    check_storage()
     small, _ = compare_case(model, chats[2:3], cache, "two rows", 4)
     check_storage()
     one, _ = compare_case(model, chats[2:2], cache, "one row", 6)
@@ -109,6 +120,17 @@ function check_batch_storage(model, previous)
     check_storage()
     errors = [check_sample(sr[b].trace[s], draws[s,b]) for s in 1:8, b in 1:3]
     sampled.ids != greedy.ids || error("sampled fixture did not exercise a different path")
+    # Skipping the middle video changes the vision batch geometry. Compare
+    # like-for-like cache modes and independently check the surviving draws.
+    masked_budgets = [2, 0, 8]
+    masked, mr = compare_case(model, chats, cache, "zero-budget sampling", masked_budgets;
+        strategy=:sample, temperature=0.85f0, top_k=32, top_p=0.92f0,
+        capture_distribution=true, sample_uniforms=draws)
+    length.(masked.ids) == masked_budgets || error("invalid per-chat generation lengths")
+    masked.lengths == greedy.lengths || error("zero budget changed prompt lengths")
+    masked_errors = [check_sample(entry, draws[step, b])
+        for (b, r) in enumerate(mr) for (step, entry) in enumerate(r.trace)]
+    check_storage()
     long, _ = compare_case(model, chats, cache, "exact capacity", 32)
     check_storage()
     long.position == cache.capacity || error("expected a full cache")
@@ -141,9 +163,10 @@ function check_batch_storage(model, previous)
     reset_qwen3_vl_static_kv_cache!(cache; clear=true)
     all(a -> all(iszero, a), storage) && isempty(cache) || error("clear failed")
     check_storage()
-    return (; greedy, small, one, early, sampled, long,
+    return (; greedy, limited, budgets, small, one, early, sampled, masked, masked_budgets, long,
         sample_uniforms_by_row=[draws[:,b] for b in axes(draws, 2)],
         sample_probability_max_abs=maximum(errors), sampled_decisions=length(errors),
+        masked_probability_max_abs=maximum(masked_errors), masked_decisions=length(masked_errors),
         exact_traces_and_kv=true, capacity=cache.capacity, kv_buffers=length(ptrs),
         storage_bytes=sum(sizeof, storage), reset_clear=true, rejection_preserved_cache=true,
         pairs)
