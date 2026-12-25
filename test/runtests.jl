@@ -633,6 +633,11 @@ end
             "test_qwen3_vl_occlusion.jl",
         ))
     end
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter168_qwen3_vl_video_preprocessing",
+        "test_qwen3_vl_video_preprocessing.jl",
+    ))
 end
 
 @testset "Episode 11 — Embodied multimodal agent loop" begin

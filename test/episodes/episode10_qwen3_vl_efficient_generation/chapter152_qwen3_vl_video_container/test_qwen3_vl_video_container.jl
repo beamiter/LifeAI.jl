@@ -10,6 +10,16 @@ using LifeAI
     @test first(idx_even) == 0 && last(idx_even) == 15
     @test issorted(idx_even)
 
+    # Keep the endpoints and exact half-up ties even when Float64
+    # interpolation would round down or overflow the host integer.
+    large = qwen3_vl_sample_frame_indices(typemax(Int); source_fps=30.0, max_frames=4)
+    @test large == [i * ((typemax(Int) - 1) ÷ 3) for i in 0:3]
+    odd = qwen3_vl_sample_frame_indices(35; source_fps=30.0,
+        min_frames=29, max_frames=29, frame_factor=1)
+    @test odd[22] == 26
+    @test qwen3_vl_sample_frame_indices(35; source_fps=30.0,
+        min_frames=1, max_frames=1, frame_factor=1) == [0]
+
     # Clamped by max_frames and rounded to frame_factor=2.
     idx_cap = qwen3_vl_sample_frame_indices(100; source_fps=10.0, target_fps=5.0, min_frames=4, max_frames=12)
     @test length(idx_cap) == 12

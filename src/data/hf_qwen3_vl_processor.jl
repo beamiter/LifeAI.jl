@@ -994,22 +994,30 @@ function _qwen3_vl_tv_uint8_table(input_size::Int, output_size::Int)
     return rows, precision
 end
 
-function _qwen3_vl_tv_uint8_axis(
-    image::Array{UInt8,3},
-    output_size::Int,
-    dimension::Int,
-)
-    dimension in (1, 2) || throw(ArgumentError(
-        "Qwen3-VL resize dimension must be one or two",
-    ))
-    input_size = size(image, dimension)
-    input_size == output_size && return copy(image)
+# Each axis gets one quantized table and one destination per image size.
+# Video requests can reuse both across every frame without sharing mutable
+# scratch between requests.
+function _qwen3_vl_resize_axis(height, width, channels, input_size, output_size)
+    input_size == output_size && return nothing
     rows, precision = _qwen3_vl_tv_uint8_table(input_size, output_size)
+    return (; rows, precision, output=Array{UInt8}(undef, height, width, channels))
+end
+
+function _qwen3_vl_resize_plan(input_size, output_height, output_width)
+    h, w, c = input_size
+    horizontal = _qwen3_vl_resize_axis(h, output_width, c, w, output_width)
+    vertical = _qwen3_vl_resize_axis(output_height, output_width, c, h, output_height)
+    return (; horizontal, vertical)
+end
+
+function _qwen3_vl_tv_uint8_axis!(image::AbstractArray{UInt8,3}, axis, dimension::Int)
+    axis === nothing && return image
+    (; rows, precision, output) = axis
+    output_size = size(output, dimension)
     rounding_bias = Int64(1) << (precision - 1)
     input_height, input_width, channels = size(image)
 
     if dimension == 2
-        output = Array{UInt8}(undef, input_height, output_size, channels)
         @inbounds for channel in 1:channels, row in 1:input_height,
                       output_column in 1:output_size
             first_source, weights = rows[output_column]
@@ -1027,7 +1035,6 @@ function _qwen3_vl_tv_uint8_axis(
         return output
     end
 
-    output = Array{UInt8}(undef, output_size, input_width, channels)
     @inbounds for channel in 1:channels, output_row in 1:output_size,
                   column in 1:input_width
         first_source, weights = rows[output_row]
@@ -1048,17 +1055,19 @@ end
 # Torchvision 0.22.1 performs a quantized UInt8 horizontal pass followed by a
 # quantized UInt8 vertical pass. Keeping that order is required for exact fast
 # image-processor parity.
+function _qwen3_vl_resize_bicubic!(plan, image)
+    horizontal = _qwen3_vl_tv_uint8_axis!(image, plan.horizontal, 2)
+    return _qwen3_vl_tv_uint8_axis!(horizontal, plan.vertical, 1)
+end
+
 function _qwen3_vl_resize_bicubic(
     image::Array{UInt8,3},
     output_height::Int,
     output_width::Int,
 )
-    input_height, input_width, _ = size(image)
-    (input_height, input_width) == (output_height, output_width) && return copy(image)
-    horizontal = input_width == output_width ? image :
-        _qwen3_vl_tv_uint8_axis(image, output_width, 2)
-    return input_height == output_height ? horizontal :
-        _qwen3_vl_tv_uint8_axis(horizontal, output_height, 1)
+    plan = _qwen3_vl_resize_plan(size(image), output_height, output_width)
+    resized = _qwen3_vl_resize_bicubic!(plan, image)
+    return resized === image ? copy(image) : resized
 end
 
 """
@@ -1999,8 +2008,7 @@ function qwen3_vl_video_grid(
     t_int = _qwen3_vl_positive_host_int(num_frames, "num_frames")
     resized_h, resized_w = qwen3_vl_video_smart_resize(t_int, height, width; spec)
     tp = spec.temporal_patch_size
-    padded_t = t_int % tp == 0 ? t_int : t_int + (tp - (t_int % tp))
-    grid_t = padded_t ÷ tp
+    grid_t = cld(t_int, tp)
     grid_h = resized_h ÷ spec.patch_size
     grid_w = resized_w ÷ spec.patch_size
     return (grid_t, grid_h, grid_w)
@@ -2044,17 +2052,12 @@ function qwen3_vl_video_timestamps(
     all(i -> i >= 0, indices) || throw(ArgumentError(
         "video frame_indices must be non-negative",
     ))
-    padded = copy(indices)
-    remainder = length(padded) % ms
-    if remainder != 0
-        for _ in 1:(ms - remainder)
-            push!(padded, padded[end])
-        end
-    end
-    raw_ts = Float64[Float64(idx) / fps_f64 for idx in padded]
+    # Padding repeats the final source frame. Only the endpoints of each
+    # group enter the midpoint, so even a large merge size needs no padding.
     return Float64[
-        (raw_ts[i] + raw_ts[i + ms - 1]) / 2.0
-        for i in 1:ms:length(raw_ts)
+        (Float64(indices[i]) / fps_f64 +
+         Float64(indices[i + min(ms - 1, length(indices) - i)]) / fps_f64) / 2.0
+        for i in 1:ms:length(indices)
     ]
 end
 
@@ -2103,19 +2106,19 @@ function qwen3_vl_patchify_video(
         ))
     end
 
-    tp = spec.temporal_patch_size
-    padded_frames = Any[frame for frame in frames]
-    rem_t = length(padded_frames) % tp
-    if rem_t != 0
-        for _ in 1:(tp - rem_t)
-            push!(padded_frames, padded_frames[end])
-        end
+    flattened = _qwen3_vl_video_patch_matrix(elem_type, length(frames), height, width, spec)
+    for (idx, frame) in enumerate(frames)
+        _qwen3_vl_pack_video_frame!(flattened, frame, idx, length(frames), spec)
     end
-    grid_t = length(padded_frames) ÷ tp
+    return flattened
+end
+
+function _qwen3_vl_video_patch_matrix(::Type{T}, nframes, height, width, spec) where {T}
+    channels = length(spec.image_mean)
+    tp = spec.temporal_patch_size
+    grid_t = cld(nframes, tp)
     grid_h = height ÷ spec.patch_size
     grid_w = width ÷ spec.patch_size
-    group_grid_h = grid_h ÷ spec.merge_size
-    group_grid_w = grid_w ÷ spec.merge_size
     total_patches = _qwen3_vl_checked_mul(
         grid_t,
         _qwen3_vl_checked_mul(grid_h, grid_w, "video frame patch count"),
@@ -2130,38 +2133,45 @@ function qwen3_vl_patchify_video(
         ),
         "video patch feature width",
     )
-    flattened = Matrix{elem_type}(undef, feature_width, total_patches)
-    patch_index = 0
-    @inbounds for t_idx in 0:(grid_t - 1)
-        t_base = t_idx * tp
-        for group_h in 0:(group_grid_h - 1)
-            for group_w in 0:(group_grid_w - 1)
-                for merge_h in 0:(spec.merge_size - 1)
-                    for merge_w in 0:(spec.merge_size - 1)
-                        patch_index += 1
-                        patch_h = group_h * spec.merge_size + merge_h
-                        patch_w = group_w * spec.merge_size + merge_w
-                        feature_index = 0
-                        for channel in 1:channels
-                            for dt in 1:tp
-                                frame = padded_frames[t_base + dt]
-                                for inner_h in 1:spec.patch_size
-                                    source_h = patch_h * spec.patch_size + inner_h
-                                    for inner_w in 1:spec.patch_size
-                                        source_w = patch_w * spec.patch_size + inner_w
-                                        feature_index += 1
-                                        flattened[feature_index, patch_index] =
-                                            frame[channel, source_h, source_w]
-                                    end
-                                end
-                            end
-                        end
-                    end
+    return Matrix{T}(undef, feature_width, total_patches)
+end
+
+# Write one frame's temporal slot directly. Both public paths share the
+# merge-group ordering. UInt8 frames are HWC, normalized floats are CHW.
+function _qwen3_vl_pack_video_frame!(
+    pixels, frame::AbstractArray{T,3}, idx, nframes, spec,
+) where {T}
+    p, m, tp = spec.patch_size, spec.merge_size, spec.temporal_patch_size
+    height, width = T === UInt8 ? (size(frame, 1), size(frame, 2)) :
+                                  (size(frame, 2), size(frame, 3))
+    grid_h, grid_w = height ÷ p, width ÷ p
+    group, slot = divrem(idx - 1, tp)
+    last_slot = idx == nframes ? tp - 1 : slot
+    patch = group * grid_h * grid_w
+    @inbounds for gh in 0:(grid_h ÷ m - 1), gw in 0:(grid_w ÷ m - 1),
+                  mh in 0:(m - 1), mw in 0:(m - 1)
+        patch += 1
+        row = (gh * m + mh) * p
+        col = (gw * m + mw) * p
+        for c in 1:3, dt in slot:last_slot
+            feature = ((c - 1) * tp + dt) * p * p
+            mean_u8 = 255.0f0 * spec.image_mean[c]
+            std_u8 = 255.0f0 * spec.image_std[c]
+            for i in 1:p, j in 1:p
+                feature += 1
+                if T === UInt8
+                    value = (Float32(frame[row + i, col + j, c]) - mean_u8) / std_u8
+                    isfinite(value) || throw(ArgumentError(
+                        "video frame $idx must contain only finite normalized values",
+                    ))
+                    pixels[feature, patch] = value
+                else
+                    pixels[feature, patch] = frame[c, row + i, col + j]
                 end
             end
         end
     end
-    return flattened
+    return nothing
 end
 
 """Validated output of processing one raw video frame sequence for Qwen3-VL."""
@@ -2187,7 +2197,12 @@ function _qwen3_vl_video_frame_to_hwc(frame, layout::Symbol)
         else
             layout
         end
-        return _qwen3_vl_rgb_hwc(frame, resolved_layout)
+        if frame isa StridedArray && all(d -> axes(frame, d) == Base.OneTo(size(frame, d)), 1:3)
+            resolved_layout === :hwc && size(frame, 3) == 3 && return frame
+            resolved_layout === :chw && size(frame, 1) == 3 &&
+                return PermutedDimsArray(frame, (2, 3, 1))
+        end
+        return convert(Array{UInt8,3}, _qwen3_vl_rgb_hwc(frame, resolved_layout))
     end
     throw(ArgumentError(
         "video frame must be a local image path or a 3D UInt8 RGB array",
@@ -2248,18 +2263,18 @@ function qwen3_vl_process_video(
             spec,
         )
     end
-    raw_frames = if frames isa AbstractArray{UInt8,4}
+    raw_frames, frame_layout = if frames isa AbstractArray{UInt8,4}
         if layout === :thwc || (layout === :auto && size(frames, 4) == 3)
-            [frames[t, :, :, :] for t in axes(frames, 1)]
+            eachslice(frames; dims=1), :hwc
         elseif layout === :hwct || (layout === :auto && size(frames, 3) == 3)
-            [frames[:, :, :, t] for t in axes(frames, 4)]
+            eachslice(frames; dims=4), :hwc
         elseif layout === :tchw || (layout === :auto && size(frames, 2) == 3)
-            [permutedims(frames[t, :, :, :], (2, 3, 1)) for t in axes(frames, 1)]
+            eachslice(frames; dims=1), :chw
         else
             throw(DimensionMismatch("4D UInt8 video tensor must have 3 RGB channels"))
         end
     elseif frames isa AbstractVector || frames isa Tuple
-        collect(Any, frames)
+        frames, layout
     else
         throw(ArgumentError(
             "Qwen3-VL video payload must be a vector/tuple of frames or a 4D UInt8 tensor",
@@ -2269,47 +2284,6 @@ function qwen3_vl_process_video(
     num_frames >= spec.temporal_patch_size || throw(ArgumentError(
         "Qwen3-VL video requires at least $(spec.temporal_patch_size) frames; got $num_frames",
     ))
-
-    rgb_frames = Array{UInt8,3}[]
-    sizehint!(rgb_frames, num_frames)
-    original_size = nothing
-    for (idx, frame) in enumerate(raw_frames)
-        hwc = _qwen3_vl_video_frame_to_hwc(frame, frames isa AbstractArray{UInt8,4} ? :hwc : layout)
-        fsize = (size(hwc, 1), size(hwc, 2))
-        if original_size === nothing
-            original_size = fsize
-        else
-            fsize == original_size || throw(DimensionMismatch(
-                "video frame $idx size $fsize does not match frame 1 size $original_size",
-            ))
-        end
-        push!(rgb_frames, hwc)
-    end
-    original_height, original_width = original_size
-    resized_height, resized_width = qwen3_vl_video_smart_resize(
-        num_frames,
-        original_height,
-        original_width;
-        spec,
-    )
-    normalized_frames = Array{Float32,3}[]
-    sizehint!(normalized_frames, num_frames)
-    for hwc in rgb_frames
-        resized = _qwen3_vl_resize_bicubic(hwc, resized_height, resized_width)
-        normalized = Array{Float32}(undef, 3, resized_height, resized_width)
-        @inbounds for channel in 1:3
-            mean_u8 = 255.0f0 * spec.image_mean[channel]
-            std_u8 = 255.0f0 * spec.image_std[channel]
-            for row in 1:resized_height, column in 1:resized_width
-                normalized[channel, row, column] =
-                    (Float32(resized[row, column, channel]) - mean_u8) / std_u8
-            end
-        end
-        push!(normalized_frames, normalized)
-    end
-    grid = qwen3_vl_video_grid(num_frames, original_height, original_width; spec)
-    grid_thw = reshape(Int[grid...], 3, 1)
-    pixels = qwen3_vl_patchify_video(normalized_frames; spec)
 
     resolved_indices = frame_indices === nothing ? collect(0:(num_frames - 1)) :
         _strict_host_int_array(collect(frame_indices), "video frame_indices")
@@ -2321,7 +2295,24 @@ function qwen3_vl_process_video(
         fps;
         merge_size=spec.temporal_patch_size,
     )
-    length(timestamps) == grid[1] || error(
+    # Validate timing before any image I/O, and decode each frame only once.
+    first_rgb = _qwen3_vl_video_frame_to_hwc(first(raw_frames), frame_layout)
+    original_size = (size(first_rgb, 1), size(first_rgb, 2))
+    resized_height, resized_width = qwen3_vl_video_smart_resize(num_frames, original_size...; spec)
+    plan = _qwen3_vl_resize_plan(size(first_rgb), resized_height, resized_width)
+    pixels = _qwen3_vl_video_patch_matrix(Float32, num_frames, resized_height, resized_width, spec)
+    for idx in 1:num_frames
+        hwc = idx == 1 ? first_rgb :
+            _qwen3_vl_video_frame_to_hwc(raw_frames[begin + idx - 1], frame_layout)
+        size(hwc) == size(first_rgb) || throw(DimensionMismatch(
+            "video frame $idx size $(size(hwc)) does not match frame 1 size $(size(first_rgb))",
+        ))
+        resized = _qwen3_vl_resize_bicubic!(plan, hwc)
+        _qwen3_vl_pack_video_frame!(pixels, resized, idx, num_frames, spec)
+    end
+    grid_thw = reshape(Int[cld(num_frames, spec.temporal_patch_size),
+        resized_height ÷ spec.patch_size, resized_width ÷ spec.patch_size], 3, 1)
+    length(timestamps) == grid_thw[1] || error(
         "internal Qwen3-VL video timestamp count mismatch",
     )
     return Qwen3VLProcessedVideo(

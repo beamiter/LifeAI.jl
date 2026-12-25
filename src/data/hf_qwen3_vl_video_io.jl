@@ -93,26 +93,23 @@ function qwen3_vl_sample_frame_indices(
     rounded = round(Int, clamped / Float64(factor)) * factor
     nframes = clamp(rounded, effective_min, effective_max)
 
-    if sampling === :adjacent_pairs
-        pairs = nframes ÷ 2
-        indices = Vector{Int}(undef, nframes)
-        for pair in 1:pairs
-            # Round half up without losing endpoint precision for large frame counts.
-            start = pairs == 1 ? cld(total - 2, 2) :
-                Int(div(widemul(pair - 1, total - 2) + (pairs - 1) ÷ 2, pairs - 1))
-            indices[2pair - 1] = start
-            indices[2pair] = start + 1
-        end
-        return indices
-    end
-    if nframes == 1
-        return Int[0]
+    # Space the starting indices of frames (or pairs) over the full clip.
+    # Integer half-up rounding avoids lost ties and overflowing the final
+    # endpoint when total_frames is too large to represent in Float64.
+    span = sampling === :adjacent_pairs ? 2 : 1
+    groups = nframes ÷ span
+    last_start = total - span
+    if groups == 1
+        span == 1 && return Int[0]
+        start = cld(last_start, 2)
+        return Int[start, start + 1]
     end
     indices = Vector{Int}(undef, nframes)
-    step = Float64(total - 1) / Float64(nframes - 1)
-    for idx in 1:nframes
-        pos = clamp(floor(Int, (idx - 1) * step + 0.5), 0, total - 1)
-        indices[idx] = pos
+    intervals = groups - 1
+    for group in 0:intervals
+        start = Int(div(widemul(group, last_start) + intervals ÷ 2, intervals))
+        indices[group * span + 1] = start
+        span == 2 && (indices[group * span + 2] = start + 1)
     end
     return indices
 end
