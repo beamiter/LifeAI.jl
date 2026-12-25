@@ -33,7 +33,7 @@ end
     queries = hcat(documents[:, 1], randn(rng, Float32, 64, 3), documents[:, 1])
     snapshot = copy(queries)
     normalized = memory.embeddings
-    for k in (1, 5, 16, 17, 257)
+    for k in (1, 5, 16, 17, 64, 129, 257)
         batches = retrieve_qwen3_semantic_memory(memory, queries; top_k=big(k))
         @test length(batches) == size(queries, 2)
         for (query, hits) in zip(eachcol(queries), batches)
@@ -66,14 +66,25 @@ end
 
 @testset "Semantic ranking preserves ties and signed-zero order" begin
     rng = Xoshiro(41)
-    for n in (1, 8, 16, 17, 257)
+    for n in (1, 8, 16, 17, 33, 34, 35, 257)
         for scores in (rand(rng, Float32[-1, -0.0, 0.0, 1], n), Float32.(1:n),
                        Float32.(n:-1:1), ones(Float32, n))
             order = sortperm(scores; by = -)
-            for k in 1:min(n, 17)
+            for k in union(1:min(n, 17), [n ÷ 2 + 1, n])
                 @test LifeAI._qwen3_semantic_order(scores, k) == order[1:k]
             end
         end
+    end
+end
+
+@testset "Semantic ranking scratch is bounded by top_k" begin
+    # A document-sized permutation would cost 512 KiB per query on 64-bit Julia.
+    scores = randn(Xoshiro(94), Float32, 65_536)
+    expected = sortperm(scores; by = -)
+    for k in (17, 64, 257)
+        @test LifeAI._qwen3_semantic_order(scores, k) == expected[1:k]
+        bytes = @allocated LifeAI._qwen3_semantic_order(scores, k)
+        @test bytes < sizeof(Int) * 2k + 4096
     end
 end
 

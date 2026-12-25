@@ -1,6 +1,17 @@
 # CPU 分词、采样和记忆检索的分配量对照
 
-同一台 Sapphire Rapids 云主机，Julia 1.12.6，默认优化级别，OpenBLAS 单线程。每一轮的两版使用相同的[基准脚本](../benchmarks/cpu_generation_memory.jl)、固定输入和仓库小型分词器。测量时分别加载两版相关源码，先预热，再取 9 次调用的中位数，日志加载取 5 次。表中单位为每次调用 Julia 累计分配的字节，不表示峰值内存或显存。共享主机的计时波动较大，表格只比较分配量。
+第一、二轮使用同一台 Sapphire Rapids 云主机，第三轮使用 Zen 4 云主机。各轮均使用 Julia 1.12.6，默认优化级别，OpenBLAS 单线程。每一轮的两版使用相同的[基准脚本](../benchmarks/cpu_generation_memory.jl)、固定输入和仓库小型分词器。测量时分别加载两版相关源码，先预热，再取 9 次调用的中位数，日志加载取 5 次。表中单位为每次调用 Julia 累计分配的字节，不表示峰值内存或显存。共享主机的计时波动较大，表格只比较分配量。
+
+## 第三轮，语义记忆检索，以 `14925e2` 为基线
+
+使用 10,000 篇文档、256 维 Float32 向量和 8 条查询，一次传入所有查询列。两版的命中文档、顺序和分数逐项一致。
+
+| 每条查询返回条数 | 基线 (B) | 本轮 (B) | 减少 |
+|---|---:|---:|---:|
+| 5 | 59,024 | 58,032 | 1.68% |
+| 64 | 1,430,064 | 149,072 | 89.58% |
+
+此前 `top_k > 16` 时，每条查询都为整份文档库分配排序索引。本轮让一批查询复用同一块索引缓冲区。先保留前 `k` 篇文档，后续只接纳得分严格高于当前入选下限的文档。缓冲区装满时，按得分降序、文档序号升序选出第 `k` 项，保留排名不低于它的文档并更新下限。扫描结束后再排出前 `k` 项的最终顺序。分数逐渐升高或 `k` 接近文档数时，额外排序可能增加耗时。
 
 ## 第二轮，以上一轮提交 `a449f1a` 为基线
 
@@ -43,6 +54,7 @@
 
 ```bash
 OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=. benchmarks/cpu_generation_memory.jl
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=/path/to/14925e2 benchmarks/cpu_generation_memory.jl
 OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=/path/to/a449f1a benchmarks/cpu_generation_memory.jl
 OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=/path/to/7150222 benchmarks/cpu_generation_memory.jl
 ```
@@ -51,6 +63,6 @@ OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=/path/to/7150222 benchm
 
 - 分词测试使用仓库小型字节词表。字符映射与请求内的词片段复用可以独立验证，但完整词表、文本重复率和语言都会影响收益。
 - 采样保留原词表长度的概率归约，防止 Float32 累积顺序改变临界 token。基准不包括模型前向。
-- 检索测试从现成向量开始。批量调用依次计算每个查询，共用一行分数。它不保留查询数乘文档数的分数矩阵。小于等于 16 个结果时，仅保留相应数量的排名索引。更大的 top-k 仍使用部分排序。
+- 检索测试从现成向量开始。批量调用依次计算每个查询，共用一行分数。它不保留查询数乘文档数的分数矩阵。返回不超过 16 条结果时，按插入顺序维护 `k` 个排名索引。更大的 `k` 使用最多 `min(2k, 文档数)` 个索引。
 - 文本建库的 `batch_size` 限制每次前向的文本数。索引本身仍需容纳全部文档向量。不同长度文本分组会改变填充，BF16 的微小差异可能影响接近并列的结果。
 - 日志由脚本在临时目录中生成。加载后会校验指纹。分块读取沿用原有文件身份、长度、权限与记录校验，指纹逐条更新，不再拼接完整日志。

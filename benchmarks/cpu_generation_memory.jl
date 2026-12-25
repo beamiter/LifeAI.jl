@@ -91,7 +91,12 @@ function benchmark_cpu(directory)
     if applicable(retrieve_qwen3_semantic_memory, memory, queries)
         batched() = retrieve_qwen3_semantic_memory(memory, queries; top_k=5)
         @assert batched() == independent()
-        measure(batched, "8 queries in one call")
+        measure(batched, "8 queries in one call (k=5)")
+        wide() = retrieve_qwen3_semantic_memory(memory, queries; top_k=64)
+        @assert wide() == [
+            retrieve_qwen3_semantic_memory(memory, q; top_k=64) for q in eachcol(queries)
+        ]
+        measure(wide, "8 queries in one call (k=64)")
     end
 
     hidden = randn(rng, Float32, 16, 1024, 32)
