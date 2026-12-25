@@ -103,6 +103,7 @@ test/
 | 10 | 147 | 高层显式 cache 复用、Float32/BF16 请求对照、零生成/EOS 与准备失败时保留旧请求 |
 | 10 | 148 | 独立采样 oracle、固定 uniform/RNG、dynamic/static/reuse 与 raw 入口失败原子性 |
 | 10 | 149 | 多图顺序/geometry、Float32/BF16 raw 生成、dynamic/static/reuse、精确上下文预算、坏图保留旧 cache，以及 BF16 context GEMM 步长/动态形状 GPU 回归 |
+| 10 | 151–152、157–168 | 视频容器与抽帧、批量缓存和生成上限、采样回放、定位与跟踪、逐帧处理的数值和内存回归 |
 
 `fixtures/` 只存在于拥有该证据的 Chapter 目录中。跨 Chapter 复用 fixture 时，
 测试显式引用其原始 Chapter，不复制第二份数据。`support/` 只存放无独立产品能力
@@ -114,6 +115,20 @@ test/
 
 ```bash
 julia --project=. test/runtests.jl
+```
+
+单独运行第 168 章视频预处理和语义检索测试，无需模型权重。
+
+```bash
+julia --project=. test/episodes/episode10_qwen3_vl_efficient_generation/chapter168_qwen3_vl_video_preprocessing/test_qwen3_vl_video_preprocessing.jl
+julia --project=. test/test_semantic_memory_ranking.jl
+```
+
+Python 离线测试覆盖 Ripple 上下文长度、Flint 推理记录和 Qwen3-VL 的长序列、跟踪及实拍框重放。CI 在独立虚拟环境安装 NumPy 2.3.5，测试本身无需联网。
+
+```bash
+python3 -m unittest discover -s test -p 'test_*.py'
+python3 -m unittest discover -s scripts -p 'test_*.py'
 ```
 
 启用 Reactant/XLA 专项：
