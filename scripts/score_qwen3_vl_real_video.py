@@ -97,8 +97,9 @@ def calibrate(prediction, fitted):
     cx = (a[0]+a[2])/2 + fitted["center_dx"]*pw
     cy = (a[1]+a[3])/2 + fitted["center_dy"]*ph
     w, h = pw*fitted["width_ratio"], ph*fitted["height_ratio"]
-    return [min(320,max(0,cx-w/2)), min(240,max(0,cy-h/2)),
-            min(320,max(0,cx+w/2)), min(240,max(0,cy+h/2))]
+    clipped = [max(0, cx-w/2), max(0, cy-h/2), min(320, cx+w/2), min(240, cy+h/2)]
+    # A fitted offset can move the entire prediction outside the image.
+    return clipped if clipped[0] < clipped[2] and clipped[1] < clipped[3] else None
 
 
 def first_frame_control(details):
