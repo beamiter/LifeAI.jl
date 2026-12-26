@@ -57,11 +57,16 @@ test/
     │   ├── chapter175_unet/
     │   ├── chapter176_dit/
     │   └── chapter177_diffusion_pipeline/
-    └── episode15_text_to_image/
-        ├── chapter178_cross_attention/
-        ├── chapter179_clip/
-        ├── chapter180_text_dit/
-        └── chapter181_text_to_image/
+    ├── episode15_text_to_image/
+    │   ├── chapter178_cross_attention/
+    │   ├── chapter179_clip/
+    │   ├── chapter180_text_dit/
+    │   └── chapter181_text_to_image/
+    └── episode16_stable_diffusion/
+        ├── chapter182_image_caption/
+        ├── chapter183_text_unet/
+        ├── chapter184_latent_diffusion/
+        └── chapter185_training/
 ```
 
 ## Chapter 索引
@@ -132,6 +137,10 @@ test/
 | 15 | 179 | CLIP 双塔、归一化、双向检索、因果遮罩、对比损失与参数更新 |
 | 15 | 180 | TextDiT 的图块与文本交互、批次隔离、手算注意力和梯度 |
 | 15 | 181 | 分词、联合梯度、正负提示词引导、采样重放、VAE 潜变量反标准化和解码 |
+| 16 | 182 | 本地 JSONL 与路径校验、JPEG 和 PNG、中心裁剪、透明背景及批次重放 |
+| 16 | 183 | 文本条件 U-Net、多尺度交叉注意力、瓶颈自注意力和梯度 |
+| 16 | 184 | 冻结后验和文本缓存、流式统计、后验采样、条件丢弃和引导解码 |
+| 16 | 185 | 三阶段训练、单样本尾批、随机数重放、继续训练、重载权重与文生图 |
 
 `fixtures/` 只存在于拥有该证据的 Chapter 目录中。跨 Chapter 复用 fixture 时，
 测试显式引用其原始 Chapter，不复制第二份数据。`support/` 只存放无独立产品能力
@@ -143,6 +152,12 @@ test/
 
 ```bash
 julia --project=. test/runtests.jl
+```
+
+第 182–185 章的测试会在临时目录写入小型图文数据，不联网。另可按[真实照片实验](../notes/episodes/episode16_stable_diffusion/README.md)运行完整训练。
+
+```bash
+OPENBLAS_NUM_THREADS=1 julia --project=. -e 'foreach(include, ARGS)' test/episodes/episode16_stable_diffusion/chapter*/test_*.jl
 ```
 
 第 178–181 章的文生图组件测试全部使用合成数据，可在 CPU 上运行。

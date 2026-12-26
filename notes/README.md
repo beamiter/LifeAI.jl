@@ -22,6 +22,7 @@
 - [`Episode 13 — 潜变量模型`](episodes/episode13_latent_models/README.md) 收录 Chapter 172–173（Open）。
 - [`Episode 14 — 扩散模型`](episodes/episode14_diffusion_models/README.md) 收录 Chapter 174–177（Open）。
 - [`Episode 15 — 从文本到图像`](episodes/episode15_text_to_image/README.md) 收录 Chapter 178–181（Open）。
+- [`Episode 16 — Stable Diffusion 与真实图文训练`](episodes/episode16_stable_diffusion/README.md) 收录 Chapter 182–185（Open）。
 
 ## Episode 与 Chapter
 
