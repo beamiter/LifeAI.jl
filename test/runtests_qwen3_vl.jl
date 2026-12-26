@@ -338,4 +338,9 @@ end
         "chapter198_qwen3_token_sequences",
         "test_qwen3_token_sequences.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter199_qwen3_continuation_scoring",
+        "test_qwen3_continuation_scoring.jl",
+    ))
 end

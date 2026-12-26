@@ -140,6 +140,7 @@ test/
 | 10 | 196 | 逐列频次与出现惩罚、提示词和窗口计数、共享缓冲区与采样记录隔离 |
 | 10 | 197 | 候选词元与偏置的逐列继承、词表编号、缓存复用、回调修改隔离和零预算校验 |
 | 10 | 198 | 多词元候选的分支、批量独立进度、完整标签停止、流式收尾、缓存复用和参数校验 |
+| 10 | 199 | 全词表候选打分、共享前缀、长短标签并列、图像与视频特征复用。文本、部署和评测对照见第 9、10、19、37 章 |
 | 12 | 171 | ViT 分块、逐头注意力数值对照、位置插值、分类与反向传播 |
 | 13 | 172 | AE 和 VAE 的向量及空间表示、高斯重参数化、KL、随机状态、重建项与训练梯度 |
 | 13 | 173 | 码本最近邻分块、重复编号梯度、直通估计、VQ-VAE 离散编解码与训练 |
@@ -213,7 +214,7 @@ julia --project=. test/episodes/episode13_latent_models/chapter173_vector_quanti
 julia --project=. test/episodes/episode12_vision_transformers/chapter171_vision_transformer/test_vision_transformer.jl
 ```
 
-第 169、190–198 章使用前面章节的视觉塔与解码器测试数据。可从仓库根目录按依赖顺序运行 Episode 09 和 10，主测试入口也会执行同一文件。没有指定 `LIFEAI_QWEN3_VL_2B_MODEL_DIR` 时跳过真实权重验证。另可用[混合批量 CPU 示例](../examples/qwen3_vl_mixed_batch.jl)对照提前停止前后的真实采样记录，核对每列的文本片段和最终回答。在模型目录参数后加 `--stop-strings` 可检查词元内和跨词元匹配。[重复惩罚示例](../examples/qwen3_vl_repetition.jl)让两个会话使用相同的问题和随机数，只对第二列启用惩罚。
+第 169、190–199 章使用前面章节的视觉塔与解码器测试数据。可从仓库根目录按依赖顺序运行 Episode 09 和 10，主测试入口也会执行同一文件。没有指定 `LIFEAI_QWEN3_VL_2B_MODEL_DIR` 时跳过真实权重验证。另可用[混合批量 CPU 示例](../examples/qwen3_vl_mixed_batch.jl)对照提前停止前后的真实采样记录，核对每列的文本片段和最终回答。在模型目录参数后加 `--stop-strings` 可检查词元内和跨词元匹配。[重复惩罚示例](../examples/qwen3_vl_repetition.jl)让两个会话使用相同的问题和随机数，只对第二列启用惩罚。
 
 ```bash
 julia --project=. test/runtests_qwen3_vl.jl

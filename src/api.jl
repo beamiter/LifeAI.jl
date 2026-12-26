@@ -136,6 +136,7 @@ export init_qwen3_vl_static_kv_cache, reset_qwen3_vl_static_kv_cache!
 export hf_qwen3_vl_text_prefill_static, hf_qwen3_vl_text_decode_step_static
 export Qwen3VLPreparedMedia
 export generate_hf_qwen3_vl_tokens, generate_hf_qwen3_vl
+export score_hf_qwen3_vl_tokens, score_hf_qwen3_vl
 export Qwen3VLBatchStaticKVCache, init_qwen3_vl_batch_static_kv_cache
 export generate_hf_qwen3_vl_batch_tokens, generate_hf_qwen3_vl_batch
 export stream_hf_qwen3_forward, stream_hf_qwen3_moe_forward
@@ -154,7 +155,7 @@ export ActivationCalibration, activation_second_moment
 export calibrate_hf_qwen3_activations
 export quantized_parameter_bytes, estimate_qwen3_quantized_bytes
 export load_hf_qwen3_quantized
-export load_hf_qwen3_bundle, generate_hf_text
+export load_hf_qwen3_bundle, generate_hf_text, score_hf_continuations
 export Qwen3DeploymentProfile, load_qwen3_deployment_profile
 export verify_qwen3_deployment_assets
 export qwen3_kv_cache_bytes
@@ -162,6 +163,7 @@ export HFQwen3BF16Session, init_hf_qwen3_bf16_session
 export load_hf_qwen3_bf16_session, reset_hf_qwen3_bf16_session!
 export prefill_hf_qwen3_bf16!, decode_hf_qwen3_bf16!
 export generate_hf_qwen3_bf16!, generate_hf_text!, fit_qwen3_chat_context
+export score_hf_qwen3_bf16!
 export HFQwen3MoEOffloadSession, qwen3_moe_offload_plan
 export load_hf_qwen3_moe_offload_session
 export reset_hf_qwen3_moe_offload_session!

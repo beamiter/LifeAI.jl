@@ -61,19 +61,11 @@ _hf_logprob_trace(trace, raw, ::Nothing) = trace
 function _hf_logprob_trace(trace, raw, count::Int)
     # Score the original model distribution, even if the chosen token was
     # promoted by a penalty or removed from the raw top N by a tie.
-    values = eltype(raw) === BFloat16 ? _sampling_float32(raw) : raw
-    Base.require_one_based_indexing(values)
-    0 <= count <= length(values) || throw(ArgumentError("top_logprobs exceeds the logits length"))
-    peak, best = findmax(values)
-    delta(i) = Float64(values[i]) - Float64(peak)
-    # Keep the leading unit mass separate for nearly certain tokens. Adding
-    # the peak back to the normalizer would also lose precision for huge ties.
-    tail = sum(i -> i == best ? 0.0 : exp(delta(i)), eachindex(values))
-    logmass = log1p(tail)
-    score(i) = delta(i) - logmass
-    ids = count == 0 ? Int[] : _stable_topk_order(values, count)
-    top_logprobs = [(; token_id=i, hf_token_id=i - 1, logprob=score(i)) for i in ids]
-    return merge(trace, (; model_logprob=score(trace.token_id), top_logprobs))
+    0 <= count <= length(raw) || throw(ArgumentError("top_logprobs exceeds the logits length"))
+    ctx = _hf_logprob_context(raw)
+    ids = count == 0 ? (1:0) : _stable_topk_order(ctx.values, count)
+    top_logprobs = [(; token_id=i, hf_token_id=i - 1, logprob=_hf_token_logprob(ctx, i)) for i in ids]
+    return merge(trace, (; model_logprob=_hf_token_logprob(ctx, trace.token_id), top_logprobs))
 end
 
 function _hf_greedy_choice(logits, host, capture_logits::Bool;

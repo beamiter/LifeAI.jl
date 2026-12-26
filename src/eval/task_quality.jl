@@ -236,9 +236,7 @@ end
 
 """Log probability of `token` under one column of logits, computed in Float64."""
 function _column_logprob(column::AbstractVector, token::Integer)
-    values = Float64.(column)
-    ceiling = maximum(values)
-    return values[token] - (ceiling + log(sum(exp.(value - ceiling) for value in values)))
+    return _hf_token_logprob(_hf_logprob_context(column), token)
 end
 
 """
@@ -282,19 +280,24 @@ function mmlu_loglikelihood_scores(
     ))
     if path !== :general && all(ids -> length(ids) == 1, continuations)
         result = forward(model, parameters, reshape(prompt_ids, :, 1))
-        column = Array(result.logits[:, end, 1])
-        return Float64[_column_logprob(column, only(ids)) for ids in continuations],
+        column = @view result.logits[:, end, 1]
+        ctx = _hf_logprob_context(result.logits isa Array ? column : Array(column))
+        return Float64[_hf_token_logprob(ctx, only(ids)) for ids in continuations],
             length(prompt_ids)
     end
     scores = Float64[]
     for ids in continuations
         tokens = vcat(prompt_ids, ids)
         result = forward(model, parameters, reshape(tokens, :, 1))
-        logits = Array(result.logits)
+        # Each continuation token is predicted by the preceding position.
+        # Transfer only that contiguous span, even for a long prompt.
+        positions = length(prompt_ids):(length(tokens) - 1)
+        columns = @view result.logits[:, positions, 1]
+        logits = result.logits isa Array ? columns : Array(columns)
         total = 0.0
         for (offset, token) in enumerate(ids)
             total += _column_logprob(
-                view(logits, :, length(prompt_ids) + offset - 1, 1),
+                view(logits, :, offset),
                 token,
             )
         end

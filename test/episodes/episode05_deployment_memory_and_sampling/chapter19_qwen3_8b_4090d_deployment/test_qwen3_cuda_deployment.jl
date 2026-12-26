@@ -21,6 +21,7 @@ using LifeAI:
     qwen3_dense_spec,
     qwen3_kv_cache_bytes,
     reset_hf_qwen3_bf16_session!,
+    score_hf_qwen3_bf16!,
     verify_qwen3_deployment_assets
 
 isdefined(@__MODULE__, :write_qwen3_tokenizer_fixture) ||
@@ -1095,6 +1096,78 @@ end
             max_new_tokens=1,
             strategy=:beam,
         )
+    end
+end
+
+@testset "BF16 continuation scoring reuses only live cache prefixes" begin
+    mktempdir() do directory
+        bundle = _qwen3_cuda_deployment_tiny_bundle(directory; max_seq_len=16)
+        session = init_hf_qwen3_bf16_session(bundle; context_tokens=8, prefill_chunk_tokens=3)
+        prompt = [1, 3, 5, 7, 9]
+        paths = [[7, 9, 11, 13], [8, 9, 11], [7, 10, 12], [7],
+                 [7, 9, 11, 13], [8, 9, 11, 12]]
+
+        # Independent teacher forcing with a fresh prefill for each candidate.
+        expected = map(paths) do path
+            logits = prefill_hf_qwen3_bf16!(session, prompt)
+            scores = Float64[]
+            for (i, id) in enumerate(path)
+                values = Float64.(LifeAI._sampling_float32(vec(logits)))
+                values .-= maximum(values)
+                push!(scores, values[id] - log(sum(exp, values)))
+                i == length(path) || (logits = decode_hf_qwen3_bf16!(session, id))
+            end
+            scores
+        end
+        prefill_hf_qwen3_bf16!(session, prompt)
+        next_logits = decode_hf_qwen3_bf16!(session, 23)
+        for cache in session.caches
+            fill!(cache.keys, BFloat16(NaN))
+            fill!(cache.values, BFloat16(NaN))
+        end
+        scored = score_hf_qwen3_bf16!(session, Int32.(prompt), paths)
+        @test scored.prompt_ids == prompt
+        @test scored.ranking === :sum
+        @test scored.best_index == argmax(sum.(expected))
+        @test scored.decode_steps == 7
+        @test length(scored.results) == length(paths)
+        for (path, scores, result) in zip(paths, expected, scored.results)
+            @test result.token_ids == path
+            @test result.token_logprobs ≈ scores
+            @test result.logprob ≈ sum(scores)
+            @test result.mean_logprob ≈ sum(scores) / length(scores)
+        end
+        @test session.position == length(prompt)
+        @test decode_hf_qwen3_bf16!(session, 23) == next_logits
+
+        # Encoding "hi" together would merge across the prompt boundary.
+        text = score_hf_qwen3_bf16!(session, "h", ["i", "i!", "i"]; ranking=:mean)
+        @test text.prompt_ids == [105]
+        @test [r.token_ids for r in text.results] == [[106], [106, 34], [106]]
+        @test text.ranking === :mean && text.decode_steps == 1
+        @test text.best_index == argmax([r.mean_logprob for r in text.results])
+        @test session.position == 1
+
+        # No cache slot is needed to score the last token of a path.
+        full = fill(1, session.context_tokens)
+        @test score_hf_qwen3_bf16!(session, full, [[2], [3]]).decode_steps == 0
+        @test session.position == length(full)
+        preserved = _qwen3_dense_session_state(session)
+        for (tokens, candidates, ranking) in (
+            (full, [[2, 3]], :sum), (prompt, [[2], fill(1, 5)], :mean),
+            (Int[], [[1]], :sum), (Bool[true], [[1]], :sum),
+            (prompt, [[1], [0]], :sum), (prompt, ["ok", ""], :mean),
+            (prompt, [[1]], :invalid),
+        )
+            @test_throws ArgumentError score_hf_qwen3_bf16!(session, tokens, candidates; ranking)
+            @test isequal(_qwen3_dense_session_state(session), preserved)
+        end
+
+        # A numerical failure after prefill invalidates the entire request.
+        fill!(view(session.parameters.token_embedding.weight, :, 42), BFloat16(NaN))
+        @test_throws ArgumentError score_hf_qwen3_bf16!(session, prompt, [[42, 2]])
+        @test session.position == 0
+        @test_throws ArgumentError decode_hf_qwen3_bf16!(session, 1)
     end
 end
 

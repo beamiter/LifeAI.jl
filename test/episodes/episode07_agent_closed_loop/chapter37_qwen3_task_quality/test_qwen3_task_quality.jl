@@ -186,6 +186,92 @@ end
     @test_throws ArgumentError accuracy_report(EvalItemResult[])
 end
 
+include("mmlu_tokenizer_fixture.jl")
+
+@testset "Raw log probabilities agree across evaluation and generation" begin
+    for T in (Float16, Float32, Float64)
+        raw = T[floatmax(T), floatmax(T), -floatmax(T)]
+        ctx = LifeAI._hf_logprob_context(raw)
+        @test ctx.values === raw
+        @test LifeAI._column_logprob(raw, 1) === -log(2.0)
+        @test LifeAI._hf_token_logprob(ctx, 3) === -2.0 * Float64(floatmax(T)) - log(2.0)
+        trace = LifeAI._hf_logprob_trace((; token_id=2), raw, 2)
+        @test trace.model_logprob === LifeAI._column_logprob(raw, 2)
+        @test [t.token_id for t in trace.top_logprobs] == [1, 2]
+        @test all(t -> t.logprob === trace.model_logprob, trace.top_logprobs)
+    end
+    @test LifeAI._column_logprob([1.0], 1) === 0.0
+    @test LifeAI._column_logprob([0.0, -50.0], 1) === -log1p(exp(-50.0))
+    @test_throws BoundsError LifeAI._column_logprob([0.0], 2)
+    for bad in (Float64[], [NaN], [Inf], [0.0, -Inf])
+        @test_throws ArgumentError LifeAI._column_logprob(bad, 1)
+    end
+
+    bits = UInt16[0x0001, 0x8001, 0x3f80, 0x4000]
+    raw = collect(reinterpret(BFloat16, bits))
+    ctx = LifeAI._hf_logprob_context(view(raw, [2, 1, 3, 4]))
+    @test reinterpret(UInt32, ctx.values) == UInt32.(bits[[2, 1, 3, 4]]) .<< 16
+    @test LifeAI._column_logprob(raw, 4) ≈ 2.0 - log(2.0 + exp(1.0) + exp(2.0))
+end
+
+@testset "MMLU fast and general scoring without model weights" begin
+    mktempdir() do directory
+        item = CHAPTER37_SAMPLE_ITEM
+        prompt = mmlu_loglikelihood_prompt(item)
+        tokenizer = mmlu_tokenizer_fixture(directory)
+        n = length(encode(tokenizer, prompt; add_special_tokens=false))
+        ids = [only(encode(tokenizer, text; add_special_tokens=false))
+               for text in (" A", " B", " C", " D")]
+        logits = zeros(Float64, length(tokenizer), n + 1, 1)
+        logits[ids, n, 1] = [1, 2, -3, 1]
+        calls = Ref(0)
+        function forward(_, _, tokens)
+            calls[] += 1
+            return (; logits=logits[:, 1:size(tokens, 1), :])
+        end
+        expected = logits[ids, n, 1] .- log(sum(exp, logits[:, n, 1]))
+        for path in (:fast, :auto, :general)
+            calls[] = 0
+            scores, count = mmlu_loglikelihood_scores(
+                nothing, nothing, tokenizer, item; path, forward)
+            @test calls[] == (path === :general ? 4 : 1)
+            @test scores ≈ expected
+            @test count == n
+        end
+
+        # Tied extreme maxima lose their log(2) if the shift is added back.
+        logits[ids[[1, 3]], n, 1] .= floatmax(Float64)
+        for path in (:fast, :general)
+            scores, _ = mmlu_loglikelihood_scores(
+                nothing, nothing, tokenizer, item; path, forward)
+            @test scores == [-log(2.0), -floatmax(Float64), -log(2.0), -floatmax(Float64)]
+        end
+
+        split = load_hf_qwen3_tokenizer(write_qwen3_tokenizer_fixture(directory))
+        split_n = length(encode(split, prompt; add_special_tokens=false))
+        parts = [encode(split, text; add_special_tokens=false) for text in (" A", " B", " C", " D")]
+        @test all(ids -> length(ids) == 2, parts)
+        # Only the two predicting positions are valid. The first predicts
+        # the shared space, and only the second distinguishes the letters.
+        raw = fill(NaN, length(split), split_n + 2, 1)
+        raw[:, split_n:(split_n + 1), 1] .= 0
+        raw[first(parts[1]), split_n, 1] = 3
+        raw[last.(parts), split_n + 1, 1] = [1, 2, -3, 1]
+        space = 3 - log(sum(exp, raw[:, split_n, 1]))
+        letters = raw[:, split_n + 1, 1]
+        expected_split = space .+ letters[last.(parts)] .- log(sum(exp, letters))
+        split_forward(_, _, _) = (; logits=raw)
+        @test_throws ArgumentError mmlu_loglikelihood_scores(
+            nothing, nothing, split, item; path=:fast, forward=split_forward)
+        scores, _ = mmlu_loglikelihood_scores(nothing, nothing, split, item; forward=split_forward)
+        @test scores ≈ expected_split
+        wrapped(_, _, _) = (; logits=view(raw, :, :, :))
+        scores, _ = mmlu_loglikelihood_scores(
+            nothing, nothing, split, item; path=:general, forward=wrapped)
+        @test scores ≈ expected_split
+    end
+end
+
 # Opt-in: the offline tests above cover the harness. Only the real 0.6B checkpoint
 # can show that our loglikelihood scoring agrees with HuggingFace item by item.
 const CHAPTER37_REFERENCE =

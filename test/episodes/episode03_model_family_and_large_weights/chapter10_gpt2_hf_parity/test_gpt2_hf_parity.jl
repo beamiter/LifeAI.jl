@@ -261,6 +261,32 @@ end
 
 include(joinpath(@__DIR__, "..", "..", "..", "support", "gpt2_byte_fixture.jl"))
 
+@testset "GPT-2 continuation scoring with byte BPE and learned positions" begin
+    tokenizer = _gpt2_byte_fixture()
+    model = GPTModel(LifeAI.vocab_size(tokenizer), 8, 2, 1; max_seq_len=12, use_rope=false,
+        position_embedding_type=:learned_absolute, use_bias=true, lm_head_bias=false,
+        mlp_type=:gelu_new, tie_embeddings=true)
+    parameters, states = Lux.setup(Xoshiro(199), model)
+    bundle = (; model, parameters, states, tokenizer)
+    labels = [" hi", " hi.", " hi!", "你好", "hi!", " hi."]
+    paths = [encode(tokenizer, label; add_special_tokens=false) for label in labels]
+    for cache in (:dynamic, :static)
+        scores = LifeAI.score_hf_continuations(bundle, "hi", labels; cache)
+        @test scores.prompt_ids == [257]
+        @test scores.decode_steps == length(Set(Tuple(p[1:i]) for p in paths for i in 1:length(p)-1))
+        for (row, path) in zip(scores.results, paths)
+            @test row.token_ids == path
+            inputs = reshape([scores.prompt_ids; path[1:end-1]], :, 1)
+            full, _ = model(inputs, parameters, states)
+            for (i, id) in enumerate(path)
+                v = Float64.(full[:, i, 1])
+                @test row.token_logprobs[i] ≈ v[id] - log(sum(exp, v)) atol=2e-5
+            end
+        end
+        @test scores.results[2] == scores.results[6]
+    end
+end
+
 @testset "GPT-2 raw byte BPE and repeated end-of-text boundaries" begin
     tokenizer = _gpt2_byte_fixture()
     byte_ids(text) = Int.(codeunits(text)) .+ 1

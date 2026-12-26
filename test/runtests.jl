@@ -116,6 +116,7 @@ end
 
     @testset "Chapter 09 — Sampling and inference" begin
         include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_qwen3_sampling_inference.jl"))
+        include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_hf_continuations.jl"))
     end
 end
 

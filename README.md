@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[完整候选打分](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter199_qwen3_continuation_scoring.md)支持一次比较多个答案。Qwen3、GPT-2、Qwen3-VL 和 Qwen3 BF16 会话都可按对数概率总和或逐词元均值排序。[Qwen3-0.6B 示例](examples/qwen3_continuation_scoring.jl)给三个 JSON 答案打分，复用提示词和共同前缀后只需 6 次解码，逐个评分需要 12 次。
+
 [Qwen3 多词元候选](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter198_qwen3_token_sequences.md)支持用 `allowed_token_sequences` 指定完整答案，例如多个城市名或固定格式的分类结果。视觉批量聊天可逐列配置。[真实权重示例](examples/qwen3_token_sequences.jl)从三个 JSON 对象中选择一个，逐步检查分支概率并解析最终输出。
 
 [Qwen3 词元控制](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter197_qwen3_token_controls.md)支持用 `allowed_token_ids` 限定输出范围，用 `logit_bias` 调整指定词元的分数。文本和视觉生成均可使用，批量聊天支持逐列覆盖。[三选一示例](examples/qwen3_token_controls.jl)用真实权重复算候选概率。[CPU 基准](benchmarks/sampling_workspace.jl)可对照前后版本的 top-p 分配量与耗时。

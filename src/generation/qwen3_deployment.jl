@@ -1078,6 +1078,55 @@ function decode_hf_qwen3_bf16!(
     return result.logits
 end
 
+"""
+    score_hf_qwen3_bf16!(session, prompt_tokens, candidates; ranking=:sum)
+
+Score complete candidate continuations under the raw model distribution.
+Pass a prompt and candidates as one-based token IDs or as strings. Strings
+are encoded independently without a chat template or added special tokens.
+Candidates may repeat or be prefixes of one another. Use `ranking=:mean`
+to rank by mean log probability per token instead of total log probability.
+
+The result contains `prompt_ids`, per-candidate `results` in input order,
+`best_index`, `ranking` and `decode_steps`. The session prefills the prompt
+once and decodes each distinct nonempty proper prefix once. The last token
+of a candidate needs no cache slot. On success only the prompt remains
+active, so the next decode can append a chosen token. Invalid arguments
+leave the cache unchanged. An execution failure resets the logical position.
+"""
+function score_hf_qwen3_bf16!(
+    session::HFQwen3BF16Session,
+    prompt_tokens,
+    candidates;
+    ranking=:sum,
+)
+    _validate_hf_qwen3_bf16_session(session)
+    tokens = prompt_tokens isa AbstractString ?
+        encode(session.tokenizer, prompt_tokens; add_special_tokens=false) : prompt_tokens
+    prompt_ids = _qwen3_session_token_vector(session, tokens)
+    prepared = _hf_prepare_continuations(candidates, session.model.vocab_size;
+        tokenizer=session.tokenizer, ranking)
+    length(prompt_ids) <= session.context_tokens - (prepared.longest - 1) ||
+        throw(ArgumentError("prompt plus candidate prefixes exceeds session context_tokens"))
+
+    # Depth-first traversal keeps every ancestor in place. The static cache
+    # overwrites position + 1 before exposing only 1:position+1 to attention.
+    function decode_prefix(id, position)
+        session.position = position
+        next_logits = decode_hf_qwen3_bf16!(session, id)
+        return next_logits, session.position
+    end
+    try
+        logits = prefill_hf_qwen3_bf16!(session, prompt_ids)
+        result = _hf_score_continuations(decode_prefix, prompt_ids, prepared, logits, session.position)
+        session.position = length(prompt_ids)
+        return result
+    catch
+        session.position = 0
+        rethrow()
+    end
+end
+
 function _qwen3_session_strategy(
     session::HFQwen3BF16Session,
     strategy::Symbol,
