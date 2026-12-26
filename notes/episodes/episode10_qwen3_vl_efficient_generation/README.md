@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录 Chapter 46–149、151–152、157–170、190–203
+> 收录 Chapter 46–149、151–152、157–170、190–204
 
 ## 本卷主题
 
@@ -152,6 +152,7 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 132. [Chapter 201 — 提示词复用与静态缓存有效区](chapter201_qwen3_reusable_scoring.md)（CPU 真实权重核对）
 133. [Chapter 202 — 精确筛选前 K 个候选与 MoE 提示词复用](chapter202_qwen3_top_continuations.md)（CPU 真实权重核对）
 134. [Chapter 203 — 候选分差决策与按需静态缓存](chapter203_qwen3_continuation_decisions.md)（CPU 真实权重核对）
+135. [Chapter 204 — 跨提示词复用候选与生成约束](chapter204_qwen3_candidate_reuse.md)（CPU 真实权重核对）
 
 ## 预期能力变化
 

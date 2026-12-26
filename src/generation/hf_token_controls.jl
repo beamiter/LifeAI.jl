@@ -13,8 +13,8 @@ function _hf_control_token_id(value, vocab_size, name)
     return id
 end
 
-# The positional argument is internal to batch overrides. Public inputs
-# always go through validation and never supply mutable trie storage.
+# The positional argument is internal to batch overrides. Prepared candidates
+# share a read-only trie. Scores and sequence cursors stay request-local.
 function _hf_token_policy(vocab_size, inherited::Union{Nothing,_HFTokenTrie}=nothing;
                           allowed_token_ids=nothing, logit_bias=nothing,
                           allowed_token_sequences=nothing)

@@ -44,8 +44,9 @@ The maximum is per candidate and must be a positive integer.
 
 Both `:dynamic` and `:static` retain the complete prompt. The static text
 cache reserves the prompt length plus `max_candidate_tokens - 1` positions.
-Each scoring call may change
-the candidates and ranking. A single-token list needs no decoder step.
+Each scoring call may change the candidates and ranking. You can use
+`max_candidate_tokens=set.longest` with [`prepare_hf_candidates`](@ref).
+A single-token list needs no decoder step.
 """
 function prepare_hf_scoring(bundle, prompt; max_candidate_tokens, cache=:dynamic,
                             device=get_device(bundle.parameters))
@@ -77,7 +78,11 @@ end
 function _hf_prompt_continuations(prompt, candidates, ranking)
     prepared = _hf_prepare_continuations(candidates, prompt.vocab_size;
         tokenizer=prompt.tokenizer, ranking)
-    prepared.longest <= prompt.max_candidate_tokens || throw(ArgumentError(
-        "candidate exceeds max_candidate_tokens for the prepared prompt"))
+    _hf_check_candidate_limit(prompt, prepared.longest)
     return prepared
+end
+
+function _hf_check_candidate_limit(prompt, longest)
+    longest <= prompt.max_candidate_tokens || throw(ArgumentError(
+        "candidate exceeds max_candidate_tokens for the prepared prompt"))
 end

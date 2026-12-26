@@ -276,6 +276,12 @@ Duplicate paths count once. No label may be a proper prefix of another,
 and stop IDs are only allowed at the end. A positive token budget must fit
 the longest label. Bias and sampling filters still apply at each branch.
 
+For repeated requests, pass `allowed_token_sequences=plan` with a plan from
+[`prepare_hf_candidates`](@ref). The first constrained generation builds a
+shared prefix tree. Each request tracks its own position. A plan containing
+a label and one of its extensions remains valid for scoring, but constrained
+generation rejects it.
+
 Set `top_logprobs=N` (0 through the vocabulary size) to add `model_logprob`
 for the chosen token and `top_logprobs` for the N highest-scoring tokens to
 each trace step. These are natural log probabilities over the original model

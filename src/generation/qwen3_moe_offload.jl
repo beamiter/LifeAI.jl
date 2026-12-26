@@ -2255,7 +2255,9 @@ end
     score_hf_qwen3_moe_offload!(session, prompt_tokens, candidates; ranking=:sum)
 
 Score complete continuations using one-based token IDs. The offload session
-does not load a tokenizer. Results follow [`score_hf_continuations`](@ref),
+does not load a tokenizer. To prepare text answers separately, use
+[`prepare_hf_candidates`](@ref) with a compatible tokenizer and pass the
+result as `candidates`. Results follow [`score_hf_continuations`](@ref),
 with `ranking=:sum` for total or `ranking=:mean` for mean log probability.
 
 Prefill the prompt once and decode each distinct nonempty proper prefix once.

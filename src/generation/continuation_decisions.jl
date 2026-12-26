@@ -2,9 +2,14 @@
 # without doing this first could return two copies of the same winner.
 function _hf_distinct_choices(prepared)
     paths = prepared.paths
-    original = unique(i -> paths[i], eachindex(paths))
+    original = haskey(prepared, :set) ? prepared.set._original :
+        unique(i -> paths[i], eachindex(paths))
     length(original) >= 2 || throw(ArgumentError(
         "at least two distinct candidates are required"))
+    if haskey(prepared, :set)
+        set = prepared.set
+        return merge(prepared, (; paths=set._distinct, order=set._distinct_order)), original
+    end
     return merge(prepared, (; paths=paths[original])), original
 end
 
@@ -38,6 +43,7 @@ Find the two highest-scoring **distinct** token sequences using the exact
 search from [`top_hf_continuations`](@ref). Supply at least two different
 token sequences. Duplicates refer to the first matching input index.
 Choose by total log probability (`:sum`) or mean per token (`:mean`).
+A [`HFCandidateSet`](@ref) reuses the same token IDs across all prompts.
 
 A single prompt returns `indices` and `results` in rank order, `prompt_ids`,
 `ranking`, `decode_steps`, the score difference `margin`, and `reason`.
@@ -81,9 +87,10 @@ function decide_hf_continuation(prompts::Union{AbstractVector,Tuple}, candidates
     prepared = _hf_prompt_continuations(first_prompt, candidates, ranking)
     distinct, original = _hf_distinct_choices(prepared)
     for prompt in Iterators.drop(prompts, 1)
-        prepared.longest <= prompt.max_candidate_tokens || throw(ArgumentError(
-            "candidate exceeds max_candidate_tokens for a prepared prompt"))
-        if prompt.tokenizer !== first_prompt.tokenizer || prompt.vocab_size != first_prompt.vocab_size
+        _hf_check_candidate_limit(prompt, prepared.longest)
+        if candidates isa HFCandidateSet
+            _hf_check_candidate_vocab(candidates, prompt.vocab_size)
+        elseif prompt.tokenizer !== first_prompt.tokenizer || prompt.vocab_size != first_prompt.vocab_size
             other = _hf_prompt_continuations(prompt, candidates, ranking)
             other.paths == prepared.paths || throw(ArgumentError(
                 "candidate token IDs and order must match across prompts"))
@@ -94,7 +101,9 @@ function decide_hf_continuation(prompts::Union{AbstractVector,Tuple}, candidates
         # Models can pad the same token vocabulary to different widths.
         inputs = merge(distinct, (; prompt.vocab_size))
         report = _hf_decide_prepared(prompt, inputs, original, min_margin)
-        # The paths are shared across traversals, but callers own the rows.
+        # A reusable set already returns owned paths. A raw list was
+        # tokenized once for the group and still needs per-report copies.
+        candidates isa HFCandidateSet && return report
         rows = [merge(row, (; token_ids=copy(row.token_ids))) for row in report.results]
         merge(report, (; results=rows))
     end

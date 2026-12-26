@@ -779,6 +779,7 @@ end
             # AB is a complete candidate, even while the stream is holding
             # both bytes for a possible ABC delimiter.
             sequences = [[66, 67], [66, 68, 69]]
+            plan = LifeAI.prepare_hf_candidates(bundle, sequences)
             fragments = String[]
             constrained = generate_hf_qwen3_bf16!(session, tokens; strategy,
                 max_new_tokens=4, allowed_token_sequences=sequences, top_k=1,
@@ -791,6 +792,12 @@ end
             @test join(fragments) == constrained.completion == "AB"
             @test session.position == length(tokens) + 1
             @test length(constrained.trace) == 2
+            replay = generate_hf_qwen3_bf16!(session, tokens; strategy,
+                max_new_tokens=4, allowed_token_sequences=plan, top_k=1,
+                logit_bias=Dict(67 => 100), stop_strings="ABC", rng=Xoshiro(198))
+            @test replay.generated_ids == constrained.generated_ids
+            @test replay.trace == constrained.trace
+            @test replay.stop_reason === :sequence
         end
         single = generate_hf_text!(session, "hi"; chat=false, strategy=:greedy,
             max_new_tokens=3, allowed_token_sequences=[[66]])
@@ -1206,6 +1213,11 @@ end
         @test decision.indices == distinct
         @test decision.results == expected.results[distinct]
         @test decision.margin == only(LifeAI.continuation_consensus([expected]).margins)
+        plan = LifeAI.prepare_hf_candidates(prepared, paths)
+        @test score_hf_qwen3_bf16!(reference, prompt, plan) == expected
+        @test score_hf_continuations(prepared, plan) == expected
+        @test LifeAI.top_hf_continuations(prepared, plan; k=3) == top
+        @test LifeAI.decide_hf_continuation(prepared, plan) == decision
         fill!(first_batch.prompt_ids, 2)
         fill!(first(first_batch.results).token_logprobs, NaN)
         @test score_hf_continuations(prepared, other; ranking=:mean) == alternate
@@ -1236,6 +1248,9 @@ end
         text = prepare_hf_qwen3_bf16_scoring(bundle, "h"; max_candidate_tokens=2)
         labels = ["i", "i!", "i"]
         @test score_hf_continuations(text, labels) == score_hf_qwen3_bf16!(reference, "h", labels)
+        replies = LifeAI.prepare_hf_candidates(bundle, labels)
+        @test score_hf_qwen3_bf16!(reference, "h", replies; ranking=:mean) ==
+              score_hf_continuations(text, labels; ranking=:mean)
         @test LifeAI.decide_hf_continuation(text, ["i", "i", "i!"]).indices == [1, 3]
         @test_throws ArgumentError LifeAI.decide_hf_continuation(text, ["i", "i"])
         full = prepare_hf_qwen3_bf16_scoring(bundle, fill(2, 12); max_candidate_tokens=1)

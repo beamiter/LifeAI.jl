@@ -28,12 +28,15 @@ function _hf_token_trie(sequences, vocab_size)
         push!(paths, Int[_hf_control_token_id(id, vocab_size, "allowed_token_sequences ID")
                          for id in path])
     end
+    return _hf_sorted_token_trie(sort!(paths))
+end
 
+function _hf_sorted_token_trie(paths)
     # Lexicographic order puts shorter prefixes first. While inserting a
     # path we only need to check the last edge at each node, even for ties.
     nodes = [_HFSequenceNode()]
     interior = Set{Int}()
-    for path in sort!(paths)
+    for path in paths
         node = first(nodes)
         for (depth, id) in enumerate(path)
             terminal = depth == length(path)
@@ -54,6 +57,23 @@ function _hf_token_trie(sequences, vocab_size)
         end
     end
     return _HFTokenTrie(nodes, interior, maximum(length, paths))
+end
+
+# Scoring permits a label and its extensions. Check this restriction only
+# when generation first needs the trie, without reordering the saved paths.
+mutable struct _HFCandidateTrieCache
+    const guard::ReentrantLock
+    trie::Union{Nothing,_HFTokenTrie}
+end
+_HFCandidateTrieCache() = _HFCandidateTrieCache(ReentrantLock(), nothing)
+
+function _hf_candidate_trie!(cache::_HFCandidateTrieCache, paths, order)
+    return lock(cache.guard) do
+        if cache.trie === nothing
+            cache.trie = _hf_sorted_token_trie(view(paths, order))
+        end
+        return cache.trie::_HFTokenTrie
+    end
 end
 
 # Only the current node is request-local. No generated prefix is rescanned.

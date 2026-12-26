@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 204 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter204_qwen3_candidate_reuse.md)新增 `prepare_hf_candidates`。分类标签或选项固定时，可以在不同提示词之间复用候选集，用于完整打分、前 K 名筛选、分差决策和受限生成。[Qwen3-0.6B 实测](benchmarks/qwen3_candidate_reuse.jl)中，提示词预填充后对 63 个单词元选项取前 5 名，每次调用的分配量从 138,656 降到 3,536 字节。一次性准备开销和[长前缀基准](benchmarks/hf_candidate_reuse.jl)另计。
+
 [第 203 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter203_qwen3_continuation_decisions.md)新增 `decide_hf_continuation`，比较分数最高的两个不同答案，支持按分差和多条提示词的首选决定是否作答。Qwen3 和 GPT-2 文本打分会按需分配静态 K/V。[Qwen3-0.6B 对照](benchmarks/qwen3_continuation_decisions.jl)中，29 个提示词元和 2 个候选词元只预留 30 个位置，K/V 数组从整窗的 896 MiB 减到 6.56 MiB，所有候选分数一致。
 
 [第 202 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter202_qwen3_top_continuations.md)新增 `top_hf_continuations`，只取前 K 个候选时可以跳过已无法入选的分支。[Qwen3-0.6B 实测](benchmarks/qwen3_top_continuations.jl)在八个带句号的城市名中选第一名，解码从 8 步减至 1 步，首选和逐词元分数与完整打分一致。Qwen3 MoE 卸载会话也支持跨轮复用提示词。

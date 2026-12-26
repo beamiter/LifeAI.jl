@@ -869,6 +869,13 @@ end
     prompt = Int32[2, 3]
     paths = [[4, 6, 7, 8], [5, 6, 7], [4, 6], [4, 7, 8], [4, 6, 7, 8], [5]]
     expected = score_hf_qwen3_moe_offload!(source, prompt, paths)
+    plan = prepare_hf_candidates(paths; vocab_size=32)
+    @test score_hf_qwen3_moe_offload!(source, prompt, plan) == expected
+    outside = prepare_hf_candidates([[4, 6], [4, 18]]; vocab_size=32)
+    rejected = _qwen3_offload_atomic_failure(source) do
+        score_hf_qwen3_moe_offload!(source, prompt, outside)
+    end
+    @test rejected.failure isa ArgumentError && rejected.unchanged
     prefill_hf_qwen3_moe_offload!(source, [7, 8])
     resumed = decode_hf_qwen3_moe_offload!(source, 9)
     prefill_hf_qwen3_moe_offload!(source, [7, 8])
@@ -930,6 +937,8 @@ end
     @test_throws ArgumentError score_hf_continuations(prepared, ["text"])
     @test_throws ArgumentError top_hf_continuations(prepared, [[1], fill(1, 5)])
     @test score_hf_continuations(prepared, paths) == expected
+    @test score_hf_continuations(prepared, plan) == expected
+    @test_throws ArgumentError score_hf_continuations(prepared, outside)
     for ranking in (:sum, :mean)
         field = ranking === :sum ? :logprob : :mean_logprob
         order = sortperm(expected.results; by=row -> getproperty(row, field), rev=true)
@@ -938,12 +947,14 @@ end
             @test best.indices == order[1:k]
             @test best.results == expected.results[order[1:k]]
             @test best.decode_steps <= expected.decode_steps
+            @test top_hf_continuations(prepared, plan; k, ranking) == best
         end
         decision = decide_hf_continuation(prepared, paths; ranking)
         distinct = unique(i -> paths[i], order)[1:2]
         @test decision.indices == distinct
         @test decision.results == expected.results[distinct]
         @test decision.decode_steps <= expected.decode_steps
+        @test decide_hf_continuation(prepared, plan; ranking) == decision
     end
     # Interrupt a branch after its first KV write, then reuse the saved root.
     fail[] = true

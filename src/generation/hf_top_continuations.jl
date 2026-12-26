@@ -100,11 +100,11 @@ function _hf_top_from_context(advance, prompt_ids, prepared, context, state, k)
     if longest == 1
         values = [_hf_token_logprob(context, only(ids)) for ids in paths]
         indices = collect(_stable_topk_order(values, k))
-        results = [_hf_scored_continuation(paths[i], [values[i]]) for i in indices]
+        results = [_hf_scored_continuation(_hf_output_path(prepared, paths[i]), [values[i]]) for i in indices]
         return (; prompt_ids, indices, results, ranking, decode_steps=0)
     end
 
-    order = sortperm(paths)
+    order = _hf_path_order(prepared)
     pending = _HFContinuationBranch[]
     parents = Tuple{Int,Int,Any}[]
     parent_limit = ndigits(length(paths); base=2)
@@ -141,7 +141,7 @@ function _hf_top_from_context(advance, prompt_ids, prepared, context, state, k)
     end
     indices = [-entry[2] for entry in sort!(heap; rev=true)]
     results = map(indices, heap) do i, entry
-        _hf_scored_continuation(paths[i], entry[3])
+        _hf_scored_continuation(_hf_output_path(prepared, paths[i]), entry[3])
     end
     return (; prompt_ids, indices, results, ranking, decode_steps)
 end
@@ -162,6 +162,7 @@ text bundle. The latter prepares the prompt once per call. Rank by total log
 probability (`:sum`) or mean log probability per token (`:mean`). Ties keep
 input order and duplicates occupy separate positions. Supply an integer
 `1 ≤ k ≤ length(candidates)`. All candidate IDs and lengths are validated.
+Reuse a fixed list with [`prepare_hf_candidates`](@ref).
 
 Return `prompt_ids`, one-based input `indices` in rank order, corresponding
 `results` as in [`score_hf_continuations`](@ref), `ranking`, and the actual

@@ -363,4 +363,9 @@ end
         "chapter203_qwen3_continuation_decisions",
         "test_qwen3_vl_continuation_decisions.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter204_qwen3_candidate_reuse",
+        "test_qwen3_vl_candidate_reuse.jl",
+    ))
 end

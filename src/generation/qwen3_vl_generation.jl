@@ -557,8 +557,9 @@ add a value in [-100, 100] per ID after history penalties and before
 temperature and filtering, e.g. `logit_bias=Dict(7 => 2.0)`. Both controls
 apply to greedy and sampled generation. IDs retain their vocabulary numbering.
 To restrict the entire answer, set `allowed_token_sequences` to a nonempty
-list of nonempty ID sequences such as `[[2, 7], [2, 9, 4]]`. No candidate
-may be a prefix of another. A positive budget must fit the longest one.
+list of nonempty ID sequences such as `[[2, 7], [2, 9, 4]]` or a reusable
+[`HFCandidateSet`](@ref). No candidate may be a proper prefix of another.
+A positive budget must fit the longest one.
 Stop IDs may only appear at the end. Sequence constraints can be combined
 with `logit_bias` and are mutually exclusive with `allowed_token_ids`.
 Completing a sequence yields `:sequence` unless EOS or a callback takes priority.

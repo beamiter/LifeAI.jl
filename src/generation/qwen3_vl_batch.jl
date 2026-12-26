@@ -266,8 +266,9 @@ frequency_penalty=0)`. The three penalties share that column's history,
 excluding batch padding.
 
 Both strategies inherit `allowed_token_ids`, `allowed_token_sequences` and
-`logit_bias` independently. Each column follows its own sequence and may
-finish early with `:sequence`. To replace shared sequences with an ID list
+`logit_bias` independently. A shared or per-column `allowed_token_sequences`
+can be a reusable [`HFCandidateSet`](@ref). Each column follows its own
+sequence and may finish early with `:sequence`. To replace shared sequences with an ID list
 for one column, use `(; allowed_token_sequences=nothing, allowed_token_ids=[2, 5])`.
 All controls use one-based IDs as in [`generate_hf_qwen3_vl_tokens`](@ref).
 Only sampled columns record a distribution when `capture_distribution=true`.

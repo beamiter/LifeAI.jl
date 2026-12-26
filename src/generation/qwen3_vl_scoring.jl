@@ -53,8 +53,8 @@ end
                              allow_video=false)
 
 Score complete continuations of one Qwen3-VL prompt. Supply a nonempty list
-of nonempty, one-based token ID sequences. Repeated candidates and prefixes
-of other candidates are valid. Visual prompts use the same features and
+of nonempty, one-based token ID sequences or a [`HFCandidateSet`](@ref).
+Repeated candidates and prefixes of other candidates are valid. Visual prompts use the same features and
 layout as [`generate_hf_qwen3_vl_tokens`](@ref).
 
 Each entry of `results` corresponds to the same input position and contains
@@ -96,7 +96,8 @@ leading whitespace that belongs to the reply. All replies share the visual
 features and prompt prefill. Choose `cache=:static` for a single bounded KV
 buffer or keep the default `:dynamic`. See [`score_hf_qwen3_vl_tokens`](@ref)
 for the ranking modes and return fields. To reuse a prompt across calls,
-see [`prepare_hf_qwen3_vl_scoring`](@ref).
+see [`prepare_hf_qwen3_vl_scoring`](@ref). To reuse answers across prompts,
+pass a set from [`prepare_hf_candidates`](@ref).
 """
 function score_hf_qwen3_vl(
     vision_parameters, text_parameters, tokenizer::HFQwen3Tokenizer, messages, candidates;

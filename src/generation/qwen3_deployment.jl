@@ -1140,6 +1140,7 @@ end
 Score complete candidate continuations under the raw model distribution.
 Pass a prompt and candidates as one-based token IDs or as strings. Strings
 are encoded independently without a chat template or added special tokens.
+Pass a [`HFCandidateSet`](@ref) to reuse the same answers across prompts.
 Candidates may repeat or be prefixes of one another. Use `ranking=:mean`
 to rank by mean log probability per token instead of total log probability.
 
@@ -1237,7 +1238,8 @@ Both strategies support `repetition_penalty`, `presence_penalty` and
 Use `allowed_token_ids` to restrict either strategy to a nonempty vector
 or tuple of one-based IDs. Alternatively, `allowed_token_sequences` restricts
 the completion to one of the supplied sequences and stops with `:sequence`
-as in [`generate_hf_text`](@ref). `logit_bias` maps one-based IDs to score offsets
+as in [`generate_hf_text`](@ref). It also accepts a [`HFCandidateSet`](@ref).
+`logit_bias` maps one-based IDs to score offsets
 in [-100, 100] applied after history penalties and before temperature scaling.
 Use `top_logprobs` for raw model log probabilities as in [`generate_hf_text`](@ref).
 """

@@ -156,6 +156,7 @@ export calibrate_hf_qwen3_activations
 export quantized_parameter_bytes, estimate_qwen3_quantized_bytes
 export load_hf_qwen3_quantized
 export load_hf_qwen3_bundle, generate_hf_text, score_hf_continuations, continuation_consensus
+export HFCandidateSet, prepare_hf_candidates
 export HFScoringPrompt, prepare_hf_scoring, prepare_hf_qwen3_bf16_scoring
 export top_hf_continuations, decide_hf_continuation, prepare_hf_qwen3_moe_offload_scoring
 export prepare_hf_qwen3_vl_scoring, prepare_hf_qwen3_vl_token_scoring

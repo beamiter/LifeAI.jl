@@ -10,9 +10,13 @@ function _hf_continuation_ids(value, vocab_size, tokenizer)
     return Int[_hf_control_token_id(id, vocab_size, "continuation token ID") for id in value]
 end
 
-function _hf_prepare_continuations(candidates, vocab_size; tokenizer=nothing, ranking=:sum)
+function _hf_check_ranking(ranking)
     ranking === :sum || ranking === :mean || throw(ArgumentError(
         "ranking must be :sum or :mean"))
+end
+
+function _hf_prepare_continuations(candidates, vocab_size; tokenizer=nothing, ranking=:sum)
+    _hf_check_ranking(ranking)
     candidates isa Union{Tuple,AbstractVector} || throw(ArgumentError(
         "candidates must be a nonempty vector or tuple of continuations"))
     _sampling_length(candidates, "candidates")
@@ -97,7 +101,8 @@ end
 function _hf_single_token_scores(prompt_ids, prepared, context)
     results = map(prepared.paths) do token_ids
         logprob = _hf_token_logprob(context, only(token_ids))
-        (; token_ids, token_logprobs=[logprob], logprob, mean_logprob=logprob)
+        (; token_ids=_hf_output_path(prepared, token_ids), token_logprobs=[logprob],
+           logprob, mean_logprob=logprob)
     end
     return _hf_score_result(prompt_ids, results, prepared.ranking, 0)
 end
@@ -105,7 +110,7 @@ end
 function _hf_score_from_context(decode, prompt_ids, prepared, context, state)
     prepared.longest == 1 && return _hf_single_token_scores(prompt_ids, prepared, context)
     (; paths, ranking, vocab_size) = prepared
-    order = sortperm(paths)
+    order = _hf_path_order(prepared)
     scores = [Vector{Float64}(undef, length(path)) for path in paths]
     # Dynamic cache layers may change concrete storage type after prefill.
     # LIFO traversal also permits static caches to overwrite descendant slots
@@ -130,7 +135,9 @@ function _hf_score_from_context(decode, prompt_ids, prepared, context, state)
         decode_steps += 1
     end
 
-    results = map(_hf_scored_continuation, paths, scores)
+    results = map(paths, scores) do ids, values
+        _hf_scored_continuation(_hf_output_path(prepared, ids), values)
+    end
     return _hf_score_result(prompt_ids, results, ranking, decode_steps)
 end
 
@@ -165,8 +172,9 @@ that are prefixes of others are supported. Both `:dynamic` and `:static`
 caches are local to the call. Use [`continuation_consensus`](@ref) to
 check whether different prompts favor the same candidate. For repeated
 scoring of one prompt, pass the result of [`prepare_hf_scoring`](@ref)
-and a new candidate list to `score_hf_continuations`. Use
-[`top_hf_continuations`](@ref) when only the best few candidates are needed.
+and a new candidate list to `score_hf_continuations`. For repeated answer
+lists, use [`prepare_hf_candidates`](@ref). Use [`top_hf_continuations`](@ref)
+when only the best few candidates are needed.
 """
 function score_hf_continuations(bundle, prompt, candidates;
                                 cache=:dynamic, ranking=:sum, device=get_device(bundle.parameters))

@@ -270,6 +270,9 @@ include(joinpath(@__DIR__, "..", "..", "..", "support", "gpt2_byte_fixture.jl"))
     bundle = (; model, parameters, states, tokenizer)
     labels = [" hi", " hi.", " hi!", "你好", "hi!", " hi."]
     paths = [encode(tokenizer, label; add_special_tokens=false) for label in labels]
+    plan = LifeAI.prepare_hf_candidates(bundle, labels)
+    @test collect(plan) == paths
+    @test collect(LifeAI.prepare_hf_candidates(tokenizer, labels)) == paths
     for cache in (:dynamic, :static)
         scores = LifeAI.score_hf_continuations(bundle, "hi", labels; cache)
         prompt = LifeAI.prepare_hf_scoring(bundle, "hi"; cache, max_candidate_tokens=maximum(length, paths))
@@ -285,6 +288,9 @@ include(joinpath(@__DIR__, "..", "..", "..", "support", "gpt2_byte_fixture.jl"))
         decision = LifeAI.decide_hf_continuation(bundle, "hi", labels; cache)
         @test decision == LifeAI.decide_hf_continuation(prompt, paths)
         @test decision.best_index == LifeAI.continuation_consensus([scores]).best_index
+        @test LifeAI.score_hf_continuations(prompt, plan) == scores
+        @test LifeAI.top_hf_continuations(bundle, "hi", plan; k=3, cache) == top
+        @test LifeAI.decide_hf_continuation(prompt, plan) == decision
         @test decision.indices[1] == scores.best_index
         if cache === :static
             @test first(prompt.root).max_seq_len == maximum(length, paths)
