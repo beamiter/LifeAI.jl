@@ -293,4 +293,9 @@ end
         "chapter170_qwen3_vl_real_tracking",
         "test_qwen3_vl_real_tracking.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter190_qwen3_vl_mixed_batch",
+        "test_qwen3_vl_mixed_batch.jl",
+    ))
 end

@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[Qwen3-VL 混合批量生成](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter190_qwen3_vl_mixed_batch.md)支持在同一批里分别使用贪心和采样，按会话调整温度、top-k 和 top-p。单条与批量接口都可通过 `on_token` 逐步接收词元，批量回调返回 `:stop` 只结束当前会话。[CPU 示例](examples/qwen3_vl_mixed_batch.jl)用一张图演示两种策略和提前停止后的重放。
+
 [预训练 Stable Diffusion 1.5 与 LoRA](notes/episodes/episode17_pretrained_sd/README.md)支持从固定镜像下载原版 SD 1.5 权重、校验 safetensors、文生图和微调 U-Net 注意力。Julia 管理图文数据、权重和模型会话，可选的本地 Diffusers 与 PEFT 后端执行 CPU 或 CUDA 计算。[真实照片实验](examples/sd15.jl)使用同一提示词和种子比较基座与微调结果。
 
 [Stable Diffusion 与真实图文训练](notes/episodes/episode16_stable_diffusion/README.md)支持本地 JSONL 图文清单、文本条件 U-Net、VAE 潜空间校准、冻结编码器训练、独立保存与重载推理模型。[CPU 示例](examples/stable_diffusion.jl)在四张公开照片与中文描述上从头训练，输出 32×32 彩色图。该实现使用 LifeAI 自身的权重格式。
@@ -375,7 +377,7 @@ Chapter 01—167 均已 Closed，第 168–189 章通过 CPU 验证。Episode 06
   episode，不是完整长期记忆系统。
 - Qwen3-VL 已支持图像、本地视频和混合会话。单条支持动态及预分配缓存、贪心与采样。
   已在 96×128 视频上实测 128 帧，双图生成实测 128 个 token。批量入口支持左侧补齐、
-  动态与静态缓存、按会话独立停止的贪心生成和采样。运行中增删会话、整图编译、音频理解和
+  动态与静态缓存、按会话设置解码策略及逐词元回调。运行中增补或替换会话、整图编译、音频理解和
   更长视频的显存上限仍待验证。BF16 与 Float32 的长序列贪心输出仍可能分叉。
 - 连续控制、动力学、外部 simulator 与实体机器人 adapter；Chapter 40/42 只有离散确定性 GridWorld，
   生产记忆强制 exact-spec，cross-spec 只用于 diagnostic control。timeout、execution failure、e-stop 与

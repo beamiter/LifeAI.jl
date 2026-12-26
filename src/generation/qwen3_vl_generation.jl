@@ -1,25 +1,14 @@
 using MLDataDevices: cpu_device, get_device
 using Random: AbstractRNG, default_rng
 
-function _qwen3_vl_generation_sampling(
-    vocab_size::Int,
-    requested::Int;
-    strategy::Symbol,
-    temperature,
-    top_k,
-    top_p,
-    sample_uniforms,
-    capture_distribution::Bool,
-)
-    strategy in (:greedy, :sample) || throw(ArgumentError(
+function _qwen3_vl_sampling_policy(vocab_size::Int; strategy, temperature, top_k, top_p)
+    strategy === :greedy || strategy === :sample || throw(ArgumentError(
         "Qwen3-VL strategy must be :greedy or :sample",
     ))
     if strategy === :greedy
-        (temperature === nothing && top_k === nothing && top_p === nothing &&
-         sample_uniforms === nothing && !capture_distribution) ||
+        (temperature === nothing && top_k === nothing && top_p === nothing) ||
             throw(ArgumentError("sampling options require strategy=:sample"))
-        return (; strategy, temperature=nothing, top_k=nothing, top_p=nothing,
-                uniforms=nothing)
+        return (; strategy, temperature=nothing, top_k=nothing, top_p=nothing)
     end
 
     resolved_temperature = temperature === nothing ? 1.0f0 : temperature
@@ -42,6 +31,12 @@ function _qwen3_vl_generation_sampling(
         "top_p must remain finite and positive at Float32 sampling precision",
     ))
 
+    return (; strategy, temperature=float_temperature, top_k=resolved_top_k, top_p=float_top_p)
+end
+
+function _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribution, has_sampling)
+    has_sampling || (sample_uniforms === nothing && !capture_distribution) ||
+        throw(ArgumentError("sampling options require strategy=:sample"))
     # Own the draw sequence before vision computation or an existing cache is
     # reset. Preserve explicit Float64 thresholds at their original precision.
     uniforms = sample_uniforms === nothing ? nothing : collect(sample_uniforms)
@@ -57,8 +52,15 @@ function _qwen3_vl_generation_sampling(
                 "sample_uniforms values must be finite and in [0, 1)",
             ))
     end
-    return (; strategy, temperature=float_temperature, top_k=resolved_top_k,
-            top_p=float_top_p, uniforms)
+    return uniforms
+end
+
+function _qwen3_vl_generation_sampling(vocab_size, requested;
+    strategy, temperature, top_k, top_p, sample_uniforms, capture_distribution)
+    policy = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p)
+    uniforms = _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribution,
+        strategy === :sample)
+    return (; policy..., uniforms)
 end
 
 function _qwen3_vl_generation_stop_ids(parameters, stop_token_ids)
@@ -88,6 +90,21 @@ function _qwen3_vl_generation_stop_ids(parameters, stop_token_ids)
         ArgumentError("Qwen3-VL stop token id is outside the vocabulary"),
     )
     return stops
+end
+
+function _qwen3_vl_token_stop_reason(token, stops, on_token, cache, column=nothing)
+    action = if on_token !== nothing
+        try
+            column === nothing ? on_token(token) : on_token(column, token)
+        catch
+            # Batch prefixes are published only after the whole loop succeeds.
+            # Single-request static caches advance on every decode.
+            cache isa Qwen3VLStaticKVCache && reset_qwen3_vl_static_kv_cache!(cache)
+            rethrow()
+        end
+    end
+    token in stops && return :eos
+    return action === :stop ? :callback : nothing
 end
 
 function _qwen3_vl_generation_validate_existing_cache(
@@ -484,7 +501,7 @@ _qwen3_vl_generation_decode(
                                 strategy=:greedy, temperature=nothing,
                                 top_k=nothing, top_p=nothing,
                                 rng=Random.default_rng(), sample_uniforms=nothing,
-                                capture_distribution=false)
+                                capture_distribution=false, on_token=nothing)
 
 Generate one Qwen3-VL sequence from already-tokenized multimodal
 prefill inputs. The first output token is selected from the final prefill
@@ -514,6 +531,11 @@ Each sampled trace records the draw and selected probability;
 `capture_distribution=true` also retains the filtered candidates. Sampling
 options are validated before vision work or cache reset and require
 `strategy=:sample`. A zero-token request consumes no random draws.
+
+`on_token(token_id)` receives each selected one-based ID synchronously,
+including EOS. Return `:stop` to finish with `stop_reason=:callback` and keep
+the current token. EOS takes precedence. A thrown exception propagates and
+invalidates the logical static prefix. Do not reuse the cache in the callback.
 """
 function generate_hf_qwen3_vl_tokens(
     text_parameters,
@@ -534,7 +556,9 @@ function generate_hf_qwen3_vl_tokens(
     sample_uniforms=nothing,
     capture_distribution::Bool=false,
     allow_video::Bool=false,
+    on_token=nothing,
 )
+    _qwen3_session_callback_preflight(on_token, "on_token")
     preflight = _qwen3_vl_generation_preflight(
         text_parameters,
         stop_token_ids,
@@ -619,8 +643,9 @@ function generate_hf_qwen3_vl_tokens(
         end
         push!(generated_ids, token_id)
         push!(trace, merge((; step), token_trace))
-        if token_id in stops
-            stop_reason = :eos
+        reason = _qwen3_vl_token_stop_reason(token_id, stops, on_token, cache_state)
+        if reason !== nothing
+            stop_reason = reason
             break
         end
         if step < requested
@@ -1020,6 +1045,8 @@ incremental decode. Image content must carry a local path or 3D UInt8 array in
 a 4D UInt8 tensor (with optional `fps` and `frame_indices`), a decoded video,
 or a local container path in `video`. To reuse merged vision features across
 questions, supply a [`Qwen3VLPreparedMedia`](@ref) in the matching field.
+Pass `on_token(token_id)` for streaming IDs. Return `:stop` to finish after
+that token, as in [`generate_hf_qwen3_vl_tokens`](@ref).
 
 Pass `allow_fp32_vision=true` to use a Float32 vision tower with a BF16
 decoder. The main and DeepStack features are cast after visual merging.
@@ -1050,7 +1077,9 @@ function generate_hf_qwen3_vl(
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
     capture_distribution::Bool=false,
+    on_token=nothing,
 )
+    _qwen3_session_callback_preflight(on_token, "on_token")
     _qwen3_vl_check_generation_model(vision_parameters, text_parameters, tokenizer; allow_fp32_vision)
     resolved_stops = stop_token_ids === nothing ?
         tokenizer.eos_ids : stop_token_ids
@@ -1096,6 +1125,7 @@ function generate_hf_qwen3_vl(
         sample_uniforms=sampling.uniforms,
         capture_distribution,
         allow_video=has_videos,
+        on_token,
     )
     return _qwen3_vl_finish_chat(tokenizer, request, generated, decode_errors, skip_special_tokens)
 end
@@ -1135,9 +1165,12 @@ individual chats, pass `stop_token_ids_by_request` in input order. For example,
 early stopping for the second and stops the third on token 2 only.
 Pass `cache=:static` or a reusable `Qwen3VLBatchStaticKVCache` for bounded K/V
 storage. Use `strategy=:sample` with optional temperature, top-k and top-p.
+To mix strategies or filters, pass `sampling_by_request` in chat order, e.g.
+`[nothing, (; strategy=:sample, temperature=0.8, top_k=32)]`.
 As for a single chat, `allow_fp32_vision=true` permits a Float32 vision tower
 and BF16 text decoder, with conversion only after visual merging.
-For reproducible draws, pass `sample_uniforms[step, column]` as described in
+Pass `on_token(column, token_id)` for streaming IDs. Returning `:stop` ends
+only that chat. For reproducible draws, pass `sample_uniforms[step, column]` as described in
 [`generate_hf_qwen3_vl_batch_tokens`](@ref).
 """
 function generate_hf_qwen3_vl_batch(
@@ -1148,6 +1181,8 @@ function generate_hf_qwen3_vl_batch(
     pad_token_id::Integer=1,
     stop_token_ids=nothing,
     stop_token_ids_by_request=nothing,
+    sampling_by_request=nothing,
+    on_token=nothing,
     cache=:dynamic,
     static_capacity=nothing,
     strategy::Symbol=:greedy,
@@ -1175,7 +1210,7 @@ function generate_hf_qwen3_vl_batch(
         max_new_tokens, max_prefill_tokens, pad_token_id,
         stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids,
         cache, static_capacity, strategy, temperature, top_k, top_p, sample_uniforms,
-        capture_distribution; stop_token_ids_by_request)
+        capture_distribution; stop_token_ids_by_request, sampling_by_request, on_token)
     (; budgets, limit) = options
     prompts = map(conversations, budgets) do messages, budget
         item = _qwen3_vl_prepare_chat(

@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# Chapters 159–160 and 168–169. Reuse Chapter 158 inputs, checkpoint checks and CUDA loader.
+# Chapters 159–160, 168–169 and 190. Reuse Chapter 158 inputs, checkpoint checks and CUDA loader.
 include(joinpath(@__DIR__, "verify_qwen3_vl_batch_cuda.jl"))
 using Random: MersenneTwister
 
@@ -53,7 +53,7 @@ function compare_case(model, chats, shared, name, steps; kwargs...)
         result.cache_mask == dynamic.cache_mask || error("$name: different cache masks")
         result.attention_mask == dynamic.attention_mask || error("$name: different prompt masks")
         for (r, d) in zip(result.results, dynamic.results)
-            r.prompt_ids == d.prompt_ids && r.generated_ids == d.generated_ids &&
+            r.strategy === d.strategy && r.prompt_ids == d.prompt_ids && r.generated_ids == d.generated_ids &&
                 r.stop_reason == d.stop_reason && r.completion == d.completion &&
                 isequal(r.trace, d.trace) || error("$name: different output or trace")
         end
@@ -162,6 +162,21 @@ function check_batch_storage(model, previous)
     check_storage()
     errors = [check_sample(sr[b].trace[s], draws[s,b]) for s in 1:8, b in 1:3]
     sampled.ids != greedy.ids || error("sampled fixture did not exercise a different path")
+    # End the greedy column on its first callback, change the second column's
+    # filters and require the third column to match the all-sampled run.
+    mixed, mixed_rows = compare_case(model, chats, cache, "mixed strategies", 8;
+        strategy=:sample, temperature=0.85f0, top_k=32, top_p=0.92f0,
+        sampling_by_request=[(; strategy=:greedy), (; top_k=8, temperature=0.6f0), nothing],
+        sample_uniforms=draws, capture_distribution=true,
+        on_token=(b, id) -> b == 1 ? :stop : nothing)
+    mixed_rows[1].stop_reason === :callback && mixed_rows[1].trace == rows[1].trace[1:1] ||
+        error("wrong callback or greedy prefix")
+    mixed_rows[3].trace == sr[3].trace || error("mixed batch changed the shared sampling trace")
+    for t in mixed_rows[2].trace
+        (t.top_k, t.temperature, t.top_p) == (8, 0.6f0, 0.92f0) || error("wrong sampling filters")
+        check_sample(t, draws[t.step, 2])
+    end
+    check_storage()
     # Skipping the middle video changes the vision batch geometry. Compare
     # like-for-like cache modes and independently check the surviving draws.
     masked_budgets = [2, 0, 8]
@@ -180,6 +195,8 @@ function check_batch_storage(model, previous)
         (33, (;)),
         (8, (; strategy=:sample, sample_uniforms=fill(NaN, 8, 3))),
         (8, (; stop_token_ids_by_request=[nothing, Int[], [0]])),
+        (8, (; sampling_by_request=[nothing, nothing, (; strategy=:sample, top_k=0)])),
+        (8, (; on_token=id -> nothing)),
     )
         try
             run_batch_case(model, chats, cache, steps; invalid...)
@@ -205,7 +222,7 @@ function check_batch_storage(model, previous)
     all(a -> all(iszero, a), storage) && isempty(cache) || error("clear failed")
     check_storage()
     return (; greedy, limited, budgets, small, one, prepared, early, independent,
-        sampled, masked, masked_budgets, long,
+        sampled, mixed, masked, masked_budgets, long,
         sample_uniforms_by_row=[draws[:,b] for b in axes(draws, 2)],
         sample_probability_max_abs=maximum(errors), sampled_decisions=length(errors),
         masked_probability_max_abs=maximum(masked_errors), masked_decisions=length(masked_errors),
