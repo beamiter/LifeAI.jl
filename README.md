@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[预训练 Stable Diffusion 1.5 与 LoRA](notes/episodes/episode17_pretrained_sd/README.md)支持从固定镜像下载原版 SD 1.5 权重、校验 safetensors、文生图和微调 U-Net 注意力。Julia 管理图文数据、权重和模型会话，可选的本地 Diffusers 与 PEFT 后端执行 CPU 或 CUDA 计算。[真实照片实验](examples/sd15.jl)使用同一提示词和种子比较基座与微调结果。
+
 [Stable Diffusion 与真实图文训练](notes/episodes/episode16_stable_diffusion/README.md)支持本地 JSONL 图文清单、文本条件 U-Net、VAE 潜空间校准、冻结编码器训练、独立保存与重载推理模型。[CPU 示例](examples/stable_diffusion.jl)在四张公开照片与中文描述上从头训练，输出 32×32 彩色图。该实现使用 LifeAI 自身的权重格式。
 
 [文生图](notes/episodes/episode15_text_to_image/README.md)将 CLIP 的逐词特征通过交叉注意力送入 TextDiT，支持批量提示词、负面提示词、DDPM 和 DDIM 采样，以及可选的 VAE 解码。[中文条纹示例](examples/text_to_image.jl)从头训练一个小型像素空间模型，并把结果保存成 PNG。
@@ -63,7 +65,7 @@ DLC 单节点 8 卡 BF16 TP8 的历史短请求基准为 **2.48 → 6.15 token/s
 
 **阶段判断：Qwen3 dense family 真实权重 parity 与 BF16 GPU 推理全闭环，Qwen3-Embedding-0.6B 与最小 dense exact semantic memory 也已完成真实 BF16 parity；RTX 4090 D 上的 dense 容量上限仍是已实证生成的 14B mixed RTN，日常部署选择 Qwen3-8B BF16。原始 Qwen3-30B-A3B 现已具备 40K-capacity BF16 GPU resident/offload session、global/layer-balanced device expert cache、scalar 与 grouped WMMA 直接消费分散 BF16 cache matrices 的 generation-safe CUDA dispatch，以及经过 storage I/O 验证的当前层 bounded parallel miss reads。grouped-scattered 对相同 grouped 数值契约逐位一致，2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。Qwen3-VL-2B-Instruct 已从双 registry 资产契约、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE 和完整 decoder prefill，继续闭合到 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 上 static/dynamic 的四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。智能体侧已具备工具、跨请求持久记忆、由环境终态评分并可联合 replay 的 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索和无反馈后续执行。**
 
-Chapter 01—167 均已 Closed，第 168–185 章通过 CPU 验证。Episode 06/07/08/09/11 已 Closed，Episode 10、12、13、14、15 和 16 保持 Open。截至第 167 章，DSW 全仓通过 42,444 项，2 项按配置跳过。真实权重与 CUDA 的 Episode 09/10 专项通过 8,445 项。
+Chapter 01—167 均已 Closed，第 168–189 章通过 CPU 验证。Episode 06/07/08/09/11 已 Closed，Episode 10、12、13、14、15、16 和 17 保持 Open。截至第 167 章，DSW 全仓通过 42,444 项，2 项按配置跳过。真实权重与 CUDA 的 Episode 09/10 专项通过 8,445 项。
 - [`Chapter 150 — Adapter-Agnostic 动作安全契约`](notes/episodes/episode08_environment_action_loop/chapter150_adapter_action_safety.md)（Closed，2026-11-25）：为任意 `AbstractAgentEnvironment` 提供超时控制、执行失败确定性分类、手动/外部联锁 e-stop、有界幂等执行与离线可验证审计日志，Episode 08 回归 `379/379` 通过，Episode 08 正式 Closed。
 - [`Chapter 151 — Qwen3-VL 多帧视频理解与图文混合生成`](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter151_qwen3_vl_video.md)（Closed，2026-11-25）：补齐 Qwen3-VL 多帧视频预处理、时间戳占位符展开、视频/图文混合 3D mRoPE 与 cache/复用生成；真实 `Qwen3-VL-2B-Instruct` 在 Blackwell GPU 上对照 Transformers 4.57.6 实现像素误差 `0.0`、Float32 8/8 greedy token exact（最大 logits 误差 `3.7670e-5`）与 BF16 dynamic/static/reuse 逐位一致。
 - [`Chapter 152 — Qwen3-VL 视频容器解码、采样生成与图文混合 Static Cache 复用`](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter152_qwen3_vl_video_container.md)（Closed，2026-11-25）：新增本地视频容器解复用与官方均匀帧采样（`ffmpeg`/`ffprobe` + `FFMPEG_jll` 自动回退与字节预算门禁）；真实 `Qwen3-VL-2B-Instruct` Blackwell GPU 在 Float32/BF16 下各以单块 `capacity=256` 静态缓存连续完成单图 / 8 帧 MP4 greedy / 8 帧 MP4 可重放采样 / 图文混合 / 16 帧 MP4 五轮请求，56 块 K/V 指针身份不变且与 dynamic 逐位一致。
@@ -463,6 +465,15 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 
 ```bash
 LIFEAI_TEST_XLA=true julia --project=. -e 'using Pkg; Pkg.test()'
+```
+
+运行[预训练模型示例](examples/sd15.jl)前，按[第 187 章](notes/episodes/episode17_pretrained_sd/chapter187_inference.md)安装可选 Python 环境并设置 `LIFEAI_SD15_PYTHON`。模型约 2.74 GB。使用自己的图文清单和 LoRA 见[第 189 章](notes/episodes/episode17_pretrained_sd/chapter189_pipeline.md)。
+
+```bash
+julia --project=. examples/sd15.jl download artifacts/sd15/base
+julia --project=. examples/sd15.jl generate artifacts/sd15/base artifacts/sd15/cup.png \
+  "a red ceramic coffee cup on a wooden table"
+julia --project=. examples/sd15.jl demo artifacts/sd15/base artifacts/sd15/run
 ```
 
 运行[真实照片训练示例](examples/stable_diffusion.jl)，首次运行会下载并校验四张公开照片。执行 `demo` 后，生成命令可以独立使用训练好的权重。使用自己的图文清单见[第 185 章](notes/episodes/episode16_stable_diffusion/chapter185_training.md)。

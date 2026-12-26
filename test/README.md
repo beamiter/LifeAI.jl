@@ -62,11 +62,16 @@ test/
     │   ├── chapter179_clip/
     │   ├── chapter180_text_dit/
     │   └── chapter181_text_to_image/
-    └── episode16_stable_diffusion/
-        ├── chapter182_image_caption/
-        ├── chapter183_text_unet/
-        ├── chapter184_latent_diffusion/
-        └── chapter185_training/
+    ├── episode16_stable_diffusion/
+    │   ├── chapter182_image_caption/
+    │   ├── chapter183_text_unet/
+    │   ├── chapter184_latent_diffusion/
+    │   └── chapter185_training/
+    └── episode17_pretrained_sd/
+        ├── chapter186_weights/
+        ├── chapter187_inference/
+        ├── chapter188_lora/
+        └── chapter189_pipeline/
 ```
 
 ## Chapter 索引
@@ -141,6 +146,10 @@ test/
 | 16 | 183 | 文本条件 U-Net、多尺度交叉注意力、瓶颈自注意力和梯度 |
 | 16 | 184 | 冻结后验和文本缓存、流式统计、后验采样、条件丢弃和引导解码 |
 | 16 | 185 | 三阶段训练、单样本尾批、随机数重放、继续训练、重载权重与文生图 |
+| 17 | 186 | 固定 SD 1.5 快照、分片下载、完整性检查与单张量读取 |
+| 17 | 187 | 推理会话、设备约束、进程错误处理与 RGB 数据布局 |
+| 17 | 188 | 图文批次暂存、LoRA 矩阵方向、梯度与可选 CUDA 验证 |
+| 17 | 189 | 命令行、真实管线微调、卸载与跨进程重载 |
 
 `fixtures/` 只存在于拥有该证据的 Chapter 目录中。跨 Chapter 复用 fixture 时，
 测试显式引用其原始 Chapter，不复制第二份数据。`support/` 只存放无独立产品能力
@@ -152,6 +161,16 @@ test/
 
 ```bash
 julia --project=. test/runtests.jl
+```
+
+第 186–189 章默认使用 Julia 在离线环境中测试。可选的后端单测使用小型随机 Diffusers 模型。完整验证需先按[预训练模型教程](../notes/episodes/episode17_pretrained_sd/README.md)安装 Python 环境并获取本地快照。指定 `LIFEAI_SD15_DEVICE=cuda` 时要求有可用的 CUDA 显卡。
+
+```bash
+julia --project=. -e 'foreach(include, ARGS)' test/episodes/episode17_pretrained_sd/chapter*/test_*.jl
+export LIFEAI_SD15_PYTHON="$PWD/artifacts/sd15/env/bin/python"
+HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 "$LIFEAI_SD15_PYTHON" -m unittest discover -s scripts/sd15 -v
+LIFEAI_SD15_MODEL_DIR="$PWD/artifacts/sd15/base" LIFEAI_SD15_TEST_BACKEND=true \
+  julia --project=. -e 'foreach(include, ARGS)' test/episodes/episode17_pretrained_sd/chapter*/test_*.jl
 ```
 
 第 182–185 章的测试会在临时目录写入小型图文数据，不联网。另可按[真实照片实验](../notes/episodes/episode16_stable_diffusion/README.md)运行完整训练。

@@ -4,9 +4,13 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-26 预训练 Stable Diffusion 1.5 与 LoRA
+
+[第 186–189 章](episodes/episode17_pretrained_sd/README.md)使用原 RunwayML SD 1.5 权重的固定公开镜像。Julia 校验 15 个文件、读取单张量、处理图文数据并管理模型会话。可选的本地 PyTorch、Diffusers 与 PEFT 后端支持 CPU 和 CUDA。CPU 实测已完成 512×512 文生图、四对照片与英文描述的 LoRA 训练和适配器重载。相同种子下的[两张输出](episodes/episode17_pretrained_sd/comparison.png)平均像素绝对差为 0.02477。第 186–189 章在 CPU 上通过 112 项离线测试、13 项真实权重检查和 15 项可选的跨进程后端检查。显卡性能和泛化效果尚未验证。
+
 ## 2026-12-26 Stable Diffusion 与真实图文训练
 
-[第 182–185 章](episodes/episode16_stable_diffusion/README.md)支持从真实照片与中文描述训练卷积 VAE、CLIP 和文本条件 U-Net。训练器可分批校准潜变量，也可复用已有参数单独微调去噪器。四章 CPU 测试 308/308 通过。用四张照片从头训练后，在新进程中只加载推理模型，使用同一组提示词和种子，生成的 PNG 与训练进程输出逐字节一致。四对图文的小样本拟合仅用于验证流程，开放词汇泛化和 GPU 性能仍待验证。当前仅支持 LifeAI 自身的权重格式。
+[第 182–185 章](episodes/episode16_stable_diffusion/README.md)支持从真实照片与中文描述训练卷积 VAE、CLIP 和文本条件 U-Net。训练器可分批校准潜变量，也可复用已有参数单独微调去噪器。四章 CPU 测试 308/308 通过。用四张照片从头训练后，在新进程中只加载推理模型，使用同一组提示词和种子，生成的 PNG 与训练进程输出逐字节一致。四对图文的小样本拟合仅用于验证流程，开放词汇泛化和 GPU 性能仍待验证。这一卷从头训练的小模型使用 LifeAI 自身的权重格式。
 
 ## 2026-12-26 文本条件扩散与文生图
 
@@ -858,4 +862,4 @@ action 等跨 adapter 安全仍不在当前结论内。
 | 多模态感知 | Qwen3-VL-2B 已从 raw image、content-list chat、exact pixels/grid/tokens/T/H/W mRoPE 接到 per-temporal-frame vision tower、main/DeepStack visual injection、dynamic/bounded-static KV、reset/reuse、单 token decode、真实 greedy image-to-text，BF16 decode attention scratch、跨层 MLP activation scratch、跨层 QK RoPE scratch，以及跨层 QK norm、hidden norm、gate/up、residual、tied logits、QKV 与 token embedding scratch。Float32 GPU 四阶段 strict gate 通过。256-token HF Float32 oracle 上，Float32 CUDA teacher-forced 为 256/256；BF16 自由生成的 128/256 在 step 70 分叉。position `107 / 203 / 331` 的最后一步 GPU allocation 是 `0` bytes | 稳态一步 CPU 分配是 `0` bytes。采样到的第一次 decode CPU 和 GPU 都是 `0` bytes，warmup 的第一次构建仍要分配。256-token prefill CPU 是 `5,657,880` bytes。strided GEMM 不逐位，也不把最终 logits 升成 Float32。Chapter 148 sampling CPU 与真实 PRO 5000 GPU 已通过，默认集成 `16,825` 项通过；Chapter 149 已完成 raw 双图 CPU/真实 GPU 验收；Chapter 151–152 接入容器视频，Chapter 157–158 完成长视频显存实测及左补齐批量生成。Chapter 159–160 增加批量静态缓存、可重放采样和 BF16 短请求参考。后续关注整图编译和视频回答质量 |
 | 具身闭环 | GridWorld 任务记忆与动作安全契约已验证。外部 MuJoCo 进程支持连续动作、视觉到达和接触推物，Chapter 156 的真实 VLM 在固定布局上完成两类任务 | 扩大仿真任务和布局覆盖，评估长回合成功率 |
 | 持续学习与生命感 | 处于愿景阶段 | 长期状态、适应、主动性与安全边界 |
-| 学习记录 | Chapter 01—167 已 Closed，第 168–185 章通过 CPU 验证，Episode 06/07/08/09/11 已 Closed，Episode 10、12、13、14、15 和 16 保持 Open | Episode 10 的整图编译、长生成分歧与实拍双目标遮挡恢复 |
+| 学习记录 | Chapter 01—167 已 Closed，第 168–189 章通过 CPU 验证，Episode 06/07/08/09/11 已 Closed，Episode 10、12、13、14、15、16 和 17 保持 Open | Episode 10 的整图编译、长生成分歧与实拍双目标遮挡恢复 |

@@ -431,6 +431,13 @@ end
     include(chapter_test("episode16_stable_diffusion", "chapter185_training", "test_training.jl"))
 end
 
+@testset "Episode 17 — Pretrained Stable Diffusion 1.5" begin
+    include(chapter_test("episode17_pretrained_sd", "chapter186_weights", "test_weights.jl"))
+    include(chapter_test("episode17_pretrained_sd", "chapter187_inference", "test_inference.jl"))
+    include(chapter_test("episode17_pretrained_sd", "chapter188_lora", "test_lora.jl"))
+    include(chapter_test("episode17_pretrained_sd", "chapter189_pipeline", "test_pipeline.jl"))
+end
+
 if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
     @testset "Reactant/XLA episode extensions" begin
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_xla_kv_cache.jl"))

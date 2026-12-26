@@ -23,6 +23,7 @@
 - [`Episode 14 — 扩散模型`](episodes/episode14_diffusion_models/README.md) 收录 Chapter 174–177（Open）。
 - [`Episode 15 — 从文本到图像`](episodes/episode15_text_to_image/README.md) 收录 Chapter 178–181（Open）。
 - [`Episode 16 — Stable Diffusion 与真实图文训练`](episodes/episode16_stable_diffusion/README.md) 收录 Chapter 182–185（Open）。
+- [`Episode 17 — 预训练 Stable Diffusion 1.5 与 LoRA`](episodes/episode17_pretrained_sd/README.md) 收录 Chapter 186–189（Open）。
 
 ## Episode 与 Chapter
 
