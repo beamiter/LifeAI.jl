@@ -393,6 +393,19 @@ end
     ))
 end
 
+@testset "Episode 13 — Latent models" begin
+    include(chapter_test(
+        "episode13_latent_models",
+        "chapter172_autoencoders",
+        "test_autoencoders.jl",
+    ))
+    include(chapter_test(
+        "episode13_latent_models",
+        "chapter173_vector_quantization",
+        "test_vector_quantization.jl",
+    ))
+end
+
 if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
     @testset "Reactant/XLA episode extensions" begin
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_xla_kv_cache.jl"))

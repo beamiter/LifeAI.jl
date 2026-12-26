@@ -17,6 +17,9 @@ export qwen3_sparse_expert_dispatch, qwen3_moe_forward_with_stats
 export qwen3_moe_device_forward
 export TransformerBlock, gelu_new
 export VisionTransformer, vit_patchify, vit_features
+export Autoencoder, VariationalAutoencoder, VAE, GaussianSampler
+export reparameterize, gaussian_kl, reconstruction_loss, vae_loss, sample_vae
+export VectorQuantizer, VQAutoencoder, VQVAE, vqvae_loss
 export RoPE, apply_rope
 export SamplingSchedule
 
