@@ -1109,6 +1109,10 @@ padded width. Attention storage also scales with the number of conversations.
 The returned `results` are in input order, with unpadded prompt IDs, completions
 and individual stop reasons. `attention_mask` has shape (prompt width, batch).
 All token IDs, including the masked filler `pad_token_id`, are one-based.
+The shared `stop_token_ids` default to the tokenizer's EOS IDs. To override
+individual chats, pass `stop_token_ids_by_request` in input order. For example,
+`[nothing, Int[], [2]]` inherits the shared IDs for the first chat, disables
+early stopping for the second and stops the third on token 2 only.
 Pass `cache=:static` or a reusable `Qwen3VLBatchStaticKVCache` for bounded K/V
 storage. Use `strategy=:sample` with optional temperature, top-k and top-p.
 As for a single chat, `allow_fp32_vision=true` permits a Float32 vision tower
@@ -1123,6 +1127,7 @@ function generate_hf_qwen3_vl_batch(
     max_prefill_tokens::Integer=2048,
     pad_token_id::Integer=1,
     stop_token_ids=nothing,
+    stop_token_ids_by_request=nothing,
     cache=:dynamic,
     static_capacity=nothing,
     strategy::Symbol=:greedy,
@@ -1150,7 +1155,7 @@ function generate_hf_qwen3_vl_batch(
         max_new_tokens, max_prefill_tokens, pad_token_id,
         stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids,
         cache, static_capacity, strategy, temperature, top_k, top_p, sample_uniforms,
-        capture_distribution)
+        capture_distribution; stop_token_ids_by_request)
     (; budgets, limit) = options
     prompts = map(conversations, budgets) do messages, budget
         item = _qwen3_vl_prepare_chat(

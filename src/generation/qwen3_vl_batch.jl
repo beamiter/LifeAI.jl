@@ -100,9 +100,26 @@ function _qwen3_vl_batch_capacity(parameters, cache, static_capacity, batch)
     return capacity
 end
 
+# Resolve and own every set before vision, RNG draws or a reusable cache reset.
+# Entries inheriting the shared set can safely reuse it throughout generation.
+function _qwen3_vl_batch_stop_ids(parameters, batch, stop_token_ids, overrides)
+    shared = _qwen3_vl_generation_stop_ids(parameters, stop_token_ids)
+    stops = fill(convert(Set{Int}, shared), batch)
+    overrides === nothing && return stops
+    overrides isa AbstractVector && length(overrides) == batch || throw(ArgumentError(
+        "stop_token_ids_by_request must be a vector with one entry per batch column"))
+    for (b, ids) in enumerate(overrides)
+        ids === nothing && continue
+        ids isa Union{AbstractVector,Tuple,AbstractSet} || throw(ArgumentError(
+            "stop_token_ids_by_request[$b] must be a vector, tuple, set or nothing"))
+        stops[b] = _qwen3_vl_generation_stop_ids(parameters, ids)
+    end
+    return stops
+end
+
 function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_tokens,
     pad_token_id, stop_token_ids, cache, static_capacity, strategy, temperature, top_k,
-    top_p, sample_uniforms, capture_distribution)
+    top_p, sample_uniforms, capture_distribution; stop_token_ids_by_request=nothing)
     spec = _qwen3_vl_cache_spec(parameters)
     budgets = if max_new_tokens isa AbstractVector
         length(max_new_tokens) == batch ||
@@ -120,7 +137,7 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
         throw(DimensionMismatch("Qwen3-VL embedding does not match the decoder"))
     length(parameters.blocks) == spec.num_hidden_layers ||
         throw(DimensionMismatch("Qwen3-VL decoder parameter layer count is invalid"))
-    stops = _qwen3_vl_generation_stop_ids(parameters, stop_token_ids)
+    stops = _qwen3_vl_batch_stop_ids(parameters, batch, stop_token_ids, stop_token_ids_by_request)
     capacity = _qwen3_vl_batch_capacity(parameters, cache, static_capacity, batch)
     if sample_uniforms !== nothing
         sample_uniforms isa AbstractMatrix && size(sample_uniforms) == (requested, batch) ||
@@ -152,7 +169,8 @@ end
 
 """
     generate_hf_qwen3_vl_batch_tokens(parameters, requests; max_new_tokens=32,
-        stop_token_ids=nothing, capture_logits=false, pad_token_id=1,
+        stop_token_ids=nothing, stop_token_ids_by_request=nothing,
+        capture_logits=false, pad_token_id=1,
         max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
         strategy=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
         rng=default_rng(), sample_uniforms=nothing, capture_distribution=false)
@@ -167,12 +185,20 @@ Use `cache=:static` to allocate once, or pass a `Qwen3VLBatchStaticKVCache`.
 The returned `cache_layers` cover only the current physical prefix and borrow
 static storage. `cache_mask` excludes padding and inactive positions.
 
+`stop_token_ids` applies to all columns by default. Pass a vector such as
+`stop_token_ids_by_request=[[2, 3], nothing, Int[]]` to replace that set per
+column. Entries are vectors, tuples or sets of one-based token IDs. An empty
+collection disables early stopping. `nothing` inherits the shared IDs, which
+default to checkpoint EOS and BOS when available. The stop token is included
+in the output and sets `stop_reason=:eos`, even on the last allowed step.
+
 For `strategy=:sample`, supply a (largest budget, batch) matrix of draws in
 [0,1) for replay. Otherwise each step draws one value per column in input order, even
 for finished columns, so early stopping cannot change another row's draws.
 """
 function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
-    max_new_tokens=32, stop_token_ids=nothing, capture_logits::Bool=false,
+    max_new_tokens=32, stop_token_ids=nothing, stop_token_ids_by_request=nothing,
+    capture_logits::Bool=false,
     pad_token_id=1, max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
     strategy::Symbol=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
     rng::AbstractRNG=default_rng(), sample_uniforms=nothing, capture_distribution::Bool=false)
@@ -180,7 +206,8 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
     Base.require_one_based_indexing(requests)
     options = _qwen3_vl_batch_options(parameters, length(requests), max_new_tokens,
         max_prefill_tokens, pad_token_id, stop_token_ids, cache, static_capacity, strategy,
-        temperature, top_k, top_p, sample_uniforms, capture_distribution)
+        temperature, top_k, top_p, sample_uniforms, capture_distribution;
+        stop_token_ids_by_request)
     return _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
 end
 
@@ -284,7 +311,7 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
             push!(generated[b], token)
             push!(traces[b], merge((; step), trace))
             next_tokens[1, b] = token
-            if token in stops
+            if token in stops[b]
                 active[b] = false
                 reasons[b] = :eos
             elseif step == budgets[b]

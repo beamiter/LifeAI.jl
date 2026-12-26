@@ -83,6 +83,19 @@ end
         @test all(r -> r.stop_reason === :eos, stopped.results)
         @test count(stopped.cache_mask[:, 1]) == 8
         @test count(stopped.cache_mask[:, 2]) == 5
+        # A local set replaces the shared IDs. Column one ignores token 1,
+        # then both columns finish on their own first occurrence of token 2.
+        local_stops = (; options..., top_k=2, top_p=1.0f0, sample_uniforms=eos_draws,
+            stop_token_ids=1, stop_token_ids_by_request=Any[(2,), Set([1, 2])])
+        for mode in (:dynamic, :static, cache)
+            independent = generate_hf_qwen3_vl_batch_tokens(tied, requests;
+                local_stops..., cache=mode)
+            @test independent.results[1].generated_ids == [1, 2]
+            @test independent.results[2].generated_ids == [2]
+            @test all(r -> r.stop_reason === :eos, independent.results)
+            @test vec(sum(independent.cache_mask; dims=1)) == [9, 3]
+            @test size(independent.cache_mask) == (9, 2)
+        end
         capped = generate_hf_qwen3_vl_batch_tokens(tied, requests; options...,
             top_k=2, top_p=1.0f0, stop_token_ids=[1],
             max_new_tokens=[1, 2], sample_uniforms=eos_draws[1:2, :], cache)
@@ -105,6 +118,13 @@ end
         n = length(early.results[2].trace)
         @test n >= 2
         @test early.results[2].trace == free.results[2].trace[1:n]
+        overridden = generate_hf_qwen3_vl_batch_tokens(tied, requests;
+            seed_options..., rng=MersenneTwister(seed), stop_token_ids=[1, 2],
+            stop_token_ids_by_request=[nothing, Int[]], cache)
+        @test overridden.results[1].trace == free.results[1].trace[1:1]
+        @test overridden.results[1].stop_reason === :eos
+        @test overridden.results[2].trace == free.results[2].trace
+        @test overridden.results[2].stop_reason === :length
         # Reaching a column's budget must preserve the other column's RNG
         # stream, even if the first column never enters the vision tower.
         bare = (; visual.input_ids, visual.rope_layout)
@@ -118,6 +138,19 @@ end
             @test count(limited.attention_mask[:, 1]) == 8
         end
         snapshot = deepcopy(cache)
+        # Stop IDs are validated even for a disabled column. No RNG or cache
+        # state can be consumed by a failed request.
+        for invalid in (1, [[1]], [1, 2], reshape([[1], [2]], 2, 1),
+                        Any[nothing, "2"], Any[nothing, [true]], Any[nothing, [1.5]],
+                        [[1], [0]], [[1], [p.spec.vocab_size + 1]],
+                        Any[(), [big(typemax(Int)) + 1]])
+            reject_rng = MersenneTwister(seed)
+            @test_throws ArgumentError generate_hf_qwen3_vl_batch_tokens(p, requests;
+                seed_options..., cache, max_new_tokens=[3, 0], rng=reject_rng,
+                stop_token_ids_by_request=invalid)
+            @test rand(reject_rng) == rand(MersenneTwister(seed))
+            @test isequal(_ch159_snapshot(cache), _ch159_snapshot(snapshot))
+        end
         for invalid in ((;strategy=:unknown), (;temperature=0), (;top_k=0), (;top_p=1.1),
             (;sample_uniforms=zeros(2, 2)), (;sample_uniforms=zeros(3, 1)),
             (;sample_uniforms=[0.1, 0.2, 0.3]), (;sample_uniforms=fill(NaN, 3, 2)),
@@ -157,9 +190,24 @@ end
         static_capacity=maximum(dynamic.prompt_lengths)+2)
     reused = generate_hf_qwen3_vl_batch(args..., chats; options..., cache=static.cache)
     @test reused.cache === static.cache
+    # Make the tokenizer's EOS distinct from both checkpoint defaults. Equal
+    # logits and midpoint draws select this same token for both chats.
+    checkpoint = _ch147_rebuild(f.parameters.checkpoint; eos_token_id=0, bos_token_id=1)
+    tied = merge(f.parameters, (; checkpoint, final_norm=zero.(f.parameters.final_norm)))
+    eos = first(f.tokenizer.eos_ids)
+    draw = (eos - 0.5) / tied.spec.vocab_size
+    selected = generate_hf_qwen3_vl_batch(f.tower, tied, f.tokenizer, chats;
+        options..., cache=static.cache, stop_token_ids=nothing,
+        stop_token_ids_by_request=[nothing, Int[]], top_k=tied.spec.vocab_size,
+        top_p=1f0, sample_uniforms=fill(draw, 2, 2))
+    @test selected.results[1].generated_ids == [eos]
+    @test selected.results[1].stop_reason === :eos
+    @test selected.results[2].generated_ids == [eos, eos]
+    @test selected.results[2].stop_reason === :length
     calls = f.tower.calls[]
     before = _ch159_snapshot(static.cache)
     for invalid in ((; sample_uniforms=fill(NaN, 2, 2)), (; top_p=0),
+                    (; max_new_tokens=[2, 0], stop_token_ids_by_request=[[1], [0]]),
                     (; strategy=:greedy), (; max_new_tokens=4, sample_uniforms=zeros(4, 2)))
         @test_throws ArgumentError generate_hf_qwen3_vl_batch(args..., chats;
             options..., cache=static.cache, invalid...)

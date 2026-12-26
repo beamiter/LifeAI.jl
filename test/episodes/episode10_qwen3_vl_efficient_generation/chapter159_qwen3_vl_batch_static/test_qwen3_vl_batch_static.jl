@@ -81,6 +81,25 @@ end
         _ch159_compare(d, s)
         @test vec(sum(s.cache_mask; dims=1)) == [3, 11]
         @test length.(getproperty.(s.results, :generated_ids)) == [1, 4]
+
+        # Greedy token 1 appears in all active columns. Without a checkpoint
+        # there are no implicit stop IDs, and explicit IDs are one-based.
+        tied = merge(p, (; final_norm=zero.(p.final_norm)))
+        columns = [_ch159_text(n) for n in (3, 4, 2)]
+        limits = (; max_new_tokens=[3, 1, 0],
+            stop_token_ids_by_request=[nothing, [1, 1], [1]])
+        free = generate_hf_qwen3_vl_batch_tokens(tied, columns; limits..., cache)
+        @test [r.generated_ids for r in free.results] == [[1, 1, 1], [1], Int[]]
+        @test [r.stop_reason for r in free.results] == [:length, :eos, :length]
+        @test vec(sum(free.cache_mask; dims=1)) == [5, 4, 0]
+        # A checkpoint uses zero-based role IDs, converted before inheritance.
+        checkpoint = (; text=p.spec, eos_token_id=0, bos_token_id=1,
+            image_token_id=30, video_token_id=31)
+        inherited = generate_hf_qwen3_vl_batch_tokens(merge(tied, (; checkpoint)),
+            columns; limits..., cache)
+        @test inherited.results[1].generated_ids == [1]
+        @test inherited.results[1].stop_reason === :eos
+        @test cache.position == 4
         before = _ch159_snapshot(cache)
         invalid = deepcopy(_ch159_text(3))
         invalid.input_ids[1] = 0
@@ -102,11 +121,11 @@ end
         reset_qwen3_vl_static_kv_cache!(cache)
         @test cache.position == cache.active_batch_size == 0
         @test isequal(map(l -> l.keys, cache.layers), before.keys)
-        zero = generate_hf_qwen3_vl_batch_tokens(p, requests; cache, max_new_tokens=0)
-        @test zero.cache === cache
+        no_output = generate_hf_qwen3_vl_batch_tokens(p, requests; cache, max_new_tokens=0)
+        @test no_output.cache === cache
         @test cache.position == cache.active_batch_size == 0
-        @test size(zero.cache_mask) == (0, 2)
-        @test all(isempty(r.generated_ids) for r in zero.results)
+        @test size(no_output.cache_mask) == (0, 2)
+        @test all(isempty(r.generated_ids) for r in no_output.results)
         reset_qwen3_vl_static_kv_cache!(cache; clear=true)
         @test all(all(iszero, l.keys) && all(iszero, l.values) for l in cache.layers)
         @test cache.position == cache.active_batch_size == 0
