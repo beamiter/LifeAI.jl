@@ -5,7 +5,7 @@
 # makes additions to the public surface deliberate and reviewable.
 
 # Core model components
-export MultiHeadAttention
+export MultiHeadAttention, CrossAttention
 export manual_scaled_dot_product_attention
 export batched_scaled_dot_product_attention
 export repeat_kv
@@ -17,7 +17,9 @@ export qwen3_sparse_expert_dispatch, qwen3_moe_forward_with_stats
 export qwen3_moe_device_forward
 export TransformerBlock, gelu_new
 export VisionTransformer, vit_patchify, vit_unpatchify, vit_features
-export UNet, DiT, diffusion_timestep_embedding
+export CLIP, clip_encode_image, clip_encode_text, clip_loss, clip_tokenize, clip_text_condition
+export UNet, DiT, TextDiT, diffusion_timestep_embedding
+export TextToImagePipeline, text_to_image
 export Autoencoder, VariationalAutoencoder, VAE, GaussianSampler
 export reparameterize, gaussian_kl, reconstruction_loss, vae_loss, sample_vae
 export VectorQuantizer, VQAutoencoder, VQVAE, vqvae_loss

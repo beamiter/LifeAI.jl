@@ -208,11 +208,20 @@ function ddim_sample(schedule::DiffusionSchedule, denoise, initial_noise;
                      timesteps=length(schedule.betas):-1:1,
                      prediction_type=:epsilon, clip_sample::Bool=false)
     x = _ddpm_preflight(schedule, initial_noise, prediction_type)
+    steps = _ddim_timesteps(schedule, timesteps)
+    return _ddim_reverse(schedule, denoise, x, steps, prediction_type, clip_sample)
+end
+
+function _ddim_timesteps(schedule, timesteps)
     timesteps isa AbstractVector && 1 <= length(timesteps) <= length(schedule.betas) ||
         throw(ArgumentError("expected a nonempty, strictly decreasing timestep vector"))
     steps = map(t -> _ddpm_time(schedule, t), cpu_device()(timesteps))
     all(i -> steps[i] < steps[i-1], 2:length(steps)) ||
         throw(ArgumentError("DDIM timesteps must be strictly decreasing"))
+    return steps
+end
+
+function _ddim_reverse(schedule, denoise, x, steps, prediction_type, clip_sample)
     for (i, t) in enumerate(steps)
         prediction = denoise(x, t)
         clean = _ddpm_clean(schedule, x, prediction, t, prediction_type, clip_sample)

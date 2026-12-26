@@ -417,6 +417,13 @@ end
     ))
 end
 
+@testset "Episode 15 — Text to image" begin
+    include(chapter_test("episode15_text_to_image", "chapter178_cross_attention", "test_cross_attention.jl"))
+    include(chapter_test("episode15_text_to_image", "chapter179_clip", "test_clip.jl"))
+    include(chapter_test("episode15_text_to_image", "chapter180_text_dit", "test_text_dit.jl"))
+    include(chapter_test("episode15_text_to_image", "chapter181_text_to_image", "test_text_to_image.jl"))
+end
+
 if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
     @testset "Reactant/XLA episode extensions" begin
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_xla_kv_cache.jl"))

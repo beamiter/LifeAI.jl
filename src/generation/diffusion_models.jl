@@ -1,5 +1,13 @@
 using Lux: testmode
 
+function _diffusion_input(x, t, labels, condition)
+    if !isnothing(condition)
+        isnothing(labels) || throw(ArgumentError("choose either labels or a condition"))
+        return (x, t, condition)
+    end
+    return isnothing(labels) ? (x, t) : (x, t, labels)
+end
+
 function _diffusion_forward(model, input, ps, st)
     prediction, next = model(input, ps, st)
     _ddpm_tensor(prediction)
@@ -8,16 +16,19 @@ function _diffusion_forward(model, input, ps, st)
 end
 
 """
-    ddpm_loss(model, batch, ps, st; labels=nothing, weights=nothing, reduction=:mean)
+    ddpm_loss(model, batch, ps, st; labels=nothing, condition=nothing,
+              weights=nothing, reduction=:mean)
 
 Run a Lux denoiser on a batch from [`ddpm_training_batch`](@ref). Return
 `(loss, updated_state)`. Draw the batch before differentiation to keep the
 noise, target and timesteps fixed during the gradient calculation.
-For a class-conditioned [`DiT`](@ref), use label 0 for dropped conditions.
+For [`DiT`](@ref), use label 0 for dropped conditions. For [`TextDiT`](@ref),
+pass a `condition` from [`clip_text_condition`](@ref), encoding an empty
+string in place of each dropped prompt.
 """
-function ddpm_loss(model, batch, ps, st; labels=nothing, weights=nothing, reduction=:mean)
-    input = isnothing(labels) ? (batch.noisy, batch.timesteps) :
-                               (batch.noisy, batch.timesteps, labels)
+function ddpm_loss(model, batch, ps, st; labels=nothing, condition=nothing,
+                   weights=nothing, reduction=:mean)
+    input = _diffusion_input(batch.noisy, batch.timesteps, labels, condition)
     prediction, next = _diffusion_forward(model, input, ps, st)
     target = batch.target
     if eltype(prediction) !== eltype(target)
@@ -29,33 +40,53 @@ function ddpm_loss(model, batch, ps, st; labels=nothing, weights=nothing, reduct
     return ddpm_loss(prediction, target; weights, reduction), next
 end
 
+function _check_guidance_scale(scale)
+    scale isa Real && !(scale isa Bool) && 0 <= scale < Inf ||
+        throw(ArgumentError("guidance_scale must be finite and nonnegative"))
+end
+
 """
-    diffusion_denoiser(model, ps, st; labels=nothing, guidance_scale=1)
+    diffusion_denoiser(model, ps, st; labels=nothing, condition=nothing,
+                       negative_condition=nothing, guidance_scale=1)
 
 Adapt a Lux denoiser to the `(x, t) -> prediction` callback used by
 [`ddpm_sample`](@ref) and [`ddim_sample`](@ref). Each call starts with the
 same test-mode state and returns a prediction in the input precision.
-For classifier-free guidance, pass labels and a finite
-nonnegative scale. Scale 0 selects the null condition, 1 uses only the
-specified labels, and other scales return `null + scale * (conditioned - null)`.
-The model must have learned both labeled and null predictions during training.
+
+Pass class `labels` or a text `condition`. For guided text sampling also
+pass a `negative_condition`, usually the encoding of empty prompts. Class
+guidance uses the learned null label. Scale 0 selects only the baseline,
+1 uses only the positive prediction, and other finite nonnegative scales
+return `baseline + scale * (positive - baseline)`.
 """
-function diffusion_denoiser(model, ps, st; labels=nothing, guidance_scale=1)
-    guidance_scale isa Real && !(guidance_scale isa Bool) && 0 <= guidance_scale < Inf ||
-        throw(ArgumentError("guidance_scale must be finite and nonnegative"))
-    isnothing(labels) && !isone(guidance_scale) &&
-        throw(ArgumentError("classifier-free guidance requires labels"))
+function diffusion_denoiser(model, ps, st; labels=nothing, condition=nothing,
+                            negative_condition=nothing, guidance_scale=1)
+    _check_guidance_scale(guidance_scale)
+    if isnothing(condition)
+        isnothing(negative_condition) || throw(ArgumentError("negative_condition needs a condition"))
+        isnothing(labels) && !isone(guidance_scale) &&
+            throw(ArgumentError("classifier-free guidance requires labels or a condition"))
+    else
+        isnothing(labels) || throw(ArgumentError("choose either labels or a condition"))
+        !isone(guidance_scale) && isnothing(negative_condition) &&
+            throw(ArgumentError("guided text sampling requires a negative_condition"))
+    end
     state = testmode(st)
     function denoise(x, t)
-        if isnothing(labels) || iszero(guidance_scale)
-            return _ddpm_like(x, first(_diffusion_forward(model, (x, t), ps, state)))
-        end
         scale = eltype(x)(guidance_scale)
         isfinite(scale) || throw(ArgumentError("guidance_scale overflows the input type"))
-        conditioned, _ = _diffusion_forward(model, (x, t, labels), ps, state)
+        base_input = _diffusion_input(x, t, nothing, negative_condition)
+        if iszero(guidance_scale)
+            return _ddpm_like(x, first(_diffusion_forward(model, base_input, ps, state)))
+        end
+        input = _diffusion_input(x, t, labels, condition)
+        conditioned, _ = _diffusion_forward(model, input, ps, state)
         isone(guidance_scale) && return _ddpm_like(x, conditioned)
-        unconditioned, _ = _diffusion_forward(model, (x, t), ps, state)
-        return _ddpm_like(x, unconditioned .+ scale .* (conditioned .- unconditioned))
+        baseline, _ = _diffusion_forward(model, base_input, ps, state)
+        # Difference of two representable Float16 predictions can overflow.
+        T = promote_type(Float32, eltype(x), eltype(conditioned), eltype(baseline))
+        guided = T.(baseline) .+ T(guidance_scale) .* (T.(conditioned) .- T.(baseline))
+        return _ddpm_like(x, guided)
     end
     return denoise
 end

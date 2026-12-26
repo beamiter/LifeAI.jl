@@ -108,9 +108,9 @@ Initially the residual blocks are identity maps and the prediction is zero.
     num_classes::Union{Int,Nothing}
 end
 
-function DiT(;
-    image_size=32, patch_size=2, in_channels=4, d_model=256, num_heads=8,
-    num_layers=6, mlp_ratio=4, time_dim=256, num_classes=nothing, norm_epsilon=1f-6,
+function _dit_dimensions(;
+    image_size, patch_size, in_channels, d_model, num_heads, num_layers, mlp_ratio,
+    time_dim, norm_epsilon, num_classes=nothing, context_dim=nothing,
 )
     image = _vit_size(image_size, "image_size")
     patch = _vit_size(patch_size, "patch_size")
@@ -135,6 +135,10 @@ function DiT(;
     pixels = big(patch[1]) * patch[2] * channels
     d = big(width)
     block_count = 10d * (d + 1) + hidden * (d + 1) + d * (big(hidden) + 1)
+    if !isnothing(context_dim)
+        # Query and output projections share the patch width, K/V use the text width.
+        block_count += 2d * (d + context_dim + 2)
+    end
     total = depth * block_count + d * (pixels + 1) + pixels * (d + 1) +
             d * (big(time) + 1) + 3d * (d + 1) +
             (isnothing(classes) ? 0 : d * (big(classes) + 1))
@@ -142,6 +146,17 @@ function DiT(;
         throw(ArgumentError("DiT dimensions exceed the host integer range"))
 
     norm = LayerNorm((width, 1); dims=1, affine=false, epsilon=Float32(norm_epsilon))
+    return (; image, patch, grid, channels, width, heads, depth, time, classes, hidden,
+              pixels=Int(pixels), norm)
+end
+
+function DiT(;
+    image_size=32, patch_size=2, in_channels=4, d_model=256, num_heads=8,
+    num_layers=6, mlp_ratio=4, time_dim=256, num_classes=nothing, norm_epsilon=1f-6,
+)
+    (; image, patch, grid, channels, width, heads, depth, time, classes, hidden, pixels, norm) =
+        _dit_dimensions(; image_size, patch_size, in_channels, d_model, num_heads,
+                         num_layers, mlp_ratio, time_dim, num_classes, norm_epsilon)
     block = _DiTBlock(
         norm, MultiHeadAttention(width, heads; use_bias=true, is_causal=false),
         norm, _make_mlp(width, hidden, :gelu, true, 0, 0, true),
@@ -154,9 +169,9 @@ function DiT(;
     class_embedding = isnothing(classes) ? NoOpLayer() :
         Embedding((classes + 1) => width; init_weight=_dit_normal)
     return DiT(
-        Dense(Int(pixels), width; init_bias=_dit_zeros), _DiTPosition(grid, width),
+        Dense(pixels, width; init_bias=_dit_zeros), _DiTPosition(grid, width),
         time_embedding, class_embedding, Chain(ntuple(_ -> block, depth)...), norm,
-        _dit_zero_projection(width, 2width), _dit_zero_projection(width, Int(pixels)),
+        _dit_zero_projection(width, 2width), _dit_zero_projection(width, pixels),
         image, patch, channels, width, heads, depth, time, classes,
     )
 end
@@ -176,17 +191,37 @@ function _dit_class_ids(labels, classes, x)
     end
 end
 
-function (model::DiT)(input, ps, st::NamedTuple)
-    input isa Tuple && length(input) in (2, 3) ||
-        throw(ArgumentError("expected (x, t) or (x, t, labels)"))
-    images, times = input
-    labels = length(input) == 3 ? input[3] : nothing
+function _dit_time(model, images, times, ps, st)
     images isa AbstractArray{<:AbstractFloat} ||
         throw(ArgumentError("DiT expects floating-point images"))
     ndims(images) == 4 && size(images)[1:3] == (model.image_size..., model.in_channels) ||
         throw(DimensionMismatch("expected a HWCB batch matching the DiT image size and channels"))
     features = diffusion_timestep_embedding(times, model.time_dim, images)
-    condition, time_embedding = model.time_embedding(features, ps.time_embedding, st.time_embedding)
+    return model.time_embedding(features, ps.time_embedding, st.time_embedding)
+end
+
+function _dit_patches(model, images, ps, st)
+    patches = vit_patchify(images, model.patch_size)
+    x, patch_projection = model.patch_projection(patches, ps.patch_projection, st.patch_projection)
+    x, position = model.position(x, ps.position, st.position)
+    return x, patch_projection, position
+end
+
+function _dit_output(model, x, condition, ps, st)
+    x, final_norm = model.final_norm(x, ps.final_norm, st.final_norm)
+    params, final_modulation = model.final_modulation(condition, ps.final_modulation, st.final_modulation)
+    fields = reshape(params, model.d_model, 2, size(x, 3))
+    pixels, head = model.head(_dit_modulate(x, fields, 1), ps.head, st.head)
+    prediction = vit_unpatchify(pixels, model.position.grid, model.patch_size)
+    return prediction, final_norm, final_modulation, head
+end
+
+function (model::DiT)(input, ps, st::NamedTuple)
+    input isa Tuple && length(input) in (2, 3) ||
+        throw(ArgumentError("expected (x, t) or (x, t, labels)"))
+    images, times = input
+    labels = length(input) == 3 ? input[3] : nothing
+    condition, time_embedding = _dit_time(model, images, times, ps, st)
     if isnothing(model.num_classes)
         isnothing(labels) || throw(ArgumentError("set num_classes to enable class conditioning"))
         class_embedding = st.class_embedding
@@ -197,15 +232,9 @@ function (model::DiT)(input, ps, st::NamedTuple)
     end
     # SiLU is shared by every adaptive projection, including the final one.
     condition = swish.(condition)
-    patches = vit_patchify(images, model.patch_size)
-    x, patch_projection = model.patch_projection(patches, ps.patch_projection, st.patch_projection)
-    x, position = model.position(x, ps.position, st.position)
+    x, patch_projection, position = _dit_patches(model, images, ps, st)
     (x, _), blocks = model.blocks((x, condition), ps.blocks, st.blocks)
-    x, final_norm = model.final_norm(x, ps.final_norm, st.final_norm)
-    params, final_modulation = model.final_modulation(condition, ps.final_modulation, st.final_modulation)
-    fields = reshape(params, model.d_model, 2, size(x, 3))
-    pixels, head = model.head(_dit_modulate(x, fields, 1), ps.head, st.head)
-    prediction = vit_unpatchify(pixels, model.position.grid, model.patch_size)
+    prediction, final_norm, final_modulation, head = _dit_output(model, x, condition, ps, st)
     return prediction, (; patch_projection, position, time_embedding, class_embedding,
                           blocks, final_norm, final_modulation, head)
 end
