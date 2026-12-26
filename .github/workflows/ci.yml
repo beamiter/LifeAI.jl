@@ -60,6 +60,8 @@ jobs:
           ' 2>&1 | tee week05-test.log
           julia --startup-file=no --project=. -O2 --cpu-target=native \
             test/support/bf16_native_smoke.jl 2>&1 | tee -a week05-test.log
+          julia --startup-file=no --project=. scripts/replay_qwen3_vl_real_tracking.jl \
+            --check-python 2>&1 | tee -a week05-test.log
           git diff --exit-code -- Project.toml Manifest.toml
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
         if: always()
