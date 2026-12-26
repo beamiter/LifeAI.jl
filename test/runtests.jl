@@ -385,6 +385,14 @@ include(lifeai_test_path("runtests_qwen3_vl.jl"))
     include(lifeai_test_path("test_mujoco_visual_push.jl"))
 end
 
+@testset "Episode 12 — Vision Transformers" begin
+    include(chapter_test(
+        "episode12_vision_transformers",
+        "chapter171_vision_transformer",
+        "test_vision_transformer.jl",
+    ))
+end
+
 if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
     @testset "Reactant/XLA episode extensions" begin
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_xla_kv_cache.jl"))

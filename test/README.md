@@ -43,9 +43,12 @@ test/
     │   ├── chapter43_qwen3_vl_vision_architecture/
     │   ├── chapter44_qwen3_vl_multimodal_prefill/
     │   └── chapter45_qwen3_vl_dynamic_decode/
-    └── episode10_qwen3_vl_efficient_generation/
-        ├── chapter46_qwen3_vl_static_cache/
-        └── chapter47_qwen3_vl_long_generation_profile/
+    ├── episode10_qwen3_vl_efficient_generation/
+    │   ├── chapter46_qwen3_vl_static_cache/
+    │   └── ...
+    ├── episode11_embodied_multimodal_agent/
+    └── episode12_vision_transformers/
+        └── chapter171_vision_transformer/
 ```
 
 ## Chapter 索引
@@ -105,6 +108,7 @@ test/
 | 10 | 148 | 独立采样 oracle、固定 uniform/RNG、dynamic/static/reuse 与 raw 入口失败原子性 |
 | 10 | 149 | 多图顺序/geometry、Float32/BF16 raw 生成、dynamic/static/reuse、精确上下文预算、坏图保留旧 cache，以及 BF16 context GEMM 步长/动态形状 GPU 回归 |
 | 10 | 151–152、157–170 | 视频容器与抽帧、批量缓存、逐会话生成上限和停止词元、采样回放、视觉特征复用、定位与逐帧跟踪 |
+| 12 | 171 | ViT 分块、逐头注意力数值对照、位置插值、分类与反向传播 |
 
 `fixtures/` 只存在于拥有该证据的 Chapter 目录中。跨 Chapter 复用 fixture 时，
 测试显式引用其原始 Chapter，不复制第二份数据。`support/` 只存放无独立产品能力
@@ -116,6 +120,12 @@ test/
 
 ```bash
 julia --project=. test/runtests.jl
+```
+
+可单独运行第 171 章的通用 Vision Transformer 测试，无需权重或外部图片。
+
+```bash
+julia --project=. test/episodes/episode12_vision_transformers/chapter171_vision_transformer/test_vision_transformer.jl
 ```
 
 第 169 章使用前面章节的视觉塔与解码器测试数据。可从仓库根目录按依赖顺序运行 Episode 09 和 10，主测试入口也会执行同一文件。没有指定 `LIFEAI_QWEN3_VL_2B_MODEL_DIR` 时跳过真实权重验证。

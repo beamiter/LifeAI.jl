@@ -14,6 +14,7 @@ include("data/dataset.jl")
 include("data/data_pipeline.jl")
 include("models/output_projection.jl")
 include("models/gpt.jl")
+include("models/vision_transformer.jl")
 
 # Shared inference policies and host-side input boundaries.
 include("generation/sampling.jl")

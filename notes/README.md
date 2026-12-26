@@ -18,6 +18,7 @@
 - [`Episode 09 — Qwen3-VL 多模态感知`](episodes/episode09_qwen3_vl_multimodal_perception/README.md)：Chapter 43–45（Closed）。
 - [`Episode 10 — Qwen3-VL 高效生成`](episodes/episode10_qwen3_vl_efficient_generation/README.md)：Chapter 46–149、151–152、157–170（Open）。
 - [`Episode 11 — 具身多模态视觉-语言-行动安全闭环`](episodes/episode11_embodied_multimodal_agent/README.md) 覆盖 Chapter 153–156，已 Closed。
+- [`Episode 12 — Vision Transformers`](episodes/episode12_vision_transformers/README.md) 收录 Chapter 171（Open）。
 
 ## Episode 与 Chapter
 
