@@ -541,6 +541,21 @@ end
             ) for mode in (:full, :dynamic, :static)
         )
 
+        @test all(t -> !hasproperty(t, :min_p), results[:full].trace)
+        for mode in (:full, :dynamic, :static)
+            filtered = generate_hf_text(bundle, "hi"; cache=mode, max_new_tokens=3,
+                strategy=:config, min_p=1, sample_uniforms=uniforms, stop_token_ids=Int[],
+                capture_distribution=true, top_logprobs=1)
+            @test all(t -> t.min_p === 1f0 && t.candidate_count == 1, filtered.trace)
+            @test all(t -> only(t.top_logprobs).token_id == t.token_id, filtered.trace)
+            @test all(t -> only(t.distribution.probabilities) == 1, filtered.trace)
+        end
+        @test_throws ArgumentError generate_hf_text(bundle, "hi"; strategy=:greedy, min_p=0)
+        for invalid in ((; min_p=1e-100), (; top_p=1e-100), (; temperature=1e100))
+            @test_throws ArgumentError generate_hf_text(bundle, "hi"; strategy=:sample,
+                max_new_tokens=0, invalid...)
+        end
+
         @test results[:full].strategy === :sample
         @test results[:full].generated_ids == results[:dynamic].generated_ids ==
               results[:static].generated_ids

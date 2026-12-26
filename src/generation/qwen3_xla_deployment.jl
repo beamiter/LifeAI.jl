@@ -378,7 +378,7 @@ function _qwen3_xla_session_source_signature(
             "$(repr(name)) field",
         ))
     end
-    options = _qwen3_session_sampling_options(
+    options = _hf_sampling_options(
         generation_config.temperature,
         generation_config.top_k,
         generation_config.top_p,
@@ -1111,7 +1111,8 @@ Generate from a reusable single-tree XLA session.
   * `:device_sample` keeps the whole temperature/top-k/top-p policy on device;
     the host sends one uniform and receives one token per step.
   * `:sample` transfers one logits vector per step and applies the host
-    temperature/top-k/top-p policy of the eager deployment path.
+    temperature/top-k/top-p policy of the eager deployment path. Only this
+    strategy supports the optional `min_p` filter after top-p.
 
 `sample_uniforms` replaces the RNG draws with a fixed sequence, which is how
 the two sampling strategies are compared token by token.
@@ -1135,6 +1136,7 @@ function generate_hf_qwen3_bf16_xla!(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
@@ -1149,6 +1151,8 @@ function generate_hf_qwen3_bf16_xla!(
 )
     _qwen3_xla_validate_session(session)
     _qwen3_session_callback_preflight(on_token, "on_token")
+    session.strategy === :sample || min_p === nothing || throw(ArgumentError(
+        "min_p requires an XLA session compiled with strategy=:sample"))
     policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
     session.strategy === :sample || policy.penalty == 1f0 || throw(ArgumentError(
         "a non-unit repetition_penalty requires an XLA session compiled with strategy=:sample"))
@@ -1191,14 +1195,15 @@ function generate_hf_qwen3_bf16_xla!(
     resolved_top_p = top_p === nothing ?
         session.generation_config.top_p : top_p
     if session.strategy === :sample
-        options = _qwen3_session_sampling_options(
+        options = _hf_sampling_options(
             resolved_temperature,
             resolved_top_k,
-            resolved_top_p,
+            resolved_top_p; min_p,
         )
         resolved_temperature = options.temperature
         resolved_top_k = options.top_k
         resolved_top_p = options.top_p
+        min_p = options.min_p
     end
 
     uniforms = nothing
@@ -1292,6 +1297,7 @@ function generate_hf_qwen3_bf16_xla!(
             temperature=resolved_temperature,
             top_k=resolved_top_k,
             top_p=resolved_top_p,
+            min_p,
             repetition,
             top_logprobs,
             sample_uniform=uniforms === nothing ? nothing : uniforms[step],

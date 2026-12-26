@@ -91,6 +91,41 @@ function _hf_greedy_choice(logits, host, capture_logits::Bool; repetition=nothin
     return _hf_record_choice!(repetition, token_id, _hf_logprob_trace(trace, raw, top_logprobs))
 end
 
+function _hf_sampling_options(temperature, top_k, top_p; min_p=nothing)
+    temperature isa Real && !(temperature isa Bool) || throw(ArgumentError(
+        "temperature must be a real number other than Bool",
+    ))
+    isfinite(temperature) && temperature > 0 || throw(ArgumentError(
+        "temperature must be finite and positive",
+    ))
+    resolved_temperature = Float32(temperature)
+    isfinite(resolved_temperature) && resolved_temperature > 0 ||
+        throw(ArgumentError(
+            "temperature must remain finite and positive at Float32 " *
+            "sampling precision",
+        ))
+
+    resolved_top_k = _strict_host_int(top_k, "top_k")
+    resolved_top_k > 0 || throw(ArgumentError("top_k must be positive"))
+
+    top_p isa Real && !(top_p isa Bool) || throw(ArgumentError(
+        "top_p must be a real number other than Bool",
+    ))
+    isfinite(top_p) && 0 < top_p <= 1 || throw(ArgumentError(
+        "top_p must be finite and in (0, 1]",
+    ))
+    resolved_top_p = Float32(top_p)
+    isfinite(resolved_top_p) && resolved_top_p > 0 || throw(ArgumentError(
+        "top_p must remain finite and positive at Float32 sampling precision",
+    ))
+    return (;
+        temperature=resolved_temperature,
+        top_k=resolved_top_k,
+        top_p=resolved_top_p,
+        min_p=_sampling_min_p(min_p),
+    )
+end
+
 function _hf_sample_choice(
     logits,
     host,
@@ -98,6 +133,7 @@ function _hf_sample_choice(
     temperature::Real,
     top_k,
     top_p,
+    min_p=nothing,
     repetition=nothing,
     top_logprobs=nothing,
     sample_uniform=nothing,
@@ -111,6 +147,7 @@ function _hf_sample_choice(
         temperature,
         top_k,
         top_p,
+        min_p,
     )
     # Preserve an explicit draw's type until `_sample_categorical` validates it
     # and compares it at host precision. In particular, pre-converting here
@@ -151,6 +188,9 @@ function _hf_sample_choice(
         top_p=Float32(top_p),
         distribution,
     )
+    if min_p !== nothing
+        trace = merge(trace, (; min_p=Float32(min_p)))
+    end
     return _hf_record_choice!(repetition, token_id, _hf_logprob_trace(trace, raw, top_logprobs))
 end
 
@@ -197,6 +237,11 @@ scores are multiplied by the penalty, other scores divided by it. Set
 limits history to the last N IDs (default all). Captured logits remain raw.
 Ranks, margins and sampling probabilities use adjusted scores.
 
+For sampling, `min_p` in [0, 1] keeps candidates with probability at least
+`min_p` times the largest probability after temperature, top-k and top-p.
+Zero disables filtering, one keeps all remaining maxima. Supplying a value
+adds `min_p` to the trace. The default `nothing` leaves the trace unchanged.
+
 Set `top_logprobs=N` (0 through the vocabulary size) to add `model_logprob`
 for the chosen token and `top_logprobs` for the N highest-scoring tokens to
 each trace step. These are natural log probabilities over the original model
@@ -213,6 +258,7 @@ function generate_hf_text(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
@@ -247,30 +293,20 @@ function generate_hf_text(
         bundle.generation_config : hf_generation_config(tokenizer)
     resolved_strategy = strategy === :config ?
         (generation_config.do_sample ? :sample : :greedy) : strategy
-    sampling_overrides = temperature !== nothing || top_k !== nothing || top_p !== nothing
+    sampling_overrides = temperature !== nothing || top_k !== nothing ||
+        top_p !== nothing || min_p !== nothing
     resolved_strategy === :sample || (!sampling_overrides && sample_uniforms === nothing) ||
         throw(ArgumentError("sampling parameters require strategy=:sample or :config"))
     resolved_strategy === :sample || !capture_distribution || throw(ArgumentError(
         "capture_distribution requires sampled generation",
     ))
-    resolved_temperature = temperature === nothing ? generation_config.temperature : temperature
-    resolved_top_k = top_k === nothing ? generation_config.top_k : top_k
-    resolved_top_p = top_p === nothing ? generation_config.top_p : top_p
-    if resolved_strategy === :sample
-        resolved_temperature isa Real && !(resolved_temperature isa Bool) &&
-            isfinite(resolved_temperature) &&
-            resolved_temperature > 0 || throw(ArgumentError(
-                "temperature must be a finite positive number",
-            ))
-        resolved_top_k isa Integer && !(resolved_top_k isa Bool) &&
-            resolved_top_k > 0 && resolved_top_k <= typemax(Int) || throw(ArgumentError(
-            "top_k must be a positive integer",
-        ))
-        resolved_top_p isa Real && !(resolved_top_p isa Bool) &&
-            isfinite(resolved_top_p) &&
-            0 < resolved_top_p <= 1 || throw(ArgumentError(
-                "top_p must be finite and in (0, 1]",
-            ))
+    sampling = if resolved_strategy === :sample
+        _hf_sampling_options(
+            temperature === nothing ? generation_config.temperature : temperature,
+            top_k === nothing ? generation_config.top_k : top_k,
+            top_p === nothing ? generation_config.top_p : top_p;
+            min_p,
+        )
     end
     uniforms = sample_uniforms === nothing ? nothing : collect(sample_uniforms)
     uniforms === nothing || length(uniforms) >= max_new_tokens || throw(ArgumentError(
@@ -351,9 +387,7 @@ function generate_hf_text(
                 logits,
                 host,
                 rng;
-                temperature=resolved_temperature,
-                top_k=resolved_top_k,
-                top_p=resolved_top_p,
+                sampling...,
                 repetition,
                 top_logprobs,
                 sample_uniform=uniforms === nothing ? nothing : uniforms[step],

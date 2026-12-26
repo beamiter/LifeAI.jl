@@ -670,7 +670,7 @@ function _qwen3_validate_session_tokenizer_source(
     generation_config.do_sample isa Bool || throw(ArgumentError(
         "generation_config do_sample must be Bool",
     ))
-    _qwen3_session_sampling_options(generation_config.temperature,
+    _hf_sampling_options(generation_config.temperature,
         generation_config.top_k, generation_config.top_p)
     generation_config.transformers_version isa AbstractString &&
         !isempty(generation_config.transformers_version) || throw(ArgumentError(
@@ -1089,40 +1089,6 @@ function _qwen3_session_strategy(
         (session.generation_config.do_sample ? :sample : :greedy) : strategy
 end
 
-function _qwen3_session_sampling_options(temperature, top_k, top_p)
-    temperature isa Real && !(temperature isa Bool) || throw(ArgumentError(
-        "temperature must be a real number other than Bool",
-    ))
-    isfinite(temperature) && temperature > 0 || throw(ArgumentError(
-        "temperature must be finite and positive",
-    ))
-    resolved_temperature = Float32(temperature)
-    isfinite(resolved_temperature) && resolved_temperature > 0 ||
-        throw(ArgumentError(
-            "temperature must remain finite and positive at Float32 " *
-            "sampling precision",
-        ))
-
-    resolved_top_k = _strict_host_int(top_k, "top_k")
-    resolved_top_k > 0 || throw(ArgumentError("top_k must be positive"))
-
-    top_p isa Real && !(top_p isa Bool) || throw(ArgumentError(
-        "top_p must be a real number other than Bool",
-    ))
-    isfinite(top_p) && 0 < top_p <= 1 || throw(ArgumentError(
-        "top_p must be finite and in (0, 1]",
-    ))
-    resolved_top_p = Float32(top_p)
-    isfinite(resolved_top_p) && resolved_top_p > 0 || throw(ArgumentError(
-        "top_p must remain finite and positive at Float32 sampling precision",
-    ))
-    return (;
-        temperature=resolved_temperature,
-        top_k=resolved_top_k,
-        top_p=resolved_top_p,
-    )
-end
-
 function _qwen3_session_choice(
     logits,
     host,
@@ -1131,6 +1097,7 @@ function _qwen3_session_choice(
     temperature,
     top_k,
     top_p,
+    min_p=nothing,
     repetition=nothing,
     top_logprobs=nothing,
     sample_uniform=nothing,
@@ -1144,6 +1111,7 @@ function _qwen3_session_choice(
             temperature,
             top_k,
             top_p,
+            min_p,
             repetition,
             top_logprobs,
             sample_uniform,
@@ -1155,6 +1123,8 @@ end
 
 Generate token ids from a reusable accelerator session with EOS stopping,
 greedy or official temperature/top-k/top-p sampling, and per-phase timings.
+When the resolved strategy is `:sample`, `min_p` optionally filters the
+remaining candidates by probability relative to the most likely token.
 Use `on_text(piece)` for complete UTF-8 fragments of the completion. It runs
 after `on_token(token_id)` and can return `:stop` to end with `:callback`.
 An EOS token takes priority. The return value of `on_token` is ignored.
@@ -1172,6 +1142,7 @@ function generate_hf_qwen3_bf16!(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
@@ -1194,19 +1165,23 @@ function generate_hf_qwen3_bf16!(
         "prompt plus requested output exceeds session context_tokens",
     ))
     resolved_strategy = _qwen3_session_strategy(session, strategy)
+    resolved_strategy === :sample || min_p === nothing || throw(ArgumentError(
+        "min_p requires a sampling strategy",
+    ))
     resolved_temperature = temperature === nothing ?
         session.generation_config.temperature : temperature
     resolved_top_k = top_k === nothing ? session.generation_config.top_k : top_k
     resolved_top_p = top_p === nothing ? session.generation_config.top_p : top_p
     if resolved_strategy === :sample
-        options = _qwen3_session_sampling_options(
+        options = _hf_sampling_options(
             resolved_temperature,
             resolved_top_k,
-            resolved_top_p,
+            resolved_top_p; min_p,
         )
         resolved_temperature = options.temperature
         resolved_top_k = options.top_k
         resolved_top_p = options.top_p
+        min_p = options.min_p
     end
     raw_stop_token_ids = stop_token_ids === nothing ?
         session.tokenizer.eos_ids : stop_token_ids
@@ -1258,6 +1233,7 @@ function generate_hf_qwen3_bf16!(
         temperature=resolved_temperature,
         top_k=resolved_top_k,
         top_p=resolved_top_p,
+        min_p,
         repetition,
         top_logprobs,
     )
@@ -1278,6 +1254,7 @@ function generate_hf_qwen3_bf16!(
                 temperature=resolved_temperature,
                 top_k=resolved_top_k,
                 top_p=resolved_top_p,
+                min_p,
                 repetition,
                 top_logprobs,
             )

@@ -57,24 +57,63 @@ function _sample_categorical(probabilities, uniform::Real)
     return last_positive
 end
 
-# Use the eventual probability buffer for selection scratch. All input scores
-# are finite, so -Inf unambiguously marks a discarded candidate.
+# Return the cutoff and how many equal scores to keep in vocabulary order.
+# Scores are finite. Use numeric comparison so +0 and -0 tie.
+function _sampling_top_k_cutoff!(scores, scratch, k)
+    k == 1 && return maximum(scores), 1
+
+    # For a small shortlist, maintain just k sorted values in the eventual
+    # probability buffer. Budget O(n) moves even on adversarial score orders.
+    n = length(scores)
+    budget = n ÷ k
+    # Use insertion only if we can afford at least eight updates per slot.
+    if scores isa Vector && scratch isa Vector && budget >= 8k
+        top = view(scratch, 1:k)
+        # Seeding from the tail, then scanning from the head, makes both
+        # increasing and decreasing inputs need at most k insertions.
+        copyto!(top, 1, scores, n - k + 1, k)
+        sort!(top; lt=(>), alg=Base.Sort.InsertionSort)
+        @inbounds for i in 1:(n - k)
+            value = scores[i]
+            value > top[k] || continue
+            budget -= 1
+            budget == 0 && break
+            pos = k
+            while pos > 1 && value > top[pos - 1]
+                top[pos] = top[pos - 1]
+                pos -= 1
+            end
+            top[pos] = value
+        end
+        budget > 0 && return top[k], count(==(top[k]), top)
+    end
+
+    threshold = partialsort!(copyto!(scratch, scores), k; rev=true)
+    return threshold, k - count(>(threshold), scores)
+end
+
 function _sampling_top_k!(scores, scratch, k::Int)
     k == length(scores) && return
-    threshold = k == 1 ? maximum(scores) : partialsort!(copyto!(scratch, scores), k; rev=true)
-    remaining = k == 1 ? 1 : k - count(>(threshold), scores)
+    threshold, remaining = _sampling_top_k_cutoff!(scores, scratch, k)
+    # Resolve ties once in vocabulary order so the masking pass can vectorize.
+    cutoff = firstindex(scores)
     for i in eachindex(scores)
-        if scores[i] == threshold && remaining > 0
-            remaining -= 1
-        elseif scores[i] <= threshold
-            scores[i] = -Inf
+        scores[i] == threshold || continue
+        remaining -= 1
+        if remaining == 0
+            cutoff = i
+            break
         end
+    end
+    @inbounds for i in eachindex(scores)
+        value = scores[i]
+        keep = (value > threshold) | ((value == threshold) & (i <= cutoff))
+        scores[i] = ifelse(keep, value, oftype(value, -Inf))
     end
     return
 end
 
-function _sampling_top_p!(scores, probabilities, k::Int, p::Float32)
-    k == 1 && return
+function _sampling_top_p!(scores, probabilities, k::Int, p::Float32, min_p)
     # Rank only survivors, preserving vocabulary order on exact score ties.
     if k < length(scores)
         ids = findall(isfinite, scores)
@@ -91,9 +130,14 @@ function _sampling_top_p!(scores, probabilities, k::Int, p::Float32)
     copyto!(scores, values)
     softmax!(probabilities, scores)
     cumsum!(scores, probabilities)
-    cutoff = something(findfirst(>=(p), scores), k)
+    cutoff = min(k, something(findfirst(>=(p), scores), k))
+    # The nucleus is fixed. Apply min-p to this sorted prefix before
+    # scattering, avoiding two more passes over the full vocabulary.
+    if min_p !== nothing && min_p > 0
+        _sampling_min_p!(view(values, 1:cutoff), min_p)
+    end
     fill!(scores, -Inf)
-    for rank in 1:min(k, cutoff)
+    for rank in 1:cutoff
         scores[ids[rank]] = values[rank]
     end
     return
@@ -105,10 +149,37 @@ end
 _sampling_float32(logits) = Float32.(logits)
 @static if Sys.ARCH === :x86_64 && Base.libllvm_version.major == 18
     function _sampling_float32(logits::StridedVector{BFloat16})
-        return map(logits) do value
-            reinterpret(Float32, UInt32(reinterpret(UInt16, value)) << 16)
+        # Reinterpret the storage before indexing. At -O0 even loading a
+        # scalar BF16 can flush a subnormal to signed zero on x86.
+        return map(reinterpret(UInt16, logits)) do bits
+            reinterpret(Float32, UInt32(bits) << 16)
         end
     end
+end
+
+function _sampling_min_p(value)
+    value === nothing && return nothing
+    value isa Real && !(value isa Bool) && isfinite(value) && 0 <= value <= 1 ||
+        throw(ArgumentError("min_p must be a finite real number in [0, 1]"))
+    resolved = Float32(value)
+    value > 0 && iszero(resolved) && throw(ArgumentError(
+        "positive min_p must remain positive at Float32 sampling precision",
+    ))
+    return resolved
+end
+
+function _sampling_min_p!(scores, min_p::Float32)
+    # p(i) / max(p) = exp(score(i) - peak). Compare centered scores to
+    # avoid a second softmax, underflow in the tail and loss of precision
+    # from adding a small negative cutoff to a large peak.
+    peak = Float64(maximum(scores))
+    cutoff = log(Float64(min_p))
+    for i in eachindex(scores)
+        if Float64(scores[i]) - peak < cutoff
+            scores[i] = -Inf
+        end
+    end
+    return
 end
 
 function _sampling_distribution(
@@ -116,9 +187,11 @@ function _sampling_distribution(
     temperature::Real=1.0f0,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
 )
     _sampling_length(logits, "logits")
     temperature isa Bool && throw(ArgumentError("`temperature` must not be Bool"))
+    min_p = _sampling_min_p(min_p)
     temperature > 0 || throw(ArgumentError("`temperature` must be positive for sampling"))
     isfinite(temperature) || throw(ArgumentError("`temperature` must be finite"))
     all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
@@ -154,6 +227,7 @@ function _sampling_distribution(
         _sampling_top_k!(scores, probabilities, k)
     end
 
+    resolved_top_p = 1f0
     if top_p !== nothing
         top_p isa Real && !(top_p isa Bool) || throw(ArgumentError(
             "`top_p` must be a real number other than Bool, or nothing",
@@ -165,11 +239,6 @@ function _sampling_distribution(
         isfinite(resolved_top_p) && 0 < resolved_top_p <= 1 || throw(ArgumentError(
             "`top_p` must remain finite and positive at Float32 sampling precision",
         ))
-        # At p=1 every top-k candidate remains eligible. A rounded Float32
-        # cumulative sum may reach one before small positive tail masses.
-        if resolved_top_p < 1.0f0
-            _sampling_top_p!(scores, probabilities, k, resolved_top_p)
-        end
     end
 
     if k == 1
@@ -177,6 +246,13 @@ function _sampling_distribution(
         fill!(probabilities, 0)
         probabilities[findfirst(isfinite, scores)] = 1
         return scores, probabilities
+    end
+    # At p=1 skip the nucleus. A rounded Float32 cumulative sum may
+    # reach one before small positive tail masses.
+    if resolved_top_p < 1f0
+        _sampling_top_p!(scores, probabilities, k, resolved_top_p, min_p)
+    elseif min_p !== nothing && min_p > 0
+        _sampling_min_p!(scores, min_p)
     end
     softmax!(probabilities, scores)
     all(isfinite, probabilities) || throw(ArgumentError(

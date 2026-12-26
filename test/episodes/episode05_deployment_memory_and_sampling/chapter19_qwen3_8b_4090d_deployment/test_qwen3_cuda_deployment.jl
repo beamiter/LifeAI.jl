@@ -772,6 +772,11 @@ end
 
         callback_preflight_state = _qwen3_dense_session_state(session)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, strategy=:greedy, min_p=0)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, strategy=:sample, min_p=true)
+        @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
             session, tokens; max_new_tokens=0, top_logprobs=false)
         @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
@@ -898,9 +903,23 @@ end
         )
         @test sampled.generated_ids == sampled_repeat.generated_ids
         @test callback_ids == sampled.generated_ids
+        @test all(t -> !hasproperty(t, :min_p), sampled.trace)
+
+        # This fixture resolves :config to :sample. Only tied maxima survive at 1.
+        maxima = generate_hf_qwen3_bf16!(session, tokens; strategy=:config,
+            top_k=5, top_p=1, min_p=1, top_logprobs=1, max_new_tokens=4,
+            rng=Xoshiro(91), stop_token_ids=Int[])
+        @test maxima.strategy === :sample
+        @test length(maxima.trace) == 4
+        for t in maxima.trace
+            @test t.min_p === 1f0
+            @test t.sampled_probability ≈ 1f0 / t.candidate_count
+            @test t.model_logprob == only(t.top_logprobs).logprob
+        end
 
         preserved_sampling_position = session.position
         invalid_sampling_options = (
+            (; min_p=-0.1),
             (; temperature=true, top_k=5, top_p=0.8),
             (;
                 temperature=big(floatmax(Float32)) * 2,

@@ -1,7 +1,7 @@
 using MLDataDevices: cpu_device, get_device
 using Random: AbstractRNG, default_rng
 
-function _qwen3_vl_sampling_policy(vocab_size::Int; strategy, temperature, top_k, top_p,
+function _qwen3_vl_sampling_policy(vocab_size::Int; strategy, temperature, top_k, top_p, min_p,
                                     repetition_penalty, repetition_window, penalize_prompt, top_logprobs)
     repetition = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
     top_logprobs = _hf_logprob_count(top_logprobs, vocab_size)
@@ -9,32 +9,18 @@ function _qwen3_vl_sampling_policy(vocab_size::Int; strategy, temperature, top_k
         "Qwen3-VL strategy must be :greedy or :sample",
     ))
     if strategy === :greedy
-        (temperature === nothing && top_k === nothing && top_p === nothing) ||
+        (temperature === nothing && top_k === nothing && top_p === nothing && min_p === nothing) ||
             throw(ArgumentError("sampling options require strategy=:sample"))
-        return (; strategy, temperature=nothing, top_k=nothing, top_p=nothing, repetition, top_logprobs)
+        return (; strategy, temperature, top_k, top_p, min_p, repetition, top_logprobs)
     end
 
-    resolved_temperature = temperature === nothing ? 1.0f0 : temperature
-    resolved_temperature isa Real && !(resolved_temperature isa Bool) &&
-        isfinite(resolved_temperature) && resolved_temperature > 0 ||
-        throw(ArgumentError("temperature must be a finite positive number"))
-    float_temperature = Float32(resolved_temperature)
-    isfinite(float_temperature) && float_temperature > 0 || throw(ArgumentError(
-        "temperature must remain finite and positive at Float32 sampling precision",
-    ))
-    resolved_top_k = top_k === nothing ? vocab_size :
-        _strict_host_int(top_k, "top_k")
-    resolved_top_k > 0 || throw(ArgumentError("top_k must be positive"))
-    resolved_top_p = top_p === nothing ? 1.0f0 : top_p
-    resolved_top_p isa Real && !(resolved_top_p isa Bool) &&
-        isfinite(resolved_top_p) && 0 < resolved_top_p <= 1 ||
-        throw(ArgumentError("top_p must be finite and in (0, 1]"))
-    float_top_p = Float32(resolved_top_p)
-    isfinite(float_top_p) && 0 < float_top_p <= 1 || throw(ArgumentError(
-        "top_p must remain finite and positive at Float32 sampling precision",
-    ))
-
-    return (; strategy, temperature=float_temperature, top_k=resolved_top_k, top_p=float_top_p, repetition, top_logprobs)
+    sampling = _hf_sampling_options(
+        temperature === nothing ? 1f0 : temperature,
+        top_k === nothing ? vocab_size : top_k,
+        top_p === nothing ? 1f0 : top_p;
+        min_p,
+    )
+    return (; strategy, sampling..., repetition, top_logprobs)
 end
 
 function _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribution, has_sampling)
@@ -59,9 +45,9 @@ function _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribu
 end
 
 function _qwen3_vl_generation_sampling(vocab_size, requested;
-    strategy, temperature, top_k, top_p, repetition_penalty, repetition_window, penalize_prompt,
+    strategy, temperature, top_k, top_p, min_p, repetition_penalty, repetition_window, penalize_prompt,
     top_logprobs, sample_uniforms, capture_distribution)
-    policy = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p,
+    policy = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p, min_p,
         repetition_penalty, repetition_window, penalize_prompt, top_logprobs)
     uniforms = _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribution,
         strategy === :sample)
@@ -509,7 +495,7 @@ _qwen3_vl_generation_decode(
                                 static_capacity=nothing,
                                 capture_prefill_states=false,
                                 strategy=:greedy, temperature=nothing,
-                                top_k=nothing, top_p=nothing,
+                                top_k=nothing, top_p=nothing, min_p=nothing,
                                 repetition_penalty=1, repetition_window=nothing,
                                 penalize_prompt=true, top_logprobs=nothing,
                                 rng=Random.default_rng(), sample_uniforms=nothing,
@@ -537,7 +523,10 @@ final hidden states for diagnostics.
 Generation supports batch size one. The default `strategy=:greedy` is
 unchanged. `strategy=:sample` selects host categorical sampling after
 temperature, stable top-k, and top-p filtering, with defaults `1`, the full
-vocabulary, and `1`. Supply an RNG or a `sample_uniforms` sequence with at least
+vocabulary, and `1`. After these filters, `min_p` optionally removes candidates
+whose probability is below `min_p` times the highest probability. At `min_p=1`
+all tied maxima remain eligible. Zero disables the filter.
+Supply an RNG or a `sample_uniforms` sequence with at least
 `max_new_tokens` values in `[0, 1)` for replay independent of RNG algorithms.
 Each sampled trace records the draw and selected probability;
 `capture_distribution=true` also retains the filtered candidates. Sampling
@@ -576,6 +565,7 @@ function _qwen3_vl_generate_tokens(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
@@ -598,7 +588,7 @@ function _qwen3_vl_generate_tokens(
     requested = preflight.max_new_tokens
     sampling = _qwen3_vl_generation_sampling(
         text_parameters.spec.vocab_size, requested;
-        strategy, temperature, top_k, top_p, repetition_penalty, repetition_window,
+        strategy, temperature, top_k, top_p, min_p, repetition_penalty, repetition_window,
         penalize_prompt, top_logprobs, sample_uniforms, capture_distribution,
     )
     tokens = _qwen3_vl_token_matrix(input_ids)
@@ -666,6 +656,7 @@ function _qwen3_vl_generate_tokens(
                 temperature=sampling.temperature,
                 top_k=sampling.top_k,
                 top_p=sampling.top_p,
+                min_p=sampling.min_p,
                 repetition,
                 top_logprobs=sampling.top_logprobs,
                 sample_uniform=sampling.uniforms === nothing ? nothing :
@@ -1082,7 +1073,9 @@ text, as in [`generate_hf_text`](@ref). Prompt text is never matched.
 To discourage repeated output without penalizing prompt IDs, use e.g.
 `repetition_penalty=1.1, penalize_prompt=false`. Set `repetition_window`
 to count only the most recent IDs. Use `top_logprobs` for per-token model
-log probabilities as in [`generate_hf_text`](@ref).
+log probabilities as in [`generate_hf_text`](@ref). For sampling, set
+`min_p` to a fraction of the most likely token's probability as in
+[`generate_hf_qwen3_vl_tokens`](@ref).
 
 Pass `allow_fp32_vision=true` to use a Float32 vision tower with a BF16
 decoder. The main and DeepStack features are cast after visual merging.
@@ -1111,6 +1104,7 @@ function generate_hf_qwen3_vl(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
@@ -1137,7 +1131,7 @@ function generate_hf_qwen3_vl(
     requested = preflight.max_new_tokens
     sampling = _qwen3_vl_generation_sampling(
         text_parameters.spec.vocab_size, requested;
-        strategy, temperature, top_k, top_p, repetition_penalty, repetition_window,
+        strategy, temperature, top_k, top_p, min_p, repetition_penalty, repetition_window,
         penalize_prompt, top_logprobs, sample_uniforms, capture_distribution,
     )
 
@@ -1166,6 +1160,7 @@ function generate_hf_qwen3_vl(
         temperature=sampling.temperature,
         top_k=sampling.top_k,
         top_p=sampling.top_p,
+        min_p=sampling.min_p,
         repetition_penalty=sampling.repetition.penalty,
         repetition_window=sampling.repetition.window,
         penalize_prompt=sampling.repetition.penalize_prompt,
@@ -1213,9 +1208,9 @@ individual chats, pass `stop_token_ids_by_request` in input order. For example,
 `[nothing, Int[], [2]]` inherits the shared IDs for the first chat, disables
 early stopping for the second and stops the third on token 2 only.
 Pass `cache=:static` or a reusable `Qwen3VLBatchStaticKVCache` for bounded K/V
-storage. Use `strategy=:sample` with optional temperature, top-k and top-p.
+storage. Use `strategy=:sample` with optional temperature, top-k, top-p and min-p.
 To mix strategies or filters, pass `sampling_by_request` in chat order, e.g.
-`[nothing, (; strategy=:sample, temperature=0.8, top_k=32)]`.
+`[nothing, (; strategy=:sample, temperature=0.8, top_k=32, min_p=0.05)]`.
 Each chat has its own repetition history. Override `repetition_penalty`,
 `repetition_window` or `penalize_prompt` via the same named tuples, including
 on greedy columns. Batch padding is excluded. Set `top_logprobs` globally
@@ -1250,6 +1245,7 @@ function generate_hf_qwen3_vl_batch(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
@@ -1278,7 +1274,7 @@ function generate_hf_qwen3_vl_batch(
         max_new_tokens, max_prefill_tokens, pad_token_id,
         stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids,
         cache, static_capacity, strategy, temperature, top_k, top_p, sample_uniforms,
-        capture_distribution; stop_token_ids_by_request, sampling_by_request, on_token,
+        capture_distribution; min_p, stop_token_ids_by_request, sampling_by_request, on_token,
         repetition_penalty, repetition_window, penalize_prompt, top_logprobs)
     (; budgets, limit) = options
     prompts = map(conversations, budgets) do messages, budget

@@ -186,6 +186,12 @@ end
         (Float32[3, 3, 2, 1], 0.7f0, 1),
         (Float32[3, 3, 2, 1], 0.7f0, 8),
         (Float32[10, 10, 9, 10, 8], 1f-38, 4),
+        # Sparse top-k with distinct scores, signed ties and widened scores.
+        (randn(rng, Float32, 32_768), 0.8f0, 40),
+        (repeat(Float32[-0.0, 0, -1, 0], 512), 1f0, 15),
+        (repeat(Float32[10, 10, 9, 8], 512), 1f-38, 16),
+        # A rising prefix and low tail exhaust the insertion budget.
+        (vcat(Float32.(1:4000), zeros(Float32, 96)), 32f0, 16),
     )
         original = copy(logits)
         scores, _ = _sampling_distribution(logits; temperature)
@@ -248,4 +254,35 @@ end
         )
         @test isequal(sampled.logits, expected)
     end
+end
+
+@testset "min-p uses the peak after temperature, top-k and top-p" begin
+    logits = Float32[4, 3, 2, 1]
+    for bad in (true, false, "0.5", -eps(), Inf, NaN, nextfloat(1.0), big"1e-1000")
+        @test_throws ArgumentError _sampling_distribution(logits; min_p=bad, top_k=1)
+    end
+    for t in (0.5f0, 1f0, 2f0), k in (1, 3, 4), p in (0.85f0, 1f0)
+        opts = (; temperature=t, top_k=k, top_p=p)
+        baseline = _sampling_distribution(logits; opts...)
+        @test isequal(_sampling_distribution(logits; opts..., min_p=0), baseline)
+        for ratio in (0.2f0, 0.4f0, 1f0)
+            scores, probs = _sampling_distribution(logits; opts..., min_p=ratio)
+            expected = copy(first(baseline))
+            ref = softmax(Float64.(expected))
+            expected[ref .< ratio * maximum(ref)] .= -Inf
+            @test isequal(scores, expected)
+            @test isequal(probs, softmax(expected))
+        end
+    end
+    # Before nucleus filtering, dropping the tail would let 0.6 / 0.9
+    # cross 0.65 on its own. The second candidate must still survive.
+    scores, probs = _sampling_distribution(log.(Float32[6, 3, 1]); top_p=0.65, min_p=0.3)
+    @test findall(isfinite, scores) == [1, 2]
+    @test probs ≈ [2/3, 1/3, 0]
+    for t in (1f0, nextfloat(0f0))
+        scores, probs = _sampling_distribution(Float32[10, 9, 10]; temperature=t, min_p=1)
+        @test findall(isfinite, scores) == [1, 3]
+        @test probs == [0.5, 0, 0.5]
+    end
+    @test logits == Float32[4, 3, 2, 1]
 end

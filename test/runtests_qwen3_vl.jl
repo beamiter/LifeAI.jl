@@ -318,4 +318,9 @@ end
         "chapter194_qwen3_logprobs",
         "test_qwen3_logprobs.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter195_qwen3_min_p",
+        "test_qwen3_min_p.jl",
+    ))
 end

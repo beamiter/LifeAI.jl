@@ -1121,6 +1121,8 @@ end
         strategy=:sample,
     )
     invalid_sampling_options = (
+        (; min_p=NaN),
+        (; min_p=1.1),
         (; temperature=true, top_k=5, top_p=0.8),
         (;
             temperature=big(floatmax(Float32)) * 2,
@@ -1316,6 +1318,13 @@ end
     @test run(; repetition_penalty=2, repetition_window=1).generated_ids == [1, 2, 1]
     @test run(; repetition_penalty=2, penalize_prompt=false).generated_ids == [2, 1, 3]
     @test !hasproperty(run(), :trace)
+    # A zero draw selects the lowest eligible ID. Token 1 has only exp(-1)
+    # times the mass of token 2, so min_p=0.5 removes it on every step.
+    @test run(; top_k=3).generated_ids == [1, 1, 1]
+    filtered = run(; top_k=3, min_p=0.5, top_logprobs=1)
+    @test filtered.generated_ids == [2, 2, 2]
+    @test all(t -> t.min_p === 0.5f0 && t.candidate_count == 1, filtered.trace)
+    @test !hasproperty(run(; min_p=0.5), :trace)
     scored = run(; repetition_penalty=2, top_logprobs=2)
     @test scored.generated_ids == [1, 3, 2]
     @test [t.step for t in scored.trace] == [1, 2, 3]
@@ -1331,6 +1340,8 @@ end
     @test logits[1:3] == Float32[3, 4, 2.25]
     for strategy in (:greedy, :device_sample)
         other = _qwen3_xla_session_double(forward, forward; strategy)
+        @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
+            max_new_tokens=1, min_p=0)
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
             max_new_tokens=1, repetition_penalty=1.25)
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
