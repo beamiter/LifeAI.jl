@@ -255,7 +255,7 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
 end
 
 function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
-                             merged_features=nothing)
+                             merged_features=nothing, stream=nothing)
     (; requested, budgets, pad, stops, cache, capacity, policies,
        has_sampling, draws, capture_distribution, on_token) = options
     spec = parameters.spec
@@ -358,7 +358,8 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
             push!(generated[b], token)
             push!(traces[b], merge((; step), trace))
             next_tokens[1, b] = token
-            reason = _qwen3_vl_token_stop_reason(token, stops[b], on_token, static, b)
+            reason = _qwen3_vl_token_stop_reason(token, stops[b], on_token, static,
+                                                  stream, step == budgets[b], b)
             if reason !== nothing
                 active[b] = false
                 reasons[b] = reason

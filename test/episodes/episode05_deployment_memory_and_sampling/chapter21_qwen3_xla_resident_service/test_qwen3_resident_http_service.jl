@@ -418,6 +418,34 @@ end
     @test join(String(message["response"]) for message in messages) == "你!"
 end
 
+@testset "NDJSON emits complete prefixes before partial and malformed characters" begin
+    service = _qwen3_resident_service_fake_service().service
+    chunks = [UInt8[0x41, 0xe4], UInt8[0xbd, 0xa0], UInt8[0xff], UInt8[0x21, 0xf0]]
+    service.token_decoder = (_, ids) -> chunks[only(ids)]
+    service.generator = function (_, _, _, on_token)
+        for id in eachindex(chunks)
+            on_token(id, id)
+        end
+        return (; generated_ids=collect(eachindex(chunks)), completion="A你�!�")
+    end
+    response = qwen3_xla_http_handler(service,
+        _qwen3_resident_service_generate_request(stream=true))
+    @test response.status == 200
+    messages = JSON3.read.(split(chomp(String(response.body)), '\n'))
+    @test [msg.response for msg in messages] == ["A", "你", "�", "!", "�", ""]
+    @test findall(msg -> msg.done, messages) == [6]
+
+    # The final suffix comes from the generator, independently of the token
+    # decoder. A custom backend cannot inject an invalid string into JSON.
+    service.generator = (_...) -> (; generated_ids=[1], completion=String(UInt8[0xf0]))
+    for stream in (false, true)
+        failed = qwen3_xla_http_handler(service,
+            _qwen3_resident_service_generate_request(; stream))
+        @test failed.status == 500
+        @test _qwen3_resident_service_error_code(failed) == "generation_failed"
+    end
+end
+
 @testset "request gates fail closed with JSON errors" begin
     fixture = _qwen3_resident_service_fake_service()
     service = fixture.service

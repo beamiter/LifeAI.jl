@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[Qwen3 流式文本](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter191_qwen3_text_stream.md)支持在 `generate_hf_text`、BF16 和 XLA 会话、Qwen3-VL 聊天中用 `on_text` 接收完整的 UTF-8 片段。批量聊天按列拼接跨词元的汉字与表情，回调返回 `:stop` 只结束当前会话。
+
 [Qwen3-VL 混合批量生成](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter190_qwen3_vl_mixed_batch.md)支持在同一批里分别使用贪心和采样，按会话调整温度、top-k 和 top-p。单条与批量接口都可通过 `on_token` 逐步接收词元，批量回调返回 `:stop` 只结束当前会话。[CPU 示例](examples/qwen3_vl_mixed_batch.jl)用一张图演示两种策略和提前停止后的重放。
 
 [预训练 Stable Diffusion 1.5 与 LoRA](notes/episodes/episode17_pretrained_sd/README.md)支持从固定镜像下载原版 SD 1.5 权重、校验 safetensors、文生图和微调 U-Net 注意力。Julia 管理图文数据、权重和模型会话，可选的本地 Diffusers 与 PEFT 后端执行 CPU 或 CUDA 计算。[真实照片实验](examples/sd15.jl)使用同一提示词和种子比较基座与微调结果。

@@ -582,12 +582,10 @@ function _qwen3_service_generate(
                 token_bytes = _qwen3_service_bytes(
                     service.token_decoder(service.session, [token]),
                 )
-                append!(pending_bytes, token_bytes)
-                if !isempty(pending_bytes) && isvalid(String, pending_bytes)
-                    piece = String(copy(pending_bytes))
+                piece = _qwen3_utf8_piece!(pending_bytes, token_bytes)
+                if !isempty(piece)
                     piece_writer(piece)
-                    append!(emitted_bytes, pending_bytes)
-                    empty!(pending_bytes)
+                    append!(emitted_bytes, codeunits(piece))
                 end
                 return nothing
             end
@@ -613,6 +611,7 @@ function _qwen3_service_generate(
                 :completion,
                 "",
             ))
+            isvalid(completion) || error("generator returned invalid UTF-8 in completion")
             if piece_writer !== nothing
                 completion_bytes = Vector{UInt8}(codeunits(completion))
                 emitted_is_prefix =

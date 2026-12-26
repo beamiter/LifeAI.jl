@@ -92,19 +92,23 @@ function _qwen3_vl_generation_stop_ids(parameters, stop_token_ids)
     return stops
 end
 
-function _qwen3_vl_token_stop_reason(token, stops, on_token, cache, column=nothing)
-    action = if on_token !== nothing
-        try
+function _qwen3_vl_token_stop_reason(token, stops, on_token, cache, stream, at_limit,
+                                     column=nothing)
+    try
+        action = if on_token !== nothing
             column === nothing ? on_token(token) : on_token(column, token)
-        catch
-            # Batch prefixes are published only after the whole loop succeeds.
-            # Single-request static caches advance on every decode.
-            cache isa Qwen3VLStaticKVCache && reset_qwen3_vl_static_kv_cache!(cache)
-            rethrow()
         end
+        eos = token in stops
+        final = eos || at_limit || action === :stop
+        text_stop = _qwen3_emit_text!(stream, token, final, column)
+        eos && return :eos
+        return action === :stop || text_stop ? :callback : nothing
+    catch
+        # Batch prefixes are published only after the whole loop succeeds.
+        # Single-request static caches advance on every decode.
+        cache isa Qwen3VLStaticKVCache && reset_qwen3_vl_static_kv_cache!(cache)
+        rethrow()
     end
-    token in stops && return :eos
-    return action === :stop ? :callback : nothing
 end
 
 function _qwen3_vl_generation_validate_existing_cache(
@@ -537,10 +541,16 @@ including EOS. Return `:stop` to finish with `stop_reason=:callback` and keep
 the current token. EOS takes precedence. A thrown exception propagates and
 invalidates the logical static prefix. Do not reuse the cache in the callback.
 """
-function generate_hf_qwen3_vl_tokens(
+function generate_hf_qwen3_vl_tokens(text_parameters, input_ids, rope_layout::Qwen3VLRopeLayout;
+                                     kwargs...)
+    return _qwen3_vl_generate_tokens(text_parameters, input_ids, rope_layout, nothing; kwargs...)
+end
+
+function _qwen3_vl_generate_tokens(
     text_parameters,
     input_ids,
-    rope_layout::Qwen3VLRopeLayout;
+    rope_layout::Qwen3VLRopeLayout,
+    stream;
     vision_features=nothing,
     max_new_tokens::Integer=32,
     stop_token_ids=nothing,
@@ -643,7 +653,8 @@ function generate_hf_qwen3_vl_tokens(
         end
         push!(generated_ids, token_id)
         push!(trace, merge((; step), token_trace))
-        reason = _qwen3_vl_token_stop_reason(token_id, stops, on_token, cache_state)
+        reason = _qwen3_vl_token_stop_reason(token_id, stops, on_token, cache_state,
+                                              stream, step == requested)
         if reason !== nothing
             stop_reason = reason
             break
@@ -1047,6 +1058,10 @@ or a local container path in `video`. To reuse merged vision features across
 questions, supply a [`Qwen3VLPreparedMedia`](@ref) in the matching field.
 Pass `on_token(token_id)` for streaming IDs. Return `:stop` to finish after
 that token, as in [`generate_hf_qwen3_vl_tokens`](@ref).
+`on_text(piece)` receives nonempty UTF-8 strings after `on_token`. Their
+concatenation equals `completion`, including the effects of `decode_errors`
+and `skip_special_tokens`. Either callback can return `:stop` after the
+current token. A truncated final character follows `decode_errors`.
 
 Pass `allow_fp32_vision=true` to use a Float32 vision tower with a BF16
 decoder. The main and DeepStack features are cast after visual merging.
@@ -1078,8 +1093,10 @@ function generate_hf_qwen3_vl(
     sample_uniforms=nothing,
     capture_distribution::Bool=false,
     on_token=nothing,
+    on_text=nothing,
 )
     _qwen3_session_callback_preflight(on_token, "on_token")
+    stream = _qwen3_text_stream(tokenizer, on_text; errors=decode_errors, skip_special_tokens)
     _qwen3_vl_check_generation_model(vision_parameters, text_parameters, tokenizer; allow_fp32_vision)
     resolved_stops = stop_token_ids === nothing ?
         tokenizer.eos_ids : stop_token_ids
@@ -1106,10 +1123,11 @@ function generate_hf_qwen3_vl(
     vision_features = _qwen3_vl_chat_features(
         vision_parameters, processed, requested, text_parameters,
     )
-    generated = generate_hf_qwen3_vl_tokens(
+    generated = _qwen3_vl_generate_tokens(
         text_parameters,
         prompt_ids,
-        rope_layout;
+        rope_layout,
+        stream;
         vision_features,
         max_new_tokens=requested,
         stop_token_ids=preflight.stops,
@@ -1169,8 +1187,10 @@ To mix strategies or filters, pass `sampling_by_request` in chat order, e.g.
 `[nothing, (; strategy=:sample, temperature=0.8, top_k=32)]`.
 As for a single chat, `allow_fp32_vision=true` permits a Float32 vision tower
 and BF16 text decoder, with conversion only after visual merging.
-Pass `on_token(column, token_id)` for streaming IDs. Returning `:stop` ends
-only that chat. For reproducible draws, pass `sample_uniforms[step, column]` as described in
+Pass `on_token(column, token_id)` for streaming IDs and `on_text(column, piece)`
+for complete UTF-8 text. Each column buffers partial characters independently.
+Returning `:stop` from either callback ends only that chat. For reproducible
+draws, pass `sample_uniforms[step, column]` as described in
 [`generate_hf_qwen3_vl_batch_tokens`](@ref).
 """
 function generate_hf_qwen3_vl_batch(
@@ -1183,6 +1203,7 @@ function generate_hf_qwen3_vl_batch(
     stop_token_ids_by_request=nothing,
     sampling_by_request=nothing,
     on_token=nothing,
+    on_text=nothing,
     cache=:dynamic,
     static_capacity=nothing,
     strategy::Symbol=:greedy,
@@ -1206,6 +1227,8 @@ function generate_hf_qwen3_vl_batch(
     _qwen3_vl_check_generation_model(vision_parameters, text_parameters, tokenizer; allow_fp32_vision)
     decode_errors in (:strict, :replace) || throw(ArgumentError(
         "decode_errors must be :strict or :replace"))
+    stream = _qwen3_text_stream(tokenizer, on_text; batch_size=length(conversations),
+                                errors=decode_errors, skip_special_tokens)
     options = _qwen3_vl_batch_options(text_parameters, length(conversations),
         max_new_tokens, max_prefill_tokens, pad_token_id,
         stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids,
@@ -1248,7 +1271,7 @@ function generate_hf_qwen3_vl_batch(
         (; input_ids=p.prompt_ids, p.rope_layout, vision_features, allow_video=p.has_videos)
     end
     batch = _qwen3_vl_run_batch(text_parameters, requests, options, rng, capture_logits;
-                                 merged_features=features)
+                                 merged_features=features, stream)
     results = map(prompts, batch.results) do p, result
         _qwen3_vl_finish_chat(tokenizer, p, result, decode_errors, skip_special_tokens)
     end

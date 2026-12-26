@@ -32,19 +32,26 @@ function main(args)
     @info "Generating a baseline, then stopping the first chat after one token"
     baseline = generate_hf_qwen3_vl_batch(inputs...; options..., cache=:static)
     seen = [Int[] for _ in chats]
+    pieces = [String[] for _ in chats]
     function receive(column, token_id)
         push!(seen[column], token_id)
         return column == 1 ? :stop : nothing
     end
-    replay = generate_hf_qwen3_vl_batch(inputs...; options..., cache=baseline.cache, on_token=receive)
+    function receive_text(column, piece)
+        isvalid(piece) && !isempty(piece) || error("invalid text fragment")
+        push!(pieces[column], piece)
+    end
+    replay = generate_hf_qwen3_vl_batch(inputs...; options..., cache=baseline.cache,
+        on_token=receive, on_text=receive_text)
     first_row, second_row = replay.results
     replay.cache === baseline.cache || error("cache was replaced")
     seen == [r.generated_ids for r in replay.results] || error("stream differs from output")
+    join.(pieces) == [r.completion for r in replay.results] || error("text differs from completion")
     first_row.stop_reason === :callback && first_row.trace == baseline.results[1].trace[1:1] ||
         error("unexpected greedy prefix")
     second_row.trace == baseline.results[2].trace || error("early stop changed the sampled trace")
-    rows = [(; question=q, r.strategy, r.completion, r.generated_ids, r.stop_reason)
-            for (q, r) in zip(questions, replay.results)]
+    rows = [(; question=q, r.strategy, r.completion, r.generated_ids, r.stop_reason, fragments)
+            for (q, r, fragments) in zip(questions, replay.results, pieces)]
     JSON3.pretty(stdout, (; report.model_id, report.hf_revision, julia=string(VERSION),
         device="cpu", dtype="Float32", replay.prompt_lengths, token_id_base=1,
         sampled_trace_equal=true, rows))

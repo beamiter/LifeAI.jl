@@ -1151,6 +1151,9 @@ end
 
 Generate token ids from a reusable accelerator session with EOS stopping,
 greedy or official temperature/top-k/top-p sampling, and per-phase timings.
+Use `on_text(piece)` for complete UTF-8 fragments of the completion. It runs
+after `on_token(token_id)` and can return `:stop` to end with `:callback`.
+An EOS token takes priority. The return value of `on_token` is ignored.
 """
 function generate_hf_qwen3_bf16!(
     session::HFQwen3BF16Session,
@@ -1163,6 +1166,7 @@ function generate_hf_qwen3_bf16!(
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
     on_token=nothing,
+    on_text=nothing,
     on_prefill_chunk=nothing,
 )
     _validate_hf_qwen3_bf16_session(session)
@@ -1197,6 +1201,7 @@ function generate_hf_qwen3_bf16!(
         session.model.vocab_size,
     )
 
+    stream = _qwen3_text_stream(session.tokenizer, on_text)
     if requested == 0
         reset_hf_qwen3_bf16_session!(session)
         return (;
@@ -1228,7 +1233,6 @@ function generate_hf_qwen3_bf16!(
     host = cpu_device()
     generated_ids = Int[]
     trace = NamedTuple[]
-    stop_reason = :length
     token_id, token_trace = _qwen3_session_choice(
         logits,
         host,
@@ -1241,13 +1245,10 @@ function generate_hf_qwen3_bf16!(
     prefill_seconds = (time_ns() - prefill_started) / 1.0e9
     push!(generated_ids, token_id)
     push!(trace, merge((; step=1), token_trace))
-    on_token === nothing || on_token(token_id)
-    if token_id in stops
-        stop_reason = :eos
-    end
+    stop_reason = _qwen3_session_notify!(on_token, stream, token_id, stops, requested == 1)
 
     decode_started = time_ns()
-    if stop_reason !== :eos
+    if stop_reason === :length
         for step in 2:requested
             logits = decode_hf_qwen3_bf16!(session, token_id)
             token_id, token_trace = _qwen3_session_choice(
@@ -1261,11 +1262,8 @@ function generate_hf_qwen3_bf16!(
             )
             push!(generated_ids, token_id)
             push!(trace, merge((; step), token_trace))
-            on_token === nothing || on_token(token_id)
-            if token_id in stops
-                stop_reason = :eos
-                break
-            end
+            stop_reason = _qwen3_session_notify!(on_token, stream, token_id, stops, step == requested)
+            stop_reason === :length || break
         end
     end
     decode_seconds = (time_ns() - decode_started) / 1.0e9

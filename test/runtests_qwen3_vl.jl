@@ -298,4 +298,9 @@ end
         "chapter190_qwen3_vl_mixed_batch",
         "test_qwen3_vl_mixed_batch.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter191_qwen3_text_stream",
+        "test_qwen3_text_stream.jl",
+    ))
 end

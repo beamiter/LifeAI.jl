@@ -245,15 +245,8 @@ function run_request(messages)
         max_prompt_tokens,
         enable_thinking,
     )
-    function on_token(token_id, _...)
-        write(
-            stdout,
-            decode_bytes(
-                session.tokenizer,
-                [token_id];
-                skip_special_tokens=true,
-            ),
-        )
+    function on_text(piece)
+        write(stdout, piece)
         flush(stdout)
         return nothing
     end
@@ -265,7 +258,7 @@ function run_request(messages)
         top_k=profile.top_k,
         top_p=profile.top_p,
         rng,
-        on_token,
+        on_text,
     )
     println()
     fitted.dropped_messages > 0 && println(

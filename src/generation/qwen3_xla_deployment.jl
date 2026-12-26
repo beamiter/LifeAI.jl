@@ -1117,6 +1117,9 @@ Generate from a reusable single-tree XLA session.
 the two sampling strategies are compared token by token.
 `on_token`, when supplied, is called as `on_token(token_id)` after the cache
 mutation for that generation stage has been committed to `session.position`.
+`on_text(piece)` runs after `on_token` for each nonempty, complete UTF-8
+fragment. Returning `:stop` from `on_text` retains the current token and
+ends generation with `:callback`, unless EOS was reached on that step.
 """
 function generate_hf_qwen3_bf16_xla!(
     session::HFQwen3BF16XLASession,
@@ -1129,9 +1132,12 @@ function generate_hf_qwen3_bf16_xla!(
     stop_token_ids=nothing,
     pad_token_id::Integer=1,
     on_token=nothing,
+    on_text=nothing,
     sample_uniforms=nothing,
 )
     _qwen3_xla_validate_session(session)
+    _qwen3_session_callback_preflight(on_token, "on_token")
+    stream = _qwen3_text_stream(session.tokenizer, on_text)
     prompt_ids = vec(_strict_host_int_array(
         prompt_tokens,
         "Qwen3 XLA prompt token",
@@ -1276,12 +1282,11 @@ function generate_hf_qwen3_bf16_xla!(
     prefill_seconds = (time_ns() - prefill_started) / 1.0e9
 
     generated_ids = Int[first_output]
-    on_token === nothing || on_token(first_output)
-    stop_reason = first_output in stops ? :eos : :length
+    stop_reason = _qwen3_session_notify!(on_token, stream, first_output, stops,
+                                          plan.max_new_tokens == 1)
 
     decode_started = time_ns()
-    while length(generated_ids) < plan.max_new_tokens &&
-            !(last(generated_ids) in stops)
+    while length(generated_ids) < plan.max_new_tokens && stop_reason === :length
         _qwen3_xla_validate_session_contract(session)
         step = length(generated_ids) + 1
         input_state = session.strategy === :sample ?
@@ -1331,10 +1336,10 @@ function generate_hf_qwen3_bf16_xla!(
             _qwen3_xla_host_token(output_state, session.model.vocab_size)
         end
         push!(generated_ids, next_token)
-        on_token === nothing || on_token(next_token)
+        stop_reason = _qwen3_session_notify!(on_token, stream, next_token, stops,
+                                              step == plan.max_new_tokens)
     end
     decode_seconds = (time_ns() - decode_started) / 1.0e9
-    last(generated_ids) in stops && (stop_reason = :eos)
     expected_position =
         plan.prompt_bucket_tokens + length(generated_ids) - 1
     session.position == expected_position || error(

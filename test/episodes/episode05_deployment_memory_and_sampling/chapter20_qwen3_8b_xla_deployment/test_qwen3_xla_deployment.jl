@@ -23,6 +23,9 @@ isdefined(@__MODULE__, :repository_test_asset) ||
 isdefined(@__MODULE__, :_qwen3_tiny_model_fixture_dir) ||
     include(joinpath(@__DIR__, "..", "..", "..", "support", "qwen3_tiny_model_fixture.jl"))
 
+isdefined(@__MODULE__, :write_qwen3_tokenizer_fixture) ||
+    include(joinpath(@__DIR__, "..", "..", "..", "support", "qwen3_tokenizer_fixture.jl"))
+
 function _qwen3_xla_captured_error(thunk)
     try
         thunk()
@@ -1291,6 +1294,33 @@ end
             16,
         )
     end
+end
+
+@testset "XLA stops at the first complete UTF-8 character" begin
+    tokenizer = mktempdir() do dir
+        write_qwen3_tokenizer_fixture(dir)
+        LifeAI.load_hf_qwen3_tokenizer(dir; revision="stream-test")
+    end
+    ids = LifeAI.encode(tokenizer, "你!"; add_special_tokens=false)
+    @test length(ids) == 4
+    remaining = copy(ids)
+    next_token(_...) = (Int[popfirst!(remaining)], nothing)
+    fields = _qwen3_xla_session_double_fields(next_token, next_token; prefill_chunk_tokens=2)
+    model = merge(fields.model, (; vocab_size=LifeAI.vocab_size(tokenizer)))
+    session = HFQwen3BF16XLASession(; fields..., tokenizer, model)
+    @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(
+        session, [2]; max_new_tokens=4, on_text=42)
+    @test session.position == fields.position
+    seen = Int[]
+    pieces = String[]
+    result = generate_hf_qwen3_bf16_xla!(session, [2]; max_new_tokens=4,
+        on_token=id -> (push!(seen, id); :stop),
+        on_text=piece -> (push!(pieces, piece); :stop))
+    @test result.generated_ids == seen == ids[1:3]
+    @test pieces == [result.completion] == ["你"]
+    @test result.stop_reason === :callback
+    @test session.position == 4
+    @test remaining == ids[4:4]
 end
 
 @testset "XLA callbacks observe committed cache positions" begin

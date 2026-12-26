@@ -717,14 +717,19 @@ end
         @test decode_hf_qwen3_bf16!(session, Int128(7)) == baseline.decode_logits
         @test session.position == length(tokens) + 1
 
+        pieces = String[]
         first_run = generate_hf_qwen3_bf16!(
             session,
             tokens;
             max_new_tokens=4,
             strategy=:greedy,
             stop_token_ids=Int[],
+            on_token=token -> :stop,  # The existing ID callback is observational.
+            on_text=piece -> push!(pieces, piece),
         )
         @test first_run.generated_ids == baseline.greedy_tokens
+        @test join(pieces) == first_run.completion
+        @test all(piece -> !isempty(piece) && isvalid(piece), pieces)
         @test length(first_run.trace) == 4
         @test first_run.stop_reason === :length
         @test first_run.prefill_seconds >= 0
@@ -744,6 +749,10 @@ end
         @test generation_prefill_positions == [3, 5]
 
         callback_preflight_state = _qwen3_dense_session_state(session)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=1, on_text=(column, piece) -> nothing,
+        )
+        @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
         chunk_callback_failure = _qwen3_deployment_captured_error() do
             prefill_hf_qwen3_bf16!(
                 session,

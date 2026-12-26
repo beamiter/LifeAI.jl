@@ -1049,6 +1049,47 @@ end
         @test_throws ArgumentError generate_hf_text(bundle, ""; max_new_tokens=1)
         @test_throws ArgumentError generate_hf_text(bundle, "hi"; strategy=:unknown)
         @test_throws ArgumentError generate_hf_text(bundle, "hi"; cache=:xla)
+        @test_throws ArgumentError generate_hf_text(bundle, "hi"; on_text=42, max_new_tokens=1)
+        @test_throws ArgumentError generate_hf_text(bundle, "hi"; decode_errors=:unknown,
+            max_new_tokens=1, on_token=id -> error("unexpected token"))
+
+        # Tie every logit so the four draws spell a three-byte character
+        # followed by a token that must not be generated after :stop.
+        fill!(parameters.token_embedding.weight, 0)
+        ids = encode(tokenizer, "你!"; add_special_tokens=false)
+        uniforms = (ids .- 0.5) ./ vocab_size(tokenizer)
+        for mode in (:full, :dynamic, :static)
+            seen = Int[]
+            pieces = String[]
+            stopped = generate_hf_text(bundle, "hi"; cache=mode, max_new_tokens=4,
+                strategy=:sample, top_k=vocab_size(tokenizer), top_p=1f0,
+                sample_uniforms=uniforms, on_token=id -> push!(seen, id),
+                on_text=piece -> (push!(pieces, piece); :stop))
+            @test stopped.generated_ids == seen == ids[1:3]
+            @test only(pieces) == stopped.completion == "你"
+            @test stopped.text == "hi你"
+            @test stopped.stop_reason === :callback
+        end
+
+        # One BPE token contains both "A" and the start of the next character.
+        # A text stop must still finish decoding the entire selected token.
+        payloads = qwen3_tokenizer_fixture_payloads()
+        bpe = payloads.tokenizer["model"]
+        lead = string(hf_byte_unicode_alphabet().byte_to_char[0xe4])
+        bpe["vocab"]["A" * lead] = pop!(bpe["vocab"], "hi!")
+        bpe["merges"][2] = Any["A", lead]
+        merged = load_hf_qwen3_tokenizer(write_qwen3_tokenizer_fixture(directory; payloads))
+        first_id = first(encode(merged, "A你"; add_special_tokens=false))
+        @test decode_bytes(merged, [first_id]) == UInt8[0x41, 0xe4]
+        fragments = String[]
+        partial = generate_hf_text(merge(bundle, (; tokenizer=merged)), "hi";
+            max_new_tokens=2, strategy=:sample, top_k=vocab_size(merged), top_p=1f0,
+            sample_uniforms=[(first_id - 0.5) / vocab_size(merged), 0.5],
+            on_text=s -> (push!(fragments, s); :stop))
+        @test fragments == ["A", "�"]
+        @test partial.completion == join(fragments)
+        @test partial.generated_ids == [first_id]
+        @test partial.stop_reason === :callback
 
         invalid_stops = (
             Bool[true],

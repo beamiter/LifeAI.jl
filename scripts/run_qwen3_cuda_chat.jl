@@ -239,13 +239,12 @@ println(
 
 function run_request(input)
     generated_count = Ref(0)
-    on_token = function (token_id)
-        write(stdout, decode_bytes(
-            session.tokenizer,
-            [token_id];
-            skip_special_tokens=true,
-        ))
+    on_text = function (piece)
+        write(stdout, piece)
         flush(stdout)
+    end
+    # Pool reclamation counts tokens, including byte fragments and specials.
+    on_token = function (token_id)
         generated_count[] += 1
         mod(generated_count[], profile.decode_reclaim_interval_tokens) == 0 &&
             reclaim_cuda_pool!(; full_gc=false)
@@ -263,6 +262,7 @@ function run_request(input)
         top_k=profile.top_k,
         top_p=profile.top_p,
         on_token,
+        on_text,
         on_prefill_chunk=prefill_reclaimer,
     )
     CUDA.synchronize()

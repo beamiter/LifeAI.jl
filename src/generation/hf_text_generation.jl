@@ -148,7 +148,10 @@ Generate from a bundle returned by `load_hf_qwen3_bundle` or
 uses the validated official sampling settings; `sample_uniforms` can freeze the
 categorical draws independently of the Julia/PyTorch RNG implementation. The
 result contains prompt/new/all token ids, decoded text, stop reason, and a
-per-step trace.
+per-step trace. Use `on_token(id)` to observe each selected ID and
+`on_text(piece)` to receive nonempty UTF-8 fragments of the completion.
+Only `on_text` can return `:stop` to stop after the current token. EOS wins
+if both conditions hold.
 """
 function generate_hf_text(
     bundle,
@@ -164,6 +167,8 @@ function generate_hf_text(
     stop_token_ids=nothing,
     decode_errors::Symbol=:replace,
     skip_special_tokens::Bool=true,
+    on_token=nothing,
+    on_text=nothing,
     capture_logits::Bool=false,
     capture_distribution::Bool=false,
     device=get_device(bundle.parameters),
@@ -173,6 +178,9 @@ function generate_hf_text(
     ))
     cache in (:full, :dynamic, :static) || throw(ArgumentError(
         "cache must be :full, :dynamic, or :static",
+    ))
+    decode_errors in (:strict, :replace) || throw(ArgumentError(
+        "decode_errors must be :strict or :replace",
     ))
     model = bundle.model
     tokenizer = bundle.tokenizer
@@ -221,6 +229,8 @@ function generate_hf_text(
     _hf_generation_limits(model, length(prompt_ids), max_new_tokens)
     raw_stops = stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids
     stops = _qwen3_stop_token_set(raw_stops, model.vocab_size)
+    _qwen3_session_callback_preflight(on_token, "on_token")
+    stream = _qwen3_text_stream(tokenizer, on_text; errors=decode_errors, skip_special_tokens)
 
     generated = copy(prompt_ids)
     new_ids = Int[]
@@ -293,10 +303,9 @@ function generate_hf_text(
         push!(generated, token_id)
         push!(new_ids, token_id)
         push!(trace, merge((; step), token_trace))
-        if token_id in stops
-            stop_reason = :eos
-            break
-        end
+        stop_reason = _qwen3_session_notify!(on_token, stream, token_id, stops,
+                                              step == max_new_tokens)
+        stop_reason === :length || break
         if step < max_new_tokens && cache !== :full
             logits, cache_state, state = decode_step(
                 model,
