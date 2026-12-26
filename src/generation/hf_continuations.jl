@@ -61,7 +61,49 @@ function _hf_score_prefix!(pending, scores, paths, order, lo, hi, depth, context
     return nothing
 end
 
+function _hf_scoring_limit(value)
+    limit = _strict_host_int(value, "max_candidate_tokens")
+    1 <= limit <= MAX_SAMPLING_VOCAB_SIZE || throw(ArgumentError(
+        "max_candidate_tokens must be in 1:$MAX_SAMPLING_VOCAB_SIZE"))
+    return limit
+end
+
+function _hf_scoring_cache(cache)
+    cache === :dynamic || cache === :static || throw(ArgumentError(
+        "cache must be :dynamic or :static"))
+    return cache
+end
+
+function _hf_scoring_column(logits, host, vocab_size)
+    raw = _hf_generation_last_logits(logits, host)
+    length(raw) == vocab_size || throw(DimensionMismatch(
+        "continuation logits do not match the model vocabulary"))
+    return raw
+end
+
 function _hf_score_continuations(decode, prompt_ids, prepared, logits, state)
+    raw = _hf_scoring_column(logits, cpu_device(), prepared.vocab_size)
+    return _hf_score_from_context(decode, prompt_ids, prepared, _hf_logprob_context(raw), state)
+end
+
+function _hf_score_result(prompt_ids, results, ranking, decode_steps)
+    field = ranking === :sum ? :logprob : :mean_logprob
+    best_index = argmax(i -> getproperty(results[i], field), eachindex(results))
+    return (; prompt_ids, results, best_index, ranking, decode_steps)
+end
+
+# Single-token labels all read the prompt's final distribution. No ordering
+# or traversal is needed, and each duplicate still owns its result arrays.
+function _hf_single_token_scores(prompt_ids, prepared, context)
+    results = map(prepared.paths) do token_ids
+        logprob = _hf_token_logprob(context, only(token_ids))
+        (; token_ids, token_logprobs=[logprob], logprob, mean_logprob=logprob)
+    end
+    return _hf_score_result(prompt_ids, results, prepared.ranking, 0)
+end
+
+function _hf_score_from_context(decode, prompt_ids, prepared, context, state)
+    prepared.longest == 1 && return _hf_single_token_scores(prompt_ids, prepared, context)
     (; paths, ranking, vocab_size) = prepared
     order = sortperm(paths)
     scores = [Vector{Float64}(undef, length(path)) for path in paths]
@@ -74,10 +116,6 @@ function _hf_score_continuations(decode, prompt_ids, prepared, logits, state)
     lo, hi, depth = 1, length(paths), 1
     decode_steps = 0
     while true
-        raw = _hf_generation_last_logits(logits, host)
-        length(raw) == vocab_size || throw(DimensionMismatch(
-            "continuation logits do not match the model vocabulary"))
-        context = _hf_logprob_context(raw)
         base = length(pending)
         _hf_score_prefix!(pending, scores, paths, order, lo, hi, depth, context)
         length(pending) > base && push!(parents, (base, depth, state))
@@ -87,6 +125,7 @@ function _hf_score_continuations(decode, prompt_ids, prepared, logits, state)
         base, edge, parent = last(parents)
         length(pending) == base && pop!(parents)
         logits, state = decode(paths[order[lo]][edge], parent)
+        context = _hf_logprob_context(_hf_scoring_column(logits, host, vocab_size))
         depth = edge + 1
         decode_steps += 1
     end
@@ -99,9 +138,7 @@ function _hf_score_continuations(decode, prompt_ids, prepared, logits, state)
             logprob / length(token_ids)
         (; token_ids, token_logprobs, logprob, mean_logprob)
     end
-    field = ranking === :sum ? :logprob : :mean_logprob
-    best_index = argmax(i -> getproperty(results[i], field), eachindex(results))
-    return (; prompt_ids, results, best_index, ranking, decode_steps)
+    return _hf_score_result(prompt_ids, results, ranking, decode_steps)
 end
 
 """
@@ -124,18 +161,29 @@ The prompt is processed once. Each distinct nonempty proper prefix is
 decoded once, counted in `decode_steps`. Duplicate candidates and candidates
 that are prefixes of others are supported. Both `:dynamic` and `:static`
 caches are local to the call. Use [`continuation_consensus`](@ref) to
-check whether different prompts favor the same candidate.
+check whether different prompts favor the same candidate. For repeated
+scoring of one prompt, pass the result of [`prepare_hf_scoring`](@ref)
+and a new candidate list to `score_hf_continuations`.
 """
 function score_hf_continuations(bundle, prompt, candidates;
                                 cache=:dynamic, ranking=:sum, device=get_device(bundle.parameters))
-    cache === :dynamic || cache === :static || throw(ArgumentError(
-        "cache must be :dynamic or :static"))
-    (; model, tokenizer, parameters, states) = bundle
-    tokenizer isa Union{HFQwen3Tokenizer,HFGPT2Tokenizer} || throw(ArgumentError(
-        "score_hf_continuations requires an imported HuggingFace tokenizer bundle"))
-    prompt_ids = _hf_continuation_ids(prompt, model.vocab_size, tokenizer)
+    _hf_scoring_cache(cache)
+    (; model, tokenizer) = bundle
+    prompt_ids = _hf_scoring_prompt_ids(bundle, prompt)
     prepared = _hf_prepare_continuations(candidates, model.vocab_size; tokenizer, ranking)
     _hf_generation_limits(model, length(prompt_ids), prepared.longest)
+    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, cache, device)
+    return _hf_score_continuations(advance, prompt_ids, prepared, logits, root)
+end
+
+function _hf_scoring_prompt_ids(bundle, prompt)
+    bundle.tokenizer isa Union{HFQwen3Tokenizer,HFGPT2Tokenizer} || throw(ArgumentError(
+        "scoring requires an imported HuggingFace tokenizer bundle"))
+    return _hf_continuation_ids(prompt, bundle.model.vocab_size, bundle.tokenizer)
+end
+
+function _hf_text_scoring_root(bundle, prompt_ids, cache, device)
+    (; model, parameters, states) = bundle
     initial = if cache === :dynamic
         init_kv_cache(model; batch_size=1)
     else
@@ -148,5 +196,5 @@ function score_hf_continuations(bundle, prompt, candidates;
         values, child_kv, child_st = decode_step(model, parameters, parent_st, id, parent_kv; device)
         return values, (child_kv, child_st)
     end
-    return _hf_score_continuations(advance, prompt_ids, prepared, logits, (kv, st))
+    return advance, logits, (kv, st)
 end

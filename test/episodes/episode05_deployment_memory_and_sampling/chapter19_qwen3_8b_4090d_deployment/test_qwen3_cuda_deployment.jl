@@ -18,9 +18,11 @@ using LifeAI:
     load_hf_qwen3_tokenizer,
     load_qwen3_deployment_profile,
     prefill_hf_qwen3_bf16!,
+    prepare_hf_qwen3_bf16_scoring,
     qwen3_dense_spec,
     qwen3_kv_cache_bytes,
     reset_hf_qwen3_bf16_session!,
+    score_hf_continuations,
     score_hf_qwen3_bf16!,
     verify_qwen3_deployment_assets
 
@@ -1168,6 +1170,86 @@ end
         @test_throws ArgumentError score_hf_qwen3_bf16!(session, prompt, [[42, 2]])
         @test session.position == 0
         @test_throws ArgumentError decode_hf_qwen3_bf16!(session, 1)
+    end
+end
+
+@testset "Prepared BF16 scoring owns its prompt cache" begin
+    mktempdir() do directory
+        bundle = _qwen3_cuda_deployment_tiny_bundle(directory; max_seq_len=12)
+        source = init_hf_qwen3_bf16_session(bundle; context_tokens=4, prefill_chunk_tokens=2)
+        reference = init_hf_qwen3_bf16_session(bundle; context_tokens=12, prefill_chunk_tokens=3)
+        prompt = [1, 3, 5, 7, 9]
+        paths = [[4, 6, 7, 8, 9, 10, 11, 12], [7, 6, 9], [7, 6, 12], [7], [7, 6, 9]]
+        other = [[7, 8], [4, 6, 3], [4, 6, 7, 1]]
+        expected = score_hf_qwen3_bf16!(reference, prompt, paths)
+        alternate = score_hf_qwen3_bf16!(reference, prompt, other; ranking=:mean)
+        prefill_hf_qwen3_bf16!(reference, [2, 3])
+        next_logits = decode_hf_qwen3_bf16!(reference, 11)
+
+        # The private window can be larger than the source session. The
+        # longest path here needs the model's final slot for its last prefix.
+        prefill_hf_qwen3_bf16!(source, [2, 3])
+        preserved = _qwen3_dense_session_state(source)
+        input = Int32.(prompt)
+        prepared = prepare_hf_qwen3_bf16_scoring(source, input;
+            max_candidate_tokens=Int128(8), prefill_chunk_tokens=3)
+        fill!(input, 2)
+        first_batch = score_hf_continuations(prepared, paths)
+        @test first_batch == expected
+        fill!(first_batch.prompt_ids, 2)
+        fill!(first(first_batch.results).token_logprobs, NaN)
+        @test score_hf_continuations(prepared, other; ranking=:mean) == alternate
+        @test score_hf_continuations(prepared, paths) == expected
+        @test_throws ArgumentError score_hf_continuations(prepared, [fill(1, 9)])
+        @test_throws ArgumentError score_hf_continuations(prepared, [[1], [0]])
+        @test isequal(_qwen3_dense_session_state(source), preserved)
+        @test decode_hf_qwen3_bf16!(source, 11) == next_logits
+        prefill_hf_qwen3_bf16!(source, [4, 12, 9, 3])
+        @test score_hf_continuations(prepared, paths) == expected
+
+        # Poison a prompt-only embedding to detect a repeated prefill, then
+        # trigger a failure after one decode. Neither can invalidate the root.
+        weights = bundle.parameters.token_embedding.weight
+        saved = weights[:, [5, 42]]
+        try
+            fill!(view(weights, :, 5), BFloat16(NaN))
+            @test score_hf_continuations(prepared, paths) == expected
+            fill!(view(weights, :, 42), BFloat16(NaN))
+            @test_throws ArgumentError score_hf_continuations(prepared, [[7, 42, 1]])
+            @test score_hf_continuations(prepared, other; ranking=:mean) == alternate
+        finally
+            weights[:, [5, 42]] = saved
+        end
+        @test score_hf_continuations(prepared, paths) == expected
+
+        # A raw bundle can prepare a short string even with the default chunk size.
+        text = prepare_hf_qwen3_bf16_scoring(bundle, "h"; max_candidate_tokens=2)
+        labels = ["i", "i!", "i"]
+        @test score_hf_continuations(text, labels) == score_hf_qwen3_bf16!(reference, "h", labels)
+        full = prepare_hf_qwen3_bf16_scoring(bundle, fill(2, 12); max_candidate_tokens=1)
+        @test score_hf_continuations(full, [[1], [2]]).decode_steps == 0
+        @test_throws ArgumentError score_hf_continuations(full, [[1, 2]])
+
+        preserved = _qwen3_dense_session_state(source)
+        for invalid in (0, -1, true, 1.0, 9, big(typemax(Int)) + 1)
+            @test_throws ArgumentError prepare_hf_qwen3_bf16_scoring(source, prompt;
+                max_candidate_tokens=invalid)
+        end
+        for invalid in (0, -1, true, 1.0, big(typemax(Int)) + 1)
+            @test_throws ArgumentError prepare_hf_qwen3_bf16_scoring(source, prompt;
+                max_candidate_tokens=1, prefill_chunk_tokens=invalid)
+        end
+        for invalid in ("", Int[], [0], [264], Bool[true])
+            @test_throws ArgumentError prepare_hf_qwen3_bf16_scoring(source, invalid;
+                max_candidate_tokens=1)
+        end
+        @test isequal(_qwen3_dense_session_state(source), preserved)
+        source.position = -1
+        @test_throws ArgumentError prepare_hf_qwen3_bf16_scoring(source, prompt;
+            max_candidate_tokens=1)
+        @test source.position == -1
+        push!(source.generation_config.eos_ids, 1)
+        @test score_hf_continuations(prepared, paths) == expected
     end
 end
 

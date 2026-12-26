@@ -156,6 +156,8 @@ export calibrate_hf_qwen3_activations
 export quantized_parameter_bytes, estimate_qwen3_quantized_bytes
 export load_hf_qwen3_quantized
 export load_hf_qwen3_bundle, generate_hf_text, score_hf_continuations, continuation_consensus
+export HFScoringPrompt, prepare_hf_scoring, prepare_hf_qwen3_bf16_scoring
+export prepare_hf_qwen3_vl_scoring, prepare_hf_qwen3_vl_token_scoring
 export Qwen3DeploymentProfile, load_qwen3_deployment_profile
 export verify_qwen3_deployment_assets
 export qwen3_kv_cache_bytes

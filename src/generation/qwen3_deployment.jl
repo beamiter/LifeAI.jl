@@ -1078,6 +1078,62 @@ function decode_hf_qwen3_bf16!(
     return result.logits
 end
 
+function _qwen3_bf16_scoring_ids(source, prompt_tokens)
+    tokens = prompt_tokens isa AbstractString ?
+        encode(source.tokenizer, prompt_tokens; add_special_tokens=false) : prompt_tokens
+    return _qwen3_session_token_vector(source, tokens)
+end
+
+# Depth-first traversal keeps every ancestor in place. Start each branch
+# at its saved parent, overwriting the next KV slot before reading it.
+function _qwen3_bf16_prefix_decoder(session)
+    function advance(id, position)
+        session.position = position
+        next_logits = decode_hf_qwen3_bf16!(session, id)
+        return next_logits, session.position
+    end
+    return advance
+end
+
+"""
+    prepare_hf_qwen3_bf16_scoring(bundle, prompt_tokens;
+                                  max_candidate_tokens, prefill_chunk_tokens=128)
+
+Prefill a raw string or one-based prompt IDs once for repeated calls to
+`score_hf_continuations(prepared, candidates; ranking=:sum)`. Strings are
+encoded independently without a chat template or added special tokens.
+
+Supply a BF16 bundle or an existing [`HFQwen3BF16Session`](@ref). The prepared
+scorer shares read-only weights and tokenizer metadata and allocates private
+RoPE tables and a KV cache with exactly `length(prompt_ids) + max_candidate_tokens - 1`
+positions. This must fit `model.max_seq_len`. The source session's own cache
+capacity and current position are independent and remain unchanged. A positive
+`prefill_chunk_tokens` is capped at the private capacity.
+"""
+function prepare_hf_qwen3_bf16_scoring(
+    bundle,
+    prompt_tokens;
+    max_candidate_tokens,
+    prefill_chunk_tokens=128,
+)
+    if bundle isa HFQwen3BF16Session
+        _validate_hf_qwen3_bf16_session(bundle)
+        # Leave the source session's mutable generation settings behind.
+        bundle = (; bundle.model, bundle.parameters, bundle.tokenizer)
+    end
+    limit = _hf_scoring_limit(max_candidate_tokens)
+    chunk = _strict_host_int(prefill_chunk_tokens, "prefill_chunk_tokens")
+    chunk > 0 || throw(ArgumentError("prefill_chunk_tokens must be positive"))
+    prompt_ids = _qwen3_bf16_scoring_ids(bundle, prompt_tokens)
+    _hf_generation_limits(bundle.model, length(prompt_ids), limit)
+    capacity = length(prompt_ids) + (limit - 1)
+    session = init_hf_qwen3_bf16_session(bundle;
+        context_tokens=capacity, prefill_chunk_tokens=min(chunk, capacity))
+    logits = prefill_hf_qwen3_bf16!(session, prompt_ids)
+    return _hf_scoring_prompt(_qwen3_bf16_prefix_decoder(session), prompt_ids,
+        session.tokenizer, session.model.vocab_size, limit, logits, session.position)
+end
+
 """
     score_hf_qwen3_bf16!(session, prompt_tokens, candidates; ranking=:sum)
 
@@ -1101,24 +1157,16 @@ function score_hf_qwen3_bf16!(
     ranking=:sum,
 )
     _validate_hf_qwen3_bf16_session(session)
-    tokens = prompt_tokens isa AbstractString ?
-        encode(session.tokenizer, prompt_tokens; add_special_tokens=false) : prompt_tokens
-    prompt_ids = _qwen3_session_token_vector(session, tokens)
+    prompt_ids = _qwen3_bf16_scoring_ids(session, prompt_tokens)
     prepared = _hf_prepare_continuations(candidates, session.model.vocab_size;
         tokenizer=session.tokenizer, ranking)
     length(prompt_ids) <= session.context_tokens - (prepared.longest - 1) ||
         throw(ArgumentError("prompt plus candidate prefixes exceeds session context_tokens"))
 
-    # Depth-first traversal keeps every ancestor in place. The static cache
-    # overwrites position + 1 before exposing only 1:position+1 to attention.
-    function decode_prefix(id, position)
-        session.position = position
-        next_logits = decode_hf_qwen3_bf16!(session, id)
-        return next_logits, session.position
-    end
     try
         logits = prefill_hf_qwen3_bf16!(session, prompt_ids)
-        result = _hf_score_continuations(decode_prefix, prompt_ids, prepared, logits, session.position)
+        result = _hf_score_continuations(_qwen3_bf16_prefix_decoder(session),
+            prompt_ids, prepared, logits, session.position)
         session.position = length(prompt_ids)
         return result
     catch

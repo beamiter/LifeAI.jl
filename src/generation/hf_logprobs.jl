@@ -1,14 +1,17 @@
 using BFloat16s: BFloat16
 
-# Borrow a host column for all choices at this position. Widen BF16 directly
-# from its storage bits so scalar loads cannot flush subnormals to zero.
-function _hf_logprob_context(raw::AbstractVector)
+# Borrow a host column unless a reusable prompt needs an independent snapshot.
+# BF16 widening already creates a new array. Read the bits directly to avoid
+# flushing subnormals to zero on scalar loads.
+function _hf_logprob_context(raw::AbstractVector; snapshot::Bool=false)
     Base.require_one_based_indexing(raw)
     isempty(raw) && throw(ArgumentError("logits must not be empty"))
     values = if eltype(raw) === BFloat16
         map(reinterpret(UInt16, raw)) do bits
             reinterpret(Float32, UInt32(bits) << 16)
         end
+    elseif snapshot
+        copy(raw)
     else
         raw
     end

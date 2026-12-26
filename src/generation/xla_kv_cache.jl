@@ -357,12 +357,45 @@ function _apply_rope_single_position(
     return cat(y1, y2; dims=1)
 end
 
+# Eager decoding knows the logical length on the host. Slice before casting
+# or rearranging K/V, so unused capacity costs no work and is never read.
+function _static_attention_prefix(k, v, valid_length::Integer)
+    n = _strict_host_int(valid_length, "valid_length")
+    1 <= n <= size(k, 3) || throw(ArgumentError("valid_length is outside the cache"))
+    # Permuting cropped views directly is slow on CPU. Materialize only the
+    # prefix, or reuse Float32 storage when the entire cache is valid.
+    if n == size(k, 3) && eltype(k) === Float32 && eltype(v) === Float32
+        return k, v, nothing
+    end
+    keys = Float32.(view(k, :, :, 1:n, :))
+    values = Float32.(view(v, :, :, 1:n, :))
+    return keys, values, nothing
+end
+
+# A tracked XLA position must not change the compiled shapes. Clear inactive
+# entries before both products: zero attention times NaN or Inf is still NaN.
+function _static_attention_prefix(k, v, valid_length)
+    capacity = size(k, 3)
+    positions = similar(k, Int32, 1, capacity, 1)
+    copyto!(positions, reshape(Int32.(collect(1:capacity)), 1, capacity, 1))
+    visible = positions .<= valid_length
+    active = reshape(visible, 1, 1, capacity, 1)
+    # Keep the casts separate so Reactant traces array conversions without
+    # trying to construct a host Float32 from a traced scalar.
+    k32 = Float32.(k)
+    v32 = Float32.(v)
+    keys = ifelse.(active, k32, 0.0f0)
+    values = ifelse.(active, v32, 0.0f0)
+    return keys, values, visible
+end
+
 function _scaled_dot_product_attention_valid_prefix(
     q,
     k,
     v,
     valid_length,
 )
+    k, v, visible = _static_attention_prefix(k, v, valid_length)
     D, H, Tq, B = size(q)
     _, Hk, Tk, _ = size(k)
     @assert H % Hk == 0
@@ -379,20 +412,14 @@ function _scaled_dot_product_attention_valid_prefix(
         q5 = reshape(qp, Tq, D, groups, Hk, B)
         reshape(permutedims(q5, (1, 3, 2, 4, 5)), Tq * groups, D, HkB)
     end
-    k3 = reshape(permutedims(Float32.(k), (1, 3, 2, 4)), D, Tk, HkB)
-    v3 = reshape(permutedims(Float32.(v), (3, 1, 2, 4)), Tk, D, HkB)
+    k3 = reshape(permutedims(k, (1, 3, 2, 4)), D, Tk, HkB)
+    v3 = reshape(permutedims(v, (3, 1, 2, 4)), Tk, D, HkB)
 
     scores = batched_mul(q3, k3) .* inv(sqrt(Float32(D)))
 
-    # `valid_length` is an XLA-tracked scalar during compiled decoding. The
-    # physical cache shape stays constant while this mask exposes only the
-    # already-written prefix. The mask depends only on the key position, so it
-    # broadcasts unchanged over grouped query rows.
-    key_positions_host = reshape(Int32.(collect(1:Tk)), 1, Tk, 1)
-    key_positions = similar(scores, Int32, 1, Tk, 1)
-    copyto!(key_positions, key_positions_host)
-    visible = key_positions .<= valid_length
-    scores = ifelse.(visible, scores, -Inf32)
+    if visible !== nothing
+        scores = ifelse.(visible, scores, -Inf32)
+    end
 
     weights = softmax(scores; dims=2)
     context3 = batched_mul(weights, v3)
