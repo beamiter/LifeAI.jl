@@ -406,6 +406,17 @@ end
     ))
 end
 
+@testset "Episode 14 — Diffusion models" begin
+    include(chapter_test("episode14_diffusion_models", "chapter174_ddpm", "test_ddpm.jl"))
+    include(chapter_test("episode14_diffusion_models", "chapter175_unet", "test_unet.jl"))
+    include(chapter_test("episode14_diffusion_models", "chapter176_dit", "test_dit.jl"))
+    include(chapter_test(
+        "episode14_diffusion_models",
+        "chapter177_diffusion_pipeline",
+        "test_diffusion_pipeline.jl",
+    ))
+end
+
 if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
     @testset "Reactant/XLA episode extensions" begin
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_xla_kv_cache.jl"))

@@ -16,7 +16,8 @@ export Qwen3MoEDispatchStats, qwen3_dense_expert_reference
 export qwen3_sparse_expert_dispatch, qwen3_moe_forward_with_stats
 export qwen3_moe_device_forward
 export TransformerBlock, gelu_new
-export VisionTransformer, vit_patchify, vit_features
+export VisionTransformer, vit_patchify, vit_unpatchify, vit_features
+export UNet, DiT, diffusion_timestep_embedding
 export Autoencoder, VariationalAutoencoder, VAE, GaussianSampler
 export reparameterize, gaussian_kl, reconstruction_loss, vae_loss, sample_vae
 export VectorQuantizer, VQAutoencoder, VQVAE, vqvae_loss
@@ -44,6 +45,7 @@ export diffusion_posterior_mean_coefficients, diffusion_posterior_mean
 export diffusion_ddim_step, diffusion_min_snr_weight, diffusion_p2_weight
 export diffuse_sample, diffusion_sample_from_epsilon, diffusion_epsilon_from_sample
 export diffusion_velocity, diffusion_sample_from_velocity, diffusion_epsilon_from_velocity
+export ddpm_training_batch, ddpm_loss, ddpm_step, ddpm_sample, ddim_sample, diffusion_denoiser
 export TOKENIZER_ARTIFACT_VERSION, save_tokenizer, load_tokenizer
 export DatasetLoader, DocumentDatasetLoader, num_samples, num_batches, target_byte_count
 export split_token_stream, split_text_stream, train_validation_loaders

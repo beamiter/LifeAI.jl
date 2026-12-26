@@ -50,6 +50,28 @@ function _vit_patches(images, ph, pw, rows, cols, c, batch)
     return reshape(ordered, ph * pw * c, rows * cols, batch)
 end
 
+"""
+    vit_unpatchify(patches, grid_size, patch_size)
+
+Invert [`vit_patchify`](@ref) in row-major patch order. The input has shape
+`(patch_height * patch_width * channels, rows * cols, batch)`. The grid is
+`(rows, cols)`. Return HWCB, retaining the batch axis for a single image.
+"""
+function vit_unpatchify(patches::AbstractArray, grid_size, patch_size)
+    ndims(patches) == 3 || throw(DimensionMismatch("expected (patch features, tokens, batch)"))
+    isempty(patches) && throw(ArgumentError("patches must be nonempty"))
+    rows, cols = _vit_size(grid_size, "grid_size")
+    ph, pw = _vit_size(patch_size, "patch_size")
+    width, tokens, batch = size(patches)
+    divrem(tokens, rows) == (cols, 0) ||
+        throw(DimensionMismatch("grid does not match the number of patches"))
+    width % ph == 0 && (width ÷ ph) % pw == 0 ||
+        throw(DimensionMismatch("patch features must be a multiple of the patch area"))
+    channels = width ÷ ph ÷ pw
+    tiles = reshape(patches, pw, ph, channels, cols, rows, batch)
+    return reshape(permutedims(tiles, (2, 5, 1, 4, 3, 6)), rows * ph, cols * pw, channels, batch)
+end
+
 struct _ViTEmbeddings <: AbstractLuxLayer
     width::Int
     grid::NTuple{2,Int}

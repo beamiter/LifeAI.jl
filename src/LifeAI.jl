@@ -16,11 +16,16 @@ include("data/data_pipeline.jl")
 include("models/output_projection.jl")
 include("models/gpt.jl")
 include("models/vision_transformer.jl")
+include("core/diffusion_time.jl")
+include("models/unet.jl")
+include("models/dit.jl")
 include("models/autoencoder.jl")
 include("models/vector_quantizer.jl")
 
 # Shared inference policies and host-side input boundaries.
 include("generation/sampling.jl")
+include("generation/ddpm.jl")
+include("generation/diffusion_models.jl")
 include("generation/xla_sampling.jl")
 include("generation/token_inputs.jl")
 
