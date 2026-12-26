@@ -19,9 +19,13 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+同一张图或同一段视频可以[准备一次，多次提问](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter169_qwen3_vl_prepared_media.md)。`Qwen3VLPreparedMedia` 保留视觉塔合并后的特征和时间戳。批量提问时只对新增媒体做视觉前向，每条会话也可单独设置停止词元。
+
+[Julia 单目标跟踪器](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter170_qwen3_vl_real_tracking.md)用首帧标注校准尺寸，逐帧接收检测框。两段实拍视频的 8 组归档结果共含 248 个评测帧，六种方法的预测框和评分均与 Python 重放一致。
+
 [Qwen3-VL 视频预处理与批量生成](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter168_qwen3_vl_video_preprocessing.md)支持按会话设置 `max_new_tokens=[8, 32]`。在 128 帧、96×128 的 CPU 合成输入上，预处理累计分配从 117.0 MiB 降至 18.0 MiB，输出字节一致。[实拍框离线重放](notes/qwen3_vl_real_video_replay.md)可在没有模型权重的机器上比较六种处理方法。
 
-[语义记忆检索](notes/cpu_generation_memory.md)的多查询排序共用最多 `2 × top_k` 个文档索引。10,000 篇文档、8 条查询、每条返回 64 项的 CPU 实验中，累计分配减少约 90%。
+[语义记忆检索](notes/cpu_generation_memory.md)支持用 `min_score` 过滤低分结果。多查询排序共用最多 `2 × top_k` 个文档索引。10,000 篇文档、8 条查询、每条返回 64 项的 CPU 实验中，累计分配减少约 90%。
 
 [双目标短时遮挡](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter166_qwen3_vl_occlusion.md)在三段固定尺度的合成视频中正确恢复 6 次身份，第四段连续缺失过长时拒绝输出。面积过滤需要显式启用。[实拍逐帧定位](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter167_qwen3_vl_real_video.md)使用 David 和 FaceOcc2 各 32 帧。输入放大两倍后 BF16 定位框的平均交并比从 0.343 提升到 0.493，中心误差在 20 像素以内的帧数从 54 降至 49。
 
@@ -49,7 +53,7 @@ DLC 单节点 8 卡 BF16 TP8 的历史短请求基准为 **2.48 → 6.15 token/s
 
 **阶段判断：Qwen3 dense family 真实权重 parity 与 BF16 GPU 推理全闭环，Qwen3-Embedding-0.6B 与最小 dense exact semantic memory 也已完成真实 BF16 parity；RTX 4090 D 上的 dense 容量上限仍是已实证生成的 14B mixed RTN，日常部署选择 Qwen3-8B BF16。原始 Qwen3-30B-A3B 现已具备 40K-capacity BF16 GPU resident/offload session、global/layer-balanced device expert cache、scalar 与 grouped WMMA 直接消费分散 BF16 cache matrices 的 generation-safe CUDA dispatch，以及经过 storage I/O 验证的当前层 bounded parallel miss reads。grouped-scattered 对相同 grouped 数值契约逐位一致，2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。Qwen3-VL-2B-Instruct 已从双 registry 资产契约、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE 和完整 decoder prefill，继续闭合到 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 上 static/dynamic 的四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。智能体侧已具备工具、跨请求持久记忆、由环境终态评分并可联合 replay 的 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索和无反馈后续执行。**
 
-Chapter 01—167 均已 Closed，第 168 章通过 CPU 验证。Episode 06/07/08/09/11 已 Closed，Episode 10 保持 Open。截至第 167 章，DSW 全仓通过 42,444 项，2 项按配置跳过。真实权重与 CUDA 的 Episode 09/10 专项通过 8,445 项。
+Chapter 01—167 均已 Closed，第 168–170 章通过 CPU 验证。Episode 06/07/08/09/11 已 Closed，Episode 10 保持 Open。截至第 167 章，DSW 全仓通过 42,444 项，2 项按配置跳过。真实权重与 CUDA 的 Episode 09/10 专项通过 8,445 项。
 - [`Chapter 150 — Adapter-Agnostic 动作安全契约`](notes/episodes/episode08_environment_action_loop/chapter150_adapter_action_safety.md)（Closed，2026-11-25）：为任意 `AbstractAgentEnvironment` 提供超时控制、执行失败确定性分类、手动/外部联锁 e-stop、有界幂等执行与离线可验证审计日志，Episode 08 回归 `379/379` 通过，Episode 08 正式 Closed。
 - [`Chapter 151 — Qwen3-VL 多帧视频理解与图文混合生成`](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter151_qwen3_vl_video.md)（Closed，2026-11-25）：补齐 Qwen3-VL 多帧视频预处理、时间戳占位符展开、视频/图文混合 3D mRoPE 与 cache/复用生成；真实 `Qwen3-VL-2B-Instruct` 在 Blackwell GPU 上对照 Transformers 4.57.6 实现像素误差 `0.0`、Float32 8/8 greedy token exact（最大 logits 误差 `3.7670e-5`）与 BF16 dynamic/static/reuse 逐位一致。
 - [`Chapter 152 — Qwen3-VL 视频容器解码、采样生成与图文混合 Static Cache 复用`](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter152_qwen3_vl_video_container.md)（Closed，2026-11-25）：新增本地视频容器解复用与官方均匀帧采样（`ffmpeg`/`ffprobe` + `FFMPEG_jll` 自动回退与字节预算门禁）；真实 `Qwen3-VL-2B-Instruct` Blackwell GPU 在 Float32/BF16 下各以单块 `capacity=256` 静态缓存连续完成单图 / 8 帧 MP4 greedy / 8 帧 MP4 可重放采样 / 图文混合 / 16 帧 MP4 五轮请求，56 块 K/V 指针身份不变且与 dynamic 逐位一致。
@@ -648,12 +652,13 @@ memory = build_qwen3_semantic_memory(
     bundle, documents; metadata=["推理", "检索", "位置"], dimension=512, batch_size=2,
 )
 queries = ["解码时怎样复用历史信息？", "如何缩短向量？"]
-groups = search_qwen3_semantic_memory(bundle, memory, queries; top_k=2, batch_size=1)
+groups = search_qwen3_semantic_memory(bundle, memory, queries; top_k=2, batch_size=1, min_score=0.5)
 for (query, hits) in zip(queries, groups)
-    println(query, " → ", first(hits).text)
+    println(query, " → ", isempty(hits) ? "无匹配" : first(hits).text)
 end
 ```
 
+- `min_score` 可省略。显式设置时保留分数大于或等于阈值的命中，阈值范围为 `[-1, 1]`。无命中的查询保留空列表。持久记忆的上下文构造接口在这种情况下返回 `nothing`。
 - 传入单条字符串仍返回一组命中。传入字符串向量时按输入顺序返回多组，重复查询也会保留。不同填充长度可能带来 BF16 末位差异。
 - 已有查询向量时，`retrieve_qwen3_semantic_memory(memory, Q; top_k=2)` 接受 `(向量维度, 查询数)` 矩阵。每列使用与单查询相同的 Float32 计算，复用一行分数缓冲区。同分按文档原序排列，每组命中的元数据独立。
 - [持久记忆](notes/episodes/episode07_agent_closed_loop/chapter39_persistent_semantic_memory.md) 的 `build_agent_memory_index`、`search_agent_memory` 和 `retrieve_agent_memory` 支持相同的批处理方式。日志格式与指纹算法保持不变。

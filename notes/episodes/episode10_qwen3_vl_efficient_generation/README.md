@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录章节：Chapter 46–149、151–152、157–168
+> 收录章节：Chapter 46–149、151–152、157–170
 
 ## 本卷主题
 
@@ -136,6 +136,8 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 116. [Chapter 166 — 双目标短时遮挡与身份恢复](chapter166_qwen3_vl_occlusion.md)（Closed）
 117. [Chapter 167 — 两段实拍视频的逐帧定位与首帧校准](chapter167_qwen3_vl_real_video.md)（Closed）
 118. [Chapter 168 — 视频逐帧预处理与按会话限制生成长度](chapter168_qwen3_vl_video_preprocessing.md)（CPU 验证通过）
+119. [Chapter 169 — 复用图像与视频特征，按会话设置停止词元](chapter169_qwen3_vl_prepared_media.md)（CPU 验证通过）
+120. [Chapter 170 — 实拍视频的单目标流式尺度跟踪](chapter170_qwen3_vl_real_tracking.md)（CPU 验证通过）
 
 ## 预期能力变化
 

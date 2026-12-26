@@ -11,6 +11,7 @@ Ripple 原生推理的独立官方 PyTorch oracle 测试位于 `test/ripple/test
 ```text
 test/
 ├── runtests.jl
+├── runtests_qwen3_vl.jl            # Episode 09、10 共享入口
 ├── support/                       # 跨 Chapter 复用的测试构造器与资产定位工具
 └── episodes/
     ├── episode01_transformer_and_training_foundations/
@@ -103,7 +104,7 @@ test/
 | 10 | 147 | 高层显式 cache 复用、Float32/BF16 请求对照、零生成/EOS 与准备失败时保留旧请求 |
 | 10 | 148 | 独立采样 oracle、固定 uniform/RNG、dynamic/static/reuse 与 raw 入口失败原子性 |
 | 10 | 149 | 多图顺序/geometry、Float32/BF16 raw 生成、dynamic/static/reuse、精确上下文预算、坏图保留旧 cache，以及 BF16 context GEMM 步长/动态形状 GPU 回归 |
-| 10 | 151–152、157–168 | 视频容器与抽帧、批量缓存和生成上限、采样回放、定位与跟踪、逐帧处理的数值和内存回归 |
+| 10 | 151–152、157–170 | 视频容器与抽帧、批量缓存、逐会话生成上限和停止词元、采样回放、视觉特征复用、定位与逐帧跟踪 |
 
 `fixtures/` 只存在于拥有该证据的 Chapter 目录中。跨 Chapter 复用 fixture 时，
 测试显式引用其原始 Chapter，不复制第二份数据。`support/` 只存放无独立产品能力
@@ -117,11 +118,19 @@ test/
 julia --project=. test/runtests.jl
 ```
 
-单独运行第 168 章视频预处理和语义检索测试，无需模型权重。
+第 169 章使用前面章节的视觉塔与解码器测试数据。可从仓库根目录按依赖顺序运行 Episode 09 和 10，主测试入口也会执行同一文件。没有指定 `LIFEAI_QWEN3_VL_2B_MODEL_DIR` 时跳过真实权重验证。
+
+```bash
+julia --project=. test/runtests_qwen3_vl.jl
+```
+
+也可单独验证视频预处理、流式跟踪和语义检索，无需模型权重。最后一条命令用 Python 3 标准库生成独立的逐帧参考结果。
 
 ```bash
 julia --project=. test/episodes/episode10_qwen3_vl_efficient_generation/chapter168_qwen3_vl_video_preprocessing/test_qwen3_vl_video_preprocessing.jl
 julia --project=. test/test_semantic_memory_ranking.jl
+julia --project=. test/episodes/episode10_qwen3_vl_efficient_generation/chapter170_qwen3_vl_real_tracking/test_qwen3_vl_real_tracking.jl
+julia --project=. scripts/replay_qwen3_vl_real_tracking.jl --check-python
 ```
 
 Python 离线测试覆盖 Ripple 上下文长度、Flint 推理记录和 Qwen3-VL 的长序列、跟踪及实拍框重放。CI 在独立虚拟环境安装 NumPy 2.3.5，测试本身无需联网。
