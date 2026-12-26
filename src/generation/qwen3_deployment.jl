@@ -1154,6 +1154,8 @@ greedy or official temperature/top-k/top-p sampling, and per-phase timings.
 Use `on_text(piece)` for complete UTF-8 fragments of the completion. It runs
 after `on_token(token_id)` and can return `:stop` to end with `:callback`.
 An EOS token takes priority. The return value of `on_token` is ignored.
+`stop_strings` hides matched delimiters from `on_text` and `completion`
+and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
 """
 function generate_hf_qwen3_bf16!(
     session::HFQwen3BF16Session,
@@ -1165,6 +1167,7 @@ function generate_hf_qwen3_bf16!(
     top_p=nothing,
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
+    stop_strings=nothing,
     on_token=nothing,
     on_text=nothing,
     on_prefill_chunk=nothing,
@@ -1201,7 +1204,7 @@ function generate_hf_qwen3_bf16!(
         session.model.vocab_size,
     )
 
-    stream = _qwen3_text_stream(session.tokenizer, on_text)
+    stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     if requested == 0
         reset_hf_qwen3_bf16_session!(session)
         return (;
@@ -1272,12 +1275,7 @@ function generate_hf_qwen3_bf16!(
         prompt_ids,
         generated_ids,
         token_ids=vcat(prompt_ids, generated_ids),
-        completion=decode(
-            session.tokenizer,
-            generated_ids;
-            errors=:replace,
-            skip_special_tokens=true,
-        ),
+        completion=_qwen3_completion(session.tokenizer, generated_ids, stream),
         stop_reason,
         strategy=resolved_strategy,
         prefill_seconds,

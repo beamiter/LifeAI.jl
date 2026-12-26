@@ -1069,6 +1069,17 @@ end
             @test only(pieces) == stopped.completion == "你"
             @test stopped.text == "hi你"
             @test stopped.stop_reason === :callback
+
+            # Stop strings are also active without an on_text callback. The
+            # prompt "hi" must not trigger the first delimiter.
+            delimited = generate_hf_text(bundle, "hi"; cache=mode, max_new_tokens=4,
+                strategy=:sample, top_k=vocab_size(tokenizer), top_p=1f0,
+                sample_uniforms=uniforms, stop_strings=["hi", "你"])
+            @test delimited.generated_ids == ids[1:3]
+            @test delimited.trace == stopped.trace
+            @test delimited.stop_reason === :stop_string
+            @test delimited.text == "hi"
+            @test isempty(delimited.completion)
         end
 
         # One BPE token contains both "A" and the start of the next character.
@@ -1090,6 +1101,26 @@ end
         @test partial.completion == join(fragments)
         @test partial.generated_ids == [first_id]
         @test partial.stop_reason === :callback
+
+        # Even strict mode may discard the unfinished character after a match.
+        strict = generate_hf_text(merge(bundle, (; tokenizer=merged)), "hi";
+            max_new_tokens=1, strategy=:sample, top_k=vocab_size(merged), top_p=1f0,
+            sample_uniforms=[(first_id - 0.5) / vocab_size(merged)],
+            stop_strings="A", decode_errors=:strict, on_text=s -> error("leaked delimiter"))
+        @test strict.stop_reason === :stop_string
+        @test strict.text == "hi" && isempty(strict.completion)
+
+        # A text callback can stop with a possible prefix still buffered.
+        merged_id = 258  # The fixture can generate this merge across a pre-token boundary.
+        @test decode(tokenizer, [merged_id]) == "hi!"
+        empty!(fragments)
+        interrupted = generate_hf_text(bundle, "hi"; max_new_tokens=2, strategy=:sample,
+            top_k=vocab_size(tokenizer), top_p=1f0,
+            sample_uniforms=[(merged_id - 0.5) / vocab_size(tokenizer), 0.1],
+            stop_strings="i!X", on_text=s -> (push!(fragments, s); :stop))
+        @test interrupted.stop_reason === :callback
+        @test fragments == ["h", "i!"]
+        @test interrupted.completion == join(fragments) == "hi!"
 
         invalid_stops = (
             Bool[true],

@@ -31,6 +31,7 @@ options:
   --greedy                   force deterministic greedy decode
   --seed N                   seed generation (greedy remains deterministic)
   --max-new-tokens N         override the per-request output allowance
+  --stop TEXT                stop before this literal string (repeatable)
   --profile PATH             use a deployment profile other than the XLA daily default
   --skip-asset-verification  trust local model files without hashing the frozen manifest
   -h, --help                 show this help
@@ -49,6 +50,7 @@ function parse_args(args)
     model_dir = args[1]
     options = Dict{Symbol,Any}(
         :prompt => nothing,
+        :stop_strings => String[],
         :system => nothing,
         :thinking => nothing,
         :greedy => false,
@@ -66,6 +68,11 @@ function parse_args(args)
             options[:greedy] = true
         elseif option == "--skip-asset-verification"
             options[:skip_asset_verification] = true
+        elseif option == "--stop"
+            index += 1
+            index <= length(args) && !isempty(args[index]) && isvalid(args[index]) ||
+                error("--stop requires nonempty UTF-8 text")
+            push!(options[:stop_strings], args[index])
         elseif option in (
             "--prompt",
             "--system",
@@ -257,6 +264,7 @@ function run_request(messages)
         temperature=profile.temperature,
         top_k=profile.top_k,
         top_p=profile.top_p,
+        stop_strings=options[:stop_strings],
         rng,
         on_text,
     )

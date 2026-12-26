@@ -150,8 +150,11 @@ categorical draws independently of the Julia/PyTorch RNG implementation. The
 result contains prompt/new/all token ids, decoded text, stop reason, and a
 per-step trace. Use `on_token(id)` to observe each selected ID and
 `on_text(piece)` to receive nonempty UTF-8 fragments of the completion.
-Only `on_text` can return `:stop` to stop after the current token. EOS wins
-if both conditions hold.
+Only `on_text` can return `:stop` to stop after the current token. Pass
+`stop_strings` as a nonempty literal or a list of literals to stop at a match
+in the completion. The delimiter and any remaining text in its last token
+are hidden from text output. IDs and trace include that token. EOS wins
+over `:stop_string`, which takes precedence over `:callback`.
 """
 function generate_hf_text(
     bundle,
@@ -165,6 +168,7 @@ function generate_hf_text(
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
     stop_token_ids=nothing,
+    stop_strings=nothing,
     decode_errors::Symbol=:replace,
     skip_special_tokens::Bool=true,
     on_token=nothing,
@@ -230,7 +234,7 @@ function generate_hf_text(
     raw_stops = stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids
     stops = _qwen3_stop_token_set(raw_stops, model.vocab_size)
     _qwen3_session_callback_preflight(on_token, "on_token")
-    stream = _qwen3_text_stream(tokenizer, on_text; errors=decode_errors, skip_special_tokens)
+    stream = _qwen3_text_stream(tokenizer, on_text; stop_strings, errors=decode_errors, skip_special_tokens)
 
     generated = copy(prompt_ids)
     new_ids = Int[]
@@ -322,18 +326,8 @@ function generate_hf_text(
         prompt_ids,
         generated_ids=new_ids,
         token_ids=generated,
-        completion=decode(
-            tokenizer,
-            new_ids;
-            errors=decode_errors,
-            skip_special_tokens,
-        ),
-        text=decode(
-            tokenizer,
-            generated;
-            errors=decode_errors,
-            skip_special_tokens,
-        ),
+        _qwen3_decoded_text(tokenizer, prompt_ids, new_ids, generated, stream;
+            errors=decode_errors, skip_special_tokens)...,
         stop_reason,
         strategy=resolved_strategy,
         trace=Tuple(trace),

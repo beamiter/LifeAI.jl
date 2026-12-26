@@ -100,9 +100,10 @@ function _qwen3_vl_token_stop_reason(token, stops, on_token, cache, stream, at_l
         end
         eos = token in stops
         final = eos || at_limit || action === :stop
-        text_stop = _qwen3_emit_text!(stream, token, final, column)
+        reason = _qwen3_emit_text!(stream, token, final, column)
         eos && return :eos
-        return action === :stop || text_stop ? :callback : nothing
+        reason === nothing && action === :stop && return :callback
+        return reason
     catch
         # Batch prefixes are published only after the whole loop succeeds.
         # Single-request static caches advance on every decode.
@@ -1011,20 +1012,12 @@ function _qwen3_vl_prepare_chat(
     return (; prompt, expanded_prompt, prompt_ids, processed, rope_layout, has_videos)
 end
 
-function _qwen3_vl_finish_chat(tokenizer, request, generated, decode_errors, skip_special_tokens)
+function _qwen3_vl_finish_chat(tokenizer, request, generated, decode_errors, skip_special_tokens,
+                              stream, column=1)
     (; prompt, expanded_prompt, processed, rope_layout) = request
-    completion = decode(
-        tokenizer,
-        generated.generated_ids;
-        errors=decode_errors,
-        skip_special_tokens,
-    )
-    text = decode(
-        tokenizer,
-        generated.token_ids;
-        errors=decode_errors,
-        skip_special_tokens,
-    )
+    (; completion, text) = _qwen3_decoded_text(tokenizer, generated.prompt_ids,
+        generated.generated_ids, generated.token_ids, stream, column;
+        errors=decode_errors, skip_special_tokens)
     image_count = length(processed.original_image_sizes)
     return merge(generated, (;
         prompt,
@@ -1062,6 +1055,9 @@ that token, as in [`generate_hf_qwen3_vl_tokens`](@ref).
 concatenation equals `completion`, including the effects of `decode_errors`
 and `skip_special_tokens`. Either callback can return `:stop` after the
 current token. A truncated final character follows `decode_errors`.
+`stop_strings` accepts a literal string or list of strings. Matches in the
+completion stop generation with `:stop_string` and are excluded from visible
+text, as in [`generate_hf_text`](@ref). Prompt text is never matched.
 
 Pass `allow_fp32_vision=true` to use a Float32 vision tower with a BF16
 decoder. The main and DeepStack features are cast after visual merging.
@@ -1074,6 +1070,7 @@ function generate_hf_qwen3_vl(
     messages;
     max_new_tokens::Integer=32,
     stop_token_ids=nothing,
+    stop_strings=nothing,
     tools=nothing,
     add_vision_id::Bool=false,
     allow_fp32_vision::Bool=false,
@@ -1096,7 +1093,7 @@ function generate_hf_qwen3_vl(
     on_text=nothing,
 )
     _qwen3_session_callback_preflight(on_token, "on_token")
-    stream = _qwen3_text_stream(tokenizer, on_text; errors=decode_errors, skip_special_tokens)
+    stream = _qwen3_text_stream(tokenizer, on_text; stop_strings, errors=decode_errors, skip_special_tokens)
     _qwen3_vl_check_generation_model(vision_parameters, text_parameters, tokenizer; allow_fp32_vision)
     resolved_stops = stop_token_ids === nothing ?
         tokenizer.eos_ids : stop_token_ids
@@ -1145,7 +1142,7 @@ function generate_hf_qwen3_vl(
         allow_video=has_videos,
         on_token,
     )
-    return _qwen3_vl_finish_chat(tokenizer, request, generated, decode_errors, skip_special_tokens)
+    return _qwen3_vl_finish_chat(tokenizer, request, generated, decode_errors, skip_special_tokens, stream)
 end
 
 function _qwen3_vl_batch_chat_features(vision, text, prompts, options)
@@ -1189,6 +1186,9 @@ As for a single chat, `allow_fp32_vision=true` permits a Float32 vision tower
 and BF16 text decoder, with conversion only after visual merging.
 Pass `on_token(column, token_id)` for streaming IDs and `on_text(column, piece)`
 for complete UTF-8 text. Each column buffers partial characters independently.
+Set `stop_strings` for all chats and optionally `stop_strings_by_request` in
+chat order. Each entry accepts a string or list, `nothing` to inherit the
+shared delimiters, or an empty list to disable matching for that column.
 Returning `:stop` from either callback ends only that chat. For reproducible
 draws, pass `sample_uniforms[step, column]` as described in
 [`generate_hf_qwen3_vl_batch_tokens`](@ref).
@@ -1201,6 +1201,8 @@ function generate_hf_qwen3_vl_batch(
     pad_token_id::Integer=1,
     stop_token_ids=nothing,
     stop_token_ids_by_request=nothing,
+    stop_strings=nothing,
+    stop_strings_by_request=nothing,
     sampling_by_request=nothing,
     on_token=nothing,
     on_text=nothing,
@@ -1228,7 +1230,8 @@ function generate_hf_qwen3_vl_batch(
     decode_errors in (:strict, :replace) || throw(ArgumentError(
         "decode_errors must be :strict or :replace"))
     stream = _qwen3_text_stream(tokenizer, on_text; batch_size=length(conversations),
-                                errors=decode_errors, skip_special_tokens)
+                                stop_strings, stop_strings_by_request, errors=decode_errors,
+                                skip_special_tokens)
     options = _qwen3_vl_batch_options(text_parameters, length(conversations),
         max_new_tokens, max_prefill_tokens, pad_token_id,
         stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids,
@@ -1272,8 +1275,9 @@ function generate_hf_qwen3_vl_batch(
     end
     batch = _qwen3_vl_run_batch(text_parameters, requests, options, rng, capture_logits;
                                  merged_features=features, stream)
-    results = map(prompts, batch.results) do p, result
-        _qwen3_vl_finish_chat(tokenizer, p, result, decode_errors, skip_special_tokens)
+    results = map(eachindex(prompts)) do b
+        _qwen3_vl_finish_chat(tokenizer, prompts[b], batch.results[b], decode_errors,
+                              skip_special_tokens, stream, b)
     end
     return merge(batch, (; results))
 end

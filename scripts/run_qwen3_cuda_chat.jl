@@ -27,6 +27,7 @@ options:
   --greedy               override the profile with deterministic greedy decode
   --seed N               seed sampled generation for repeatable tests
   --max-new-tokens N     override the per-request output allowance
+  --stop TEXT            stop before this literal string (repeatable)
   --max-prompt-tokens N  override the retained prompt/history allowance
   --metrics PATH         write the last request metrics as JSON
   -h, --help             show this help
@@ -47,6 +48,7 @@ function parse_args(args)
     end
     options = Dict{Symbol,Any}(
         :prompt => nothing,
+        :stop_strings => String[],
         :system => nothing,
         :chat => true,
         :thinking => nothing,
@@ -64,6 +66,11 @@ function parse_args(args)
             options[:thinking] = true
         elseif option == "--greedy"
             options[:greedy] = true
+        elseif option == "--stop"
+            index += 1
+            index <= length(args) && !isempty(args[index]) && isvalid(args[index]) ||
+                error("--stop requires nonempty UTF-8 text")
+            push!(options[:stop_strings], args[index])
         elseif option in (
             "--prompt",
             "--system",
@@ -261,6 +268,7 @@ function run_request(input)
         temperature=profile.temperature,
         top_k=profile.top_k,
         top_p=profile.top_p,
+        stop_strings=options[:stop_strings],
         on_token,
         on_text,
         on_prefill_chunk=prefill_reclaimer,

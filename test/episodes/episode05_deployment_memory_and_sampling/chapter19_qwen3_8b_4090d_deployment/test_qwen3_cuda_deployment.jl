@@ -730,6 +730,15 @@ end
         @test first_run.generated_ids == baseline.greedy_tokens
         @test join(pieces) == first_run.completion
         @test all(piece -> !isempty(piece) && isvalid(piece), pieces)
+        @test !isempty(first_run.completion)
+        marker = string(first(first_run.completion))
+        filtered = generate_hf_qwen3_bf16!(session, tokens; max_new_tokens=4,
+            strategy=:greedy, stop_token_ids=Int[], stop_strings=marker,
+            on_text=piece -> error("leaked stop string"))
+        @test filtered.stop_reason === :stop_string
+        @test isempty(filtered.completion)
+        @test filtered.generated_ids == first_run.generated_ids[1:length(filtered.generated_ids)]
+        @test session.position == length(tokens) + length(filtered.generated_ids) - 1
         @test length(first_run.trace) == 4
         @test first_run.stop_reason === :length
         @test first_run.prefill_seconds >= 0
@@ -749,6 +758,9 @@ end
         @test generation_prefill_positions == [3, 5]
 
         callback_preflight_state = _qwen3_dense_session_state(session)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, stop_strings=["ok", ""])
+        @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
             session, tokens; max_new_tokens=1, on_text=(column, piece) -> nothing,
         )

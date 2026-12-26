@@ -5,8 +5,10 @@ using LifeAI, JSON3
 using Random: MersenneTwister
 
 function main(args)
-    length(args) == 1 || error("usage: julia --project=. examples/qwen3_vl_mixed_batch.jl MODEL_DIR")
-    dir = abspath(only(args))
+    stop_mode = length(args) == 2 && args[2] == "--stop-strings"
+    length(args) == 1 || stop_mode || error(
+        "usage: julia --project=. examples/qwen3_vl_mixed_batch.jl MODEL_DIR [--stop-strings]")
+    dir = abspath(first(args))
     @info "Checking Qwen3-VL-2B-Instruct assets"
     report = verify_qwen3_vl_checkpoint(dir)
     @info "Loading Float32 weights on CPU"
@@ -29,32 +31,45 @@ function main(args)
     inputs = (vision, decoder, tokenizer, chats)
     options = (; processor_spec, max_new_tokens=limits, stop_token_ids_by_request=[Int[], nothing],
         sampling_by_request=[nothing, policy], sample_uniforms=draws)
-    @info "Generating a baseline, then stopping the first chat after one token"
+    @info "Generating a baseline, then replaying with early stopping"
     baseline = generate_hf_qwen3_vl_batch(inputs...; options..., cache=:static)
+    # The English delimiter is inside a token. The Chinese one spans two.
+    delimiters = stop_mode ? ["ll", "正方形"] : nothing
     seen = [Int[] for _ in chats]
     pieces = [String[] for _ in chats]
     function receive(column, token_id)
         push!(seen[column], token_id)
-        return column == 1 ? :stop : nothing
+        return !stop_mode && column == 1 ? :stop : nothing
     end
     function receive_text(column, piece)
         isvalid(piece) && !isempty(piece) || error("invalid text fragment")
         push!(pieces[column], piece)
     end
     replay = generate_hf_qwen3_vl_batch(inputs...; options..., cache=baseline.cache,
-        on_token=receive, on_text=receive_text)
+        stop_strings_by_request=delimiters, on_token=receive, on_text=receive_text)
     first_row, second_row = replay.results
     replay.cache === baseline.cache || error("cache was replaced")
     seen == [r.generated_ids for r in replay.results] || error("stream differs from output")
     join.(pieces) == [r.completion for r in replay.results] || error("text differs from completion")
-    first_row.stop_reason === :callback && first_row.trace == baseline.results[1].trace[1:1] ||
-        error("unexpected greedy prefix")
-    second_row.trace == baseline.results[2].trace || error("early stop changed the sampled trace")
+    if stop_mode
+        for (row, full, marker) in zip(replay.results, baseline.results, delimiters)
+            row.stop_reason === :stop_string || error("missing stop string $marker")
+            row.completion == first(split(full.completion, marker; limit=2)) ||
+                error("visible text disagrees with the baseline")
+            row.trace == full.trace[1:length(row.trace)] || error("trace prefix changed")
+            raw = decode(tokenizer, row.generated_ids; skip_special_tokens=true)
+            startswith(raw, row.completion * marker) || error("missing delimiter in raw tokens")
+        end
+    else
+        first_row.stop_reason === :callback && first_row.trace == baseline.results[1].trace[1:1] ||
+            error("unexpected greedy prefix")
+        second_row.trace == baseline.results[2].trace || error("early stop changed the sampled trace")
+    end
     rows = [(; question=q, r.strategy, r.completion, r.generated_ids, r.stop_reason, fragments)
             for (q, r, fragments) in zip(questions, replay.results, pieces)]
+    checks = stop_mode ? (; delimiters, trace_prefixes_equal=true) : (; sampled_trace_equal=true)
     JSON3.pretty(stdout, (; report.model_id, report.hf_revision, julia=string(VERSION),
-        device="cpu", dtype="Float32", replay.prompt_lengths, token_id_base=1,
-        sampled_trace_equal=true, rows))
+        device="cpu", dtype="Float32", replay.prompt_lengths, token_id_base=1, checks..., rows))
     println()
 end
 

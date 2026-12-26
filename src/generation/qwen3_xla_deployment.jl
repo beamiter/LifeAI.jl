@@ -1120,6 +1120,8 @@ mutation for that generation stage has been committed to `session.position`.
 `on_text(piece)` runs after `on_token` for each nonempty, complete UTF-8
 fragment. Returning `:stop` from `on_text` retains the current token and
 ends generation with `:callback`, unless EOS was reached on that step.
+`stop_strings` hides matched delimiters from `on_text` and `completion`
+and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
 """
 function generate_hf_qwen3_bf16_xla!(
     session::HFQwen3BF16XLASession,
@@ -1130,6 +1132,7 @@ function generate_hf_qwen3_bf16_xla!(
     top_p=nothing,
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
+    stop_strings=nothing,
     pad_token_id::Integer=1,
     on_token=nothing,
     on_text=nothing,
@@ -1137,7 +1140,7 @@ function generate_hf_qwen3_bf16_xla!(
 )
     _qwen3_xla_validate_session(session)
     _qwen3_session_callback_preflight(on_token, "on_token")
-    stream = _qwen3_text_stream(session.tokenizer, on_text)
+    stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     prompt_ids = vec(_strict_host_int_array(
         prompt_tokens,
         "Qwen3 XLA prompt token",
@@ -1346,12 +1349,7 @@ function generate_hf_qwen3_bf16_xla!(
         "Qwen3 XLA session position disagrees with committed cache progress",
     )
     allocator_after = _qwen3_xla_allocator_snapshot()
-    completion = decode(
-        session.tokenizer,
-        generated_ids;
-        errors=:replace,
-        skip_special_tokens=true,
-    )
+    completion = _qwen3_completion(session.tokenizer, generated_ids, stream)
     return (;
         prompt_ids,
         generated_ids,

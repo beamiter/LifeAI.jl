@@ -1,6 +1,7 @@
 using Test
 using BFloat16s: BFloat16
 using JSON3
+import HTTP
 using SHA: sha256
 import Reactant
 using LifeAI:
@@ -1321,6 +1322,44 @@ end
     @test result.stop_reason === :callback
     @test session.position == 4
     @test remaining == ids[4:4]
+end
+
+@testset "XLA text stop and HTTP options.stop agree" begin
+    tokenizer = mktempdir() do dir
+        write_qwen3_tokenizer_fixture(dir)
+        LifeAI.load_hf_qwen3_tokenizer(dir; revision="stop-test")
+    end
+    ids = LifeAI.encode(tokenizer, "A你!B"; add_special_tokens=false)
+    remaining = Int[]
+    next_token(_...) = (Int[popfirst!(remaining)], nothing)
+    fields = _qwen3_xla_session_double_fields(next_token, next_token; prefill_chunk_tokens=2)
+    model = merge(fields.model, (; vocab_size=LifeAI.vocab_size(tokenizer)))
+    session = HFQwen3BF16XLASession(; fields..., tokenizer, model)
+    service = LifeAI.Qwen3XLAHTTPService(; loader=() -> session,
+        context_tokens=16, prefill_chunk_tokens=2, max_new_tokens=length(ids))
+    function request(stop, stream)
+        body = JSON3.write((; model=service.model_id, prompt="hi", raw=true, stream,
+            options=(; stop)))
+        return LifeAI.qwen3_xla_http_handler(service,
+            HTTP.Request("POST", "/api/generate", ["Content-Type" => "application/json"], body))
+    end
+    for invalid in ("你!", nothing, ["x", ""], [1], [false])
+        response = request(invalid, true)
+        @test response.status == 400
+        @test JSON3.read(String(response.body)).code == "invalid_stop"
+    end
+    @test session.position == fields.position
+    for stream in (true, false)
+        append!(empty!(remaining), ids)
+        response = request(["你!"], stream)
+        @test response.status == 200
+        messages = JSON3.read.(split(chomp(String(response.body)), '\n'))
+        @test [msg.response for msg in messages] == (stream ? ["A", ""] : ["A"])
+        @test last(messages).done && last(messages).done_reason == "stop"
+        @test last(messages).eval_count == length(ids) - 1
+        @test remaining == [last(ids)]
+        @test session.position == 2 + length(ids) - 2
+    end
 end
 
 @testset "XLA callbacks observe committed cache positions" begin

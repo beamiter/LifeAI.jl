@@ -15,6 +15,7 @@ options:
   --raw                      send TEXT without the Qwen3 chat template
   --thinking                 enable thinking in the client-side chat template
   --max-new-tokens N         default: 128 (maximum reported by server)
+  --stop TEXT                stop before this literal string (repeatable)
   --context N                compiled server context (default: discover via /healthz)
   --timeout SECONDS          read timeout (default: 600)
   -h, --help                 show this help
@@ -32,6 +33,7 @@ function parse_args(args)
         error("MODEL_DIR must be the first argument")
     options = Dict{Symbol,Any}(
         :prompt => nothing,
+        :stop_strings => String[],
         :endpoint => "http://127.0.0.1:11435/api/generate",
         :system => nothing,
         :raw => false,
@@ -47,6 +49,11 @@ function parse_args(args)
             options[:raw] = true
         elseif option == "--thinking"
             options[:thinking] = true
+        elseif option == "--stop"
+            index += 1
+            index <= length(args) && !isempty(args[index]) && isvalid(args[index]) ||
+                error("--stop requires nonempty UTF-8 text")
+            push!(options[:stop_strings], args[index])
         elseif option in (
             "--prompt",
             "--endpoint",
@@ -124,6 +131,14 @@ function resolve_server_limits!(options; get_health=HTTP.get)
     return options
 end
 
+function generation_options(options)
+    base = (; temperature=0.0, repeat_penalty=1.0, repeat_last_n=0,
+        num_predict=Int(options[:max_new_tokens]), num_ctx=Int(options[:context]))
+    # Older servers reject unrecognized options, even when the array is empty.
+    stops = options[:stop_strings]
+    return isempty(stops) ? base : merge(base, (; stop=stops))
+end
+
 function main(args=ARGS)
     model_dir, options = parse_args(args)
     resolve_server_limits!(options)
@@ -153,13 +168,7 @@ function main(args=ARGS)
         stream=true,
         think=false,
         keep_alive="resident",
-        options=(;
-            temperature=0.0,
-            repeat_penalty=1.0,
-            repeat_last_n=0,
-            num_predict=Int(options[:max_new_tokens]),
-            num_ctx=Int(options[:context]),
-        ),
+        options=generation_options(options),
     )
     body = JSON3.write(payload)
     headers = [

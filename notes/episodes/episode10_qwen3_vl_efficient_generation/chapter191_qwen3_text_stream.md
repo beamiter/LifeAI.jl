@@ -27,6 +27,8 @@ result = generate_hf_text!(session, "用一句话介绍杭州。";
 
 所有这些接口都允许 `on_text` 返回 `:stop`。同一步先调用 `on_token`，再处理文本。停止时保留当前词元，结果标记为 `:callback`，遇到停止词元则优先标记为 `:eos`。只接受词元和位置的 Qwen3-VL 底层接口没有分词器，继续使用 `on_token`。
 
+如果想在指定文字出现时停止，并从回答里隐藏它，可以使用[第 192 章的 `stop_strings`](chapter192_qwen3_stop_strings.md)。
+
 ## 批量生成
 
 沿用[第 190 章](chapter190_qwen3_vl_mixed_batch.md)的模型和两条会话。第一列收到第一段可显示文字后结束。第二列继续生成，保留自己的 UTF-8 解码状态。

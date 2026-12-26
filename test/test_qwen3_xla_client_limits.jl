@@ -2,6 +2,29 @@ module Qwen3XLAClientLimitsRegression
 using Test
 include(joinpath(@__DIR__, "..", "scripts", "qwen3_xla_client.jl"))
 
+@testset "Qwen3 CLIs collect literal stop strings" begin
+    args = ["model", "--prompt", "hi", "--stop", "你好", "--stop", "\n\n"]
+    _, options = parse_args(args)
+    options[:context] = 4096
+    @test generation_options(options).stop == ["你好", "\n\n"]
+    @test_throws ErrorException parse_args(args[1:end-1])
+    @test_throws ErrorException parse_args(vcat(args, "--stop", ""))
+    for script in ("run_qwen3_cuda_chat.jl", "run_qwen3_xla_chat.jl")
+        # Parse arguments without starting CUDA or loading a checkpoint.
+        path = joinpath(@__DIR__, "..", "scripts", script)
+        source = read(path, String)
+        start = first(findfirst("const DEFAULT_PROFILE =", source))
+        finish = first(findnext("\nend\n", source, first(findfirst("function parse_args", source)))) + 3
+        cli = Module(gensym(:Qwen3ChatCLI))
+        include_string(cli, source[start:finish], path)
+        parse_chat = argv -> Base.invokelatest(() -> cli.parse_args(argv))
+        @test last(parse_chat(args))[:stop_strings] == ["你好", "\n\n"]
+        @test isempty(last(parse_chat(args[1:3]))[:stop_strings])
+        @test_throws ErrorException parse_chat(args[1:end-1])
+        @test_throws ErrorException parse_chat(vcat(args, "--stop", ""))
+    end
+end
+
 @testset "CLI discovers compiled service limits" begin
     received = String[]
     health = function(url; kwargs...)
@@ -14,6 +37,7 @@ include(joinpath(@__DIR__, "..", "scripts", "qwen3_xla_client.jl"))
         "--endpoint", "http://127.0.0.1:11435/api/generate?x=1"])
     resolve_server_limits!(options; get_health=health)
     @test options[:context] == 40960
+    @test !hasproperty(generation_options(options), :stop)
     @test received == ["http://127.0.0.1:11435/healthz"]
     options[:max_new_tokens] = 40897
     @test_throws r"exceeds server maximum 40896" resolve_server_limits!(options; get_health=health)

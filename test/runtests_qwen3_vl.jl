@@ -303,4 +303,9 @@ end
         "chapter191_qwen3_text_stream",
         "test_qwen3_text_stream.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter192_qwen3_stop_strings",
+        "test_qwen3_stop_strings.jl",
+    ))
 end

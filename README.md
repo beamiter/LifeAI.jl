@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[Qwen3 停止词](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter192_qwen3_stop_strings.md)支持用 `stop_strings` 在指定文字出现时结束生成。停止词可以跨多个词元，流式输出和最终回答都隐藏命中的文字。Qwen3-VL 批量聊天可为每列单独设置，XLA HTTP 服务支持 `options.stop`。
+
 [Qwen3 流式文本](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter191_qwen3_text_stream.md)支持在 `generate_hf_text`、BF16 和 XLA 会话、Qwen3-VL 聊天中用 `on_text` 接收完整的 UTF-8 片段。批量聊天按列拼接跨词元的汉字与表情，回调返回 `:stop` 只结束当前会话。
 
 [Qwen3-VL 混合批量生成](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter190_qwen3_vl_mixed_batch.md)支持在同一批里分别使用贪心和采样，按会话调整温度、top-k 和 top-p。单条与批量接口都可通过 `on_token` 逐步接收词元，批量回调返回 `:stop` 只结束当前会话。[CPU 示例](examples/qwen3_vl_mixed_batch.jl)用一张图演示两种策略和提前停止后的重放。

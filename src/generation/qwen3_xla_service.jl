@@ -30,6 +30,10 @@ fake runtime without loading Reactant or allocating a GPU:
 * `prompt_encoder(session, prompt) -> token_ids`
 * `generator(session, token_ids, max_new_tokens, on_token) -> result`
 * `token_decoder(session, token_ids) -> Vector{UInt8}`
+
+For requests with a nonempty `options.stop` array, the generator must also
+accept `stop_strings` and `on_text` keywords. Here `on_token` is disabled so
+neither a delimiter nor the rest of its last token can leak into NDJSON.
 """
 mutable struct Qwen3XLAHTTPService
     session::Any
@@ -121,13 +125,17 @@ function _qwen3_xla_service_generator(
     session,
     prompt_ids,
     max_new_tokens,
-    on_token,
+    on_token;
+    stop_strings=nothing,
+    on_text=nothing,
 )
     return generate_hf_qwen3_bf16_xla!(
         session,
         prompt_ids;
         max_new_tokens,
         on_token,
+        stop_strings,
+        on_text,
     )
 end
 
@@ -432,6 +440,7 @@ function _qwen3_service_prepare_generate(
             "num_predict",
             "num_ctx",
             "seed",
+            "stop",
         ),
         "options",
     )
@@ -484,6 +493,12 @@ function _qwen3_service_prepare_generate(
     haskey(options, "seed") &&
         _qwen3_service_integer(options["seed"], "options.seed")
 
+    stop_strings = get(options, "stop", String[])
+    stop_strings isa AbstractVector &&
+        all(s -> s isa AbstractString && !isempty(s) && isvalid(s), stop_strings) ||
+        throw(_qwen3_service_error(400, "invalid_stop",
+            "options.stop must be an array of nonempty UTF-8 strings"))
+
     prompt_ids = try
         vec(_strict_host_int_array(
             service.prompt_encoder(service.session, String(prompt)),
@@ -520,6 +535,7 @@ function _qwen3_service_prepare_generate(
         prompt=String(prompt),
         prompt_ids,
         max_new_tokens=output,
+        stop_strings,
         stream,
         window_plan,
     )
@@ -571,7 +587,14 @@ function _qwen3_service_generate(
 
         pending_bytes = UInt8[]
         emitted_bytes = UInt8[]
-        on_token = if piece_writer === nothing
+        function write_piece(piece)
+            isvalid(piece) || error("generator returned an invalid UTF-8 fragment")
+            isempty(piece) && return nothing
+            piece_writer(piece)
+            append!(emitted_bytes, codeunits(piece))
+            return nothing
+        end
+        on_token = if piece_writer === nothing || !isempty(prepared.stop_strings)
             nothing
         else
             function (token_id, _...)
@@ -582,22 +605,18 @@ function _qwen3_service_generate(
                 token_bytes = _qwen3_service_bytes(
                     service.token_decoder(service.session, [token]),
                 )
-                piece = _qwen3_utf8_piece!(pending_bytes, token_bytes)
-                if !isempty(piece)
-                    piece_writer(piece)
-                    append!(emitted_bytes, codeunits(piece))
-                end
-                return nothing
+                return write_piece(_qwen3_utf8_piece!(pending_bytes, token_bytes))
             end
         end
 
         try
-            result = service.generator(
-                service.session,
-                prepared.prompt_ids,
-                prepared.max_new_tokens,
-                on_token,
-            )
+            args = (service.session, prepared.prompt_ids, prepared.max_new_tokens)
+            result = if isempty(prepared.stop_strings)
+                service.generator(args..., on_token)
+            else
+                service.generator(args..., nothing; stop_strings=prepared.stop_strings,
+                    on_text=piece_writer === nothing ? nothing : write_piece)
+            end
             generated_ids = vec(_strict_host_int_array(
                 _qwen3_service_result_field(
                     result,
@@ -649,7 +668,7 @@ function _qwen3_service_generate(
             actual_cache_tokens =
                 prepared.window_plan.prompt_bucket_tokens +
                 length(generated_ids) - 1
-            done_reason = stop_reason in (:eos, "eos", :stop, "stop") ?
+            done_reason = stop_reason in (:eos, "eos", :stop, "stop", :stop_string, "stop_string") ?
                 "stop" : "length"
             total_duration_ns = time_ns() - request_started
             final = (;
