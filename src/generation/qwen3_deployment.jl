@@ -1138,7 +1138,9 @@ Both strategies support `repetition_penalty`, `presence_penalty` and
 `frequency_penalty`. All three use the same `repetition_window` and
 `penalize_prompt` settings. History starts fresh for every request.
 Use `allowed_token_ids` to restrict either strategy to a nonempty vector
-or tuple of one-based IDs. `logit_bias` maps one-based IDs to score offsets
+or tuple of one-based IDs. Alternatively, `allowed_token_sequences` restricts
+the completion to one of the supplied sequences and stops with `:sequence`
+as in [`generate_hf_text`](@ref). `logit_bias` maps one-based IDs to score offsets
 in [-100, 100] applied after history penalties and before temperature scaling.
 Use `top_logprobs` for raw model log probabilities as in [`generate_hf_text`](@ref).
 """
@@ -1157,6 +1159,7 @@ function generate_hf_qwen3_bf16!(
     repetition_window=nothing,
     penalize_prompt=true,
     allowed_token_ids=nothing,
+    allowed_token_sequences=nothing,
     logit_bias=nothing,
     top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
@@ -1204,7 +1207,9 @@ function generate_hf_qwen3_bf16!(
 
     policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
         presence_penalty, frequency_penalty)
-    token_policy = _hf_token_policy(session.model.vocab_size; allowed_token_ids, logit_bias)
+    token_policy = _hf_token_policy(session.model.vocab_size;
+        allowed_token_ids, allowed_token_sequences, logit_bias)
+    cursor = _hf_sequence_cursor(token_policy, requested, stops)
     top_logprobs = _hf_logprob_count(top_logprobs, session.model.vocab_size)
     stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     if requested == 0
@@ -1250,14 +1255,14 @@ function generate_hf_qwen3_bf16!(
         top_p=resolved_top_p,
         min_p,
         repetition,
-        token_policy,
+        token_policy=_hf_step_policy(token_policy, cursor),
         top_logprobs,
         workspace,
     )
     prefill_seconds = (time_ns() - prefill_started) / 1.0e9
     push!(generated_ids, token_id)
     push!(trace, merge((; step=1), token_trace))
-    stop_reason = _qwen3_session_notify!(on_token, stream, token_id, stops, requested == 1)
+    stop_reason = _qwen3_session_notify!(on_token, stream, token_id, stops, requested == 1, cursor)
 
     decode_started = time_ns()
     if stop_reason === :length
@@ -1273,13 +1278,14 @@ function generate_hf_qwen3_bf16!(
                 top_p=resolved_top_p,
                 min_p,
                 repetition,
-                token_policy,
+                token_policy=_hf_step_policy(token_policy, cursor),
                 top_logprobs,
                 workspace,
             )
             push!(generated_ids, token_id)
             push!(trace, merge((; step), token_trace))
-            stop_reason = _qwen3_session_notify!(on_token, stream, token_id, stops, step == requested)
+            stop_reason = _qwen3_session_notify!(on_token, stream, token_id, stops,
+                step == requested, cursor)
             stop_reason === :length || break
         end
     end

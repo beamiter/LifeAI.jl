@@ -46,17 +46,18 @@ function _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribu
     return uniforms
 end
 
-function _qwen3_vl_generation_sampling(vocab_size, requested;
+function _qwen3_vl_generation_sampling(vocab_size, requested, stops;
     strategy, temperature, top_k, top_p, min_p, repetition_penalty, presence_penalty, frequency_penalty,
-    repetition_window, penalize_prompt, top_logprobs, allowed_token_ids, logit_bias,
-    sample_uniforms, capture_distribution)
-    token_policy = _hf_token_policy(vocab_size; allowed_token_ids, logit_bias)
+    repetition_window, penalize_prompt, top_logprobs, allowed_token_ids, allowed_token_sequences,
+    logit_bias, sample_uniforms, capture_distribution)
+    token_policy = _hf_token_policy(vocab_size; allowed_token_ids, allowed_token_sequences, logit_bias)
+    cursor = _hf_sequence_cursor(token_policy, requested, stops)
     policy = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p, min_p,
         repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
         penalize_prompt, top_logprobs, token_policy)
     uniforms = _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribution,
         strategy === :sample)
-    return (; policy..., uniforms)
+    return (; policy..., uniforms, cursor)
 end
 
 function _qwen3_vl_generation_stop_ids(parameters, stop_token_ids)
@@ -89,17 +90,19 @@ function _qwen3_vl_generation_stop_ids(parameters, stop_token_ids)
 end
 
 function _qwen3_vl_token_stop_reason(token, stops, on_token, cache, stream, at_limit,
-                                     column=nothing)
+                                     cursor, column=nothing)
     try
+        finished = _hf_advance_sequence!(cursor, token)
         action = if on_token !== nothing
             column === nothing ? on_token(token) : on_token(column, token)
         end
         eos = token in stops
-        final = eos || at_limit || action === :stop
+        final = eos || at_limit || finished || action === :stop
         reason = _qwen3_emit_text!(stream, token, final, column)
         eos && return :eos
-        reason === nothing && action === :stop && return :callback
-        return reason
+        reason !== nothing && return reason
+        action === :stop && return :callback
+        return finished ? :sequence : nothing
     catch
         # Batch prefixes are published only after the whole loop succeeds.
         # Single-request static caches advance on every decode.
@@ -504,7 +507,8 @@ _qwen3_vl_generation_decode(
                                 repetition_penalty=1, presence_penalty=0,
                                 frequency_penalty=0, repetition_window=nothing,
                                 penalize_prompt=true, top_logprobs=nothing,
-                                allowed_token_ids=nothing, logit_bias=nothing,
+                                allowed_token_ids=nothing, allowed_token_sequences=nothing,
+                                logit_bias=nothing,
                                 rng=Random.default_rng(), sample_uniforms=nothing,
                                 capture_distribution=false, on_token=nothing)
 
@@ -552,6 +556,13 @@ one-based vocabulary IDs. Duplicates have no effect. Use `logit_bias` to
 add a value in [-100, 100] per ID after history penalties and before
 temperature and filtering, e.g. `logit_bias=Dict(7 => 2.0)`. Both controls
 apply to greedy and sampled generation. IDs retain their vocabulary numbering.
+To restrict the entire answer, set `allowed_token_sequences` to a nonempty
+list of nonempty ID sequences such as `[[2, 7], [2, 9, 4]]`. No candidate
+may be a prefix of another. A positive budget must fit the longest one.
+Stop IDs may only appear at the end. Sequence constraints can be combined
+with `logit_bias` and are mutually exclusive with `allowed_token_ids`.
+Completing a sequence yields `:sequence` unless EOS or a callback takes priority.
+
 Use `top_logprobs=N` to score the selected ID and the top N alternatives
 under the raw model distribution without retaining full logits.
 
@@ -590,6 +601,7 @@ function _qwen3_vl_generate_tokens(
     penalize_prompt=true,
     top_logprobs=nothing,
     allowed_token_ids=nothing,
+    allowed_token_sequences=nothing,
     logit_bias=nothing,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
@@ -610,10 +622,10 @@ function _qwen3_vl_generate_tokens(
     # The chat path captures the controls and draws before vision work.
     if sampling === nothing
         sampling = _qwen3_vl_generation_sampling(
-            text_parameters.spec.vocab_size, requested;
+            text_parameters.spec.vocab_size, requested, preflight.stops;
             strategy, temperature, top_k, top_p, min_p, repetition_penalty, presence_penalty,
             frequency_penalty, repetition_window, penalize_prompt, top_logprobs,
-            allowed_token_ids, logit_bias, sample_uniforms, capture_distribution,
+            allowed_token_ids, allowed_token_sequences, logit_bias, sample_uniforms, capture_distribution,
         )
     end
     tokens = _qwen3_vl_token_matrix(input_ids)
@@ -674,9 +686,10 @@ function _qwen3_vl_generate_tokens(
     workspace = sampling.strategy === :sample ? _SamplingWorkspace() : nothing
 
     for step in 1:requested
+        token_policy = _hf_step_policy(sampling.token_policy, sampling.cursor)
         token_id, token_trace = if sampling.strategy === :greedy
             _hf_greedy_choice(logits, host, capture_logits; repetition,
-                top_logprobs=sampling.top_logprobs, token_policy=sampling.token_policy)
+                top_logprobs=sampling.top_logprobs, token_policy)
         else
             _hf_sample_choice(
                 logits, host, rng;
@@ -684,7 +697,7 @@ function _qwen3_vl_generate_tokens(
                 top_k=sampling.top_k,
                 top_p=sampling.top_p,
                 min_p=sampling.min_p,
-                workspace, repetition, token_policy=sampling.token_policy,
+                workspace, repetition, token_policy,
                 top_logprobs=sampling.top_logprobs,
                 sample_uniform=sampling.uniforms === nothing ? nothing :
                     sampling.uniforms[step],
@@ -694,7 +707,7 @@ function _qwen3_vl_generate_tokens(
         push!(generated_ids, token_id)
         push!(trace, merge((; step), token_trace))
         reason = _qwen3_vl_token_stop_reason(token_id, stops, on_token, cache_state,
-                                              stream, step == requested)
+                                              stream, step == requested, sampling.cursor)
         if reason !== nothing
             stop_reason = reason
             break
@@ -1102,6 +1115,9 @@ To discourage repeated output without penalizing prompt IDs, use e.g.
 subtract a fixed amount per seen ID or `frequency_penalty` to subtract an
 amount per occurrence. Set `repetition_window` to count only the most recent
 IDs. Set `allowed_token_ids` and `logit_bias` to restrict or favor output IDs.
+To choose among complete answers, use `allowed_token_sequences` as in
+[`generate_hf_qwen3_vl_tokens`](@ref). EOS, stop strings and callbacks take
+precedence over `:sequence`.
 Use `top_logprobs` for per-token model log probabilities over the original
 vocabulary as in [`generate_hf_text`](@ref). For sampling, set
 `min_p` to a fraction of the most likely token's probability as in
@@ -1142,6 +1158,7 @@ function generate_hf_qwen3_vl(
     penalize_prompt=true,
     top_logprobs=nothing,
     allowed_token_ids=nothing,
+    allowed_token_sequences=nothing,
     logit_bias=nothing,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
@@ -1164,10 +1181,10 @@ function generate_hf_qwen3_vl(
     )
     requested = preflight.max_new_tokens
     sampling = _qwen3_vl_generation_sampling(
-        text_parameters.spec.vocab_size, requested;
+        text_parameters.spec.vocab_size, requested, preflight.stops;
         strategy, temperature, top_k, top_p, min_p, repetition_penalty, presence_penalty,
         frequency_penalty, repetition_window, penalize_prompt, top_logprobs,
-        allowed_token_ids, logit_bias, sample_uniforms, capture_distribution,
+        allowed_token_ids, allowed_token_sequences, logit_bias, sample_uniforms, capture_distribution,
     )
 
     request = _qwen3_vl_prepare_chat(
@@ -1240,8 +1257,9 @@ To mix strategies or filters, pass `sampling_by_request` in chat order, e.g.
 Each chat has its own repetition history. Override `repetition_penalty`,
 `presence_penalty`, `frequency_penalty`, `repetition_window` or `penalize_prompt`
 via the same named tuples, including on greedy columns. Batch padding
-is excluded. Both `allowed_token_ids` and `logit_bias` can be overridden
-independently per chat. Set either to `nothing` to disable it for that chat.
+is excluded. Override `allowed_token_sequences`, `allowed_token_ids` and
+`logit_bias` independently per chat. Explicitly set an inherited restriction to
+`nothing` when switching between single IDs and complete sequences.
 Set `top_logprobs` globally or per chat. An explicit
 `(; top_logprobs=nothing)` disables scoring for that chat.
 As for a single chat, `allow_fp32_vision=true` permits a Float32 vision tower
@@ -1282,6 +1300,7 @@ function generate_hf_qwen3_vl_batch(
     penalize_prompt=true,
     top_logprobs=nothing,
     allowed_token_ids=nothing,
+    allowed_token_sequences=nothing,
     logit_bias=nothing,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
@@ -1309,7 +1328,7 @@ function generate_hf_qwen3_vl_batch(
         cache, static_capacity, strategy, temperature, top_k, top_p, sample_uniforms,
         capture_distribution; min_p, stop_token_ids_by_request, sampling_by_request, on_token,
         repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
-        penalize_prompt, top_logprobs, allowed_token_ids, logit_bias)
+        penalize_prompt, top_logprobs, allowed_token_ids, allowed_token_sequences, logit_bias)
     (; budgets, limit) = options
     prompts = map(conversations, budgets) do messages, budget
         item = _qwen3_vl_prepare_chat(

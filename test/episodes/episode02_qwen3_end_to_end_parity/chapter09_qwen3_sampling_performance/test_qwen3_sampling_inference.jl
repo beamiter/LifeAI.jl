@@ -809,3 +809,12 @@ end
         @test step.margin == step.top_logit - step.second_logit == 120000f0
     end
 end
+
+@testset "Only internal batch overrides reuse a sequence trie" begin
+    policy = LifeAI._hf_token_policy(5; allowed_token_sequences=[(2, 3), (2, 5)])
+    trie = policy.allowed_token_sequences
+    inherited = LifeAI._hf_token_policy(5, trie; logit_bias=Dict(3 => 1))
+    @test inherited.allowed_token_sequences === trie
+    @test_throws ArgumentError LifeAI._hf_token_policy(5; allowed_token_sequences=trie)
+    @test_throws ArgumentError LifeAI._hf_token_policy(5, trie; allowed_token_ids=[3])
+end

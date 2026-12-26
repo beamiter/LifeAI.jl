@@ -772,6 +772,33 @@ end
             @test all(t -> t.second_token_id == 83 && t.margin == 0, forced.trace)
             @test first(forced.trace).top_logit == Float32(logits[83]) + 6f0
             @test first(forced.trace).top_logprobs == first(filtered.trace).top_logprobs
+
+            # AB is a complete candidate, even while the stream is holding
+            # both bytes for a possible ABC delimiter.
+            sequences = [[66, 67], [66, 68, 69]]
+            fragments = String[]
+            constrained = generate_hf_qwen3_bf16!(session, tokens; strategy,
+                max_new_tokens=4, allowed_token_sequences=sequences, top_k=1,
+                logit_bias=Dict(67 => 100), stop_strings="ABC", rng=Xoshiro(198),
+                on_prefill_chunk=_ -> fill!(first(sequences), 1),
+                on_text=piece -> push!(fragments, piece))
+            @test first(sequences) == [1, 1]
+            @test constrained.generated_ids == [66, 67]
+            @test constrained.stop_reason === :sequence
+            @test join(fragments) == constrained.completion == "AB"
+            @test session.position == length(tokens) + 1
+            @test length(constrained.trace) == 2
+        end
+        single = generate_hf_text!(session, "hi"; chat=false, strategy=:greedy,
+            max_new_tokens=3, allowed_token_sequences=[[66]])
+        @test single.generated_ids == [66] && single.stop_reason === :sequence
+        @test session.position == length(single.prompt_ids)
+        for (options, reason) in (((; stop_token_ids=[67]), :eos),
+                                  ((; stop_strings="AB"), :stop_string),
+                                  ((; on_text=s -> s == "B" ? :stop : nothing), :callback))
+            result = generate_hf_qwen3_bf16!(session, tokens; max_new_tokens=2,
+                strategy=:greedy, allowed_token_sequences=[[66, 67]], options...)
+            @test result.generated_ids == [66, 67] && result.stop_reason === reason
         end
         # Count both copies of ID 5 for frequency, but only one for presence.
         prompt = [5, 5]
@@ -803,6 +830,14 @@ end
         @test generation_prefill_positions == [3, 5]
 
         callback_preflight_state = _qwen3_dense_session_state(session)
+        for bad in ((; max_new_tokens=1), (; max_new_tokens=2, stop_token_ids=[66]),
+                    (; max_new_tokens=0, allowed_token_ids=[66]),
+                    (; max_new_tokens=0, allowed_token_sequences=[[66], [66, 67]]))
+            @test_throws ArgumentError generate_hf_qwen3_bf16!(session, tokens;
+                allowed_token_sequences=[[66, 67]], bad...,
+                on_prefill_chunk=_ -> error("unexpected prefill"))
+            @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
+        end
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
             session, tokens; max_new_tokens=0, strategy=:greedy, allowed_token_ids=Int[])
         @test_throws ArgumentError generate_hf_qwen3_bf16!(

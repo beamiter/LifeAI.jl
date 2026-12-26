@@ -4,6 +4,7 @@ struct _HFTokenPolicy
     allowed_token_ids::Union{Nothing,Vector{Int}}
     logit_bias::Union{Nothing,Dict{Int,Float32}}
     scores::Union{Nothing,Vector{Float32}}
+    allowed_token_sequences::Union{Nothing,_HFTokenTrie}
 end
 
 function _hf_control_token_id(value, vocab_size, name)
@@ -12,7 +13,15 @@ function _hf_control_token_id(value, vocab_size, name)
     return id
 end
 
-function _hf_token_policy(vocab_size; allowed_token_ids=nothing, logit_bias=nothing)
+# The positional argument is internal to batch overrides. Public inputs
+# always go through validation and never supply mutable trie storage.
+function _hf_token_policy(vocab_size, inherited::Union{Nothing,_HFTokenTrie}=nothing;
+                          allowed_token_ids=nothing, logit_bias=nothing,
+                          allowed_token_sequences=nothing)
+    sequences = allowed_token_sequences === nothing ? inherited :
+        _hf_token_trie(allowed_token_sequences, vocab_size)
+    allowed_token_ids === nothing || sequences === nothing || throw(ArgumentError(
+        "allowed_token_ids and allowed_token_sequences are mutually exclusive"))
     ids = if allowed_token_ids !== nothing
         allowed_token_ids isa Union{Tuple,AbstractVector} || throw(ArgumentError(
             "allowed_token_ids must be a nonempty vector or tuple of token IDs"))
@@ -37,8 +46,8 @@ function _hf_token_policy(vocab_size; allowed_token_ids=nothing, logit_bias=noth
         end
         isempty(entries) ? nothing : entries
     end
-    scores = ids === nothing && bias === nothing ? nothing : Float32[]
-    return _HFTokenPolicy(ids, bias, scores)
+    scores = ids === nothing && bias === nothing && sequences === nothing ? nothing : Float32[]
+    return _HFTokenPolicy(ids, bias, scores, sequences)
 end
 
 _hf_token_controls_enabled(policy::_HFTokenPolicy) = policy.scores !== nothing

@@ -119,8 +119,8 @@ end
 
 function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temperature, top_k,
     top_p, min_p, repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
-    penalize_prompt, top_logprobs, allowed_token_ids, logit_bias)
-    shared_tokens = _hf_token_policy(vocab_size; allowed_token_ids, logit_bias)
+    penalize_prompt, top_logprobs, allowed_token_ids, allowed_token_sequences, logit_bias)
+    shared_tokens = _hf_token_policy(vocab_size; allowed_token_ids, allowed_token_sequences, logit_bias)
     shared = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p, min_p,
         repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
         penalize_prompt, top_logprobs, token_policy=shared_tokens)
@@ -131,13 +131,17 @@ function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temper
         entry === nothing && return shared
         allowed = (:strategy, :temperature, :top_k, :top_p, :min_p, :repetition_penalty,
                    :presence_penalty, :frequency_penalty, :repetition_window, :penalize_prompt,
-                   :top_logprobs, :allowed_token_ids, :logit_bias)
+                   :top_logprobs, :allowed_token_ids, :allowed_token_sequences, :logit_bias)
         entry isa NamedTuple && all(k -> k in allowed, keys(entry)) || throw(ArgumentError(
             "sampling_by_request[$b] must be nothing or a named tuple with keys in $allowed"))
         # Reuse the owned snapshot when only unrelated settings change.
-        token_policy = if haskey(entry, :allowed_token_ids) || haskey(entry, :logit_bias)
-            _hf_token_policy(vocab_size;
+        token_policy = if haskey(entry, :allowed_token_ids) ||
+                          haskey(entry, :allowed_token_sequences) || haskey(entry, :logit_bias)
+            inherited = haskey(entry, :allowed_token_sequences) ? nothing :
+                shared_tokens.allowed_token_sequences
+            _hf_token_policy(vocab_size, inherited;
                 allowed_token_ids=get(entry, :allowed_token_ids, shared_tokens.allowed_token_ids),
+                allowed_token_sequences=get(entry, :allowed_token_sequences, nothing),
                 logit_bias=get(entry, :logit_bias, shared_tokens.logit_bias))
         else
             shared_tokens
@@ -164,7 +168,7 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
     pad_token_id, stop_token_ids, cache, static_capacity, strategy, temperature, top_k,
     top_p, sample_uniforms, capture_distribution;
     min_p, repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
-    penalize_prompt, top_logprobs, allowed_token_ids, logit_bias,
+    penalize_prompt, top_logprobs, allowed_token_ids, allowed_token_sequences, logit_bias,
     stop_token_ids_by_request=nothing, sampling_by_request=nothing, on_token=nothing)
     on_token === nothing || applicable(on_token, 1, 1) || throw(ArgumentError(
         "on_token must accept two integers: column and token_id"))
@@ -194,13 +198,15 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
     policies = _qwen3_vl_batch_policies(spec.vocab_size, batch, sampling_by_request;
         strategy, temperature, top_k, top_p, min_p, repetition_penalty, presence_penalty,
         frequency_penalty, repetition_window, penalize_prompt, top_logprobs,
-        allowed_token_ids, logit_bias)
+        allowed_token_ids, allowed_token_sequences, logit_bias)
+    # Columns may share a candidate trie but advance along different paths.
+    cursors = [_hf_sequence_cursor(policies[b].token_policy, budgets[b], stops[b]) for b in 1:batch]
     has_sampling = any(p -> p.strategy === :sample, policies)
     uniforms = _qwen3_vl_generation_draws(requested,
         sample_uniforms === nothing ? nothing : vec(sample_uniforms),
         capture_distribution, has_sampling)
     draws = uniforms === nothing ? nothing : reshape(uniforms, requested, batch)
-    return (; requested, budgets, limit, pad, stops, cache, capacity, policies,
+    return (; requested, budgets, limit, pad, stops, cache, capacity, policies, cursors,
             has_sampling, draws, capture_distribution, on_token)
 end
 
@@ -229,7 +235,7 @@ end
         strategy=:greedy, temperature=nothing, top_k=nothing, top_p=nothing, min_p=nothing,
         repetition_penalty=1, presence_penalty=0, frequency_penalty=0,
         repetition_window=nothing, penalize_prompt=true,
-        allowed_token_ids=nothing, logit_bias=nothing,
+        allowed_token_ids=nothing, allowed_token_sequences=nothing, logit_bias=nothing,
         sampling_by_request=nothing, rng=default_rng(), sample_uniforms=nothing,
         capture_distribution=false, on_token=nothing)
 
@@ -259,10 +265,11 @@ for one column, pass `(; repetition_penalty=1, presence_penalty=0,
 frequency_penalty=0)`. The three penalties share that column's history,
 excluding batch padding.
 
-Both strategies inherit `allowed_token_ids` and `logit_bias` independently.
-For example, `(; strategy=:greedy, logit_bias=nothing)` keeps the shared
-allowlist and disables the bias. All controls use one-based vocabulary IDs
-as in [`generate_hf_qwen3_vl_tokens`](@ref).
+Both strategies inherit `allowed_token_ids`, `allowed_token_sequences` and
+`logit_bias` independently. Each column follows its own sequence and may
+finish early with `:sequence`. To replace shared sequences with an ID list
+for one column, use `(; allowed_token_sequences=nothing, allowed_token_ids=[2, 5])`.
+All controls use one-based IDs as in [`generate_hf_qwen3_vl_tokens`](@ref).
 Only sampled columns record a distribution when `capture_distribution=true`.
 Both strategies accept `top_logprobs` as in [`generate_hf_text`](@ref). An explicit
 `(; top_logprobs=nothing)` disables the shared setting for one column.
@@ -286,7 +293,7 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
     strategy::Symbol=:greedy, temperature=nothing, top_k=nothing, top_p=nothing, min_p=nothing,
     repetition_penalty=1f0, presence_penalty=0f0, frequency_penalty=0f0,
     repetition_window=nothing, penalize_prompt=true,
-    allowed_token_ids=nothing, logit_bias=nothing,
+    allowed_token_ids=nothing, allowed_token_sequences=nothing, logit_bias=nothing,
     sampling_by_request=nothing, on_token=nothing,
     rng::AbstractRNG=default_rng(), sample_uniforms=nothing, capture_distribution::Bool=false)
     isempty(requests) && throw(ArgumentError("batch must contain at least one request"))
@@ -296,13 +303,13 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
         temperature, top_k, top_p, sample_uniforms, capture_distribution;
         min_p, stop_token_ids_by_request, sampling_by_request, on_token,
         repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
-        penalize_prompt, top_logprobs, allowed_token_ids, logit_bias)
+        penalize_prompt, top_logprobs, allowed_token_ids, allowed_token_sequences, logit_bias)
     return _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
 end
 
 function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
                              merged_features=nothing, stream=nothing)
-    (; requested, budgets, pad, stops, cache, capacity, policies,
+    (; requested, budgets, pad, stops, cache, capacity, policies, cursors,
        has_sampling, draws, capture_distribution, on_token) = options
     spec = parameters.spec
     prompts = Matrix{Int}[]
@@ -396,24 +403,25 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
             end
             active[b] || continue
             sampling = policies[b]
+            token_policy = _hf_step_policy(sampling.token_policy, cursors[b])
             column = view(logits, :, :, b:b)
             token, trace = if sampling.strategy === :greedy
                 _hf_greedy_choice(column, identity, capture_logits;
                     repetition=histories[b], top_logprobs=sampling.top_logprobs,
-                    token_policy=sampling.token_policy)
+                    token_policy)
             else
                 _hf_sample_choice(column, identity, rng;
                     temperature=sampling.temperature, top_k=sampling.top_k,
                     top_p=sampling.top_p, min_p=sampling.min_p, sample_uniform=uniform,
                     repetition=histories[b], top_logprobs=sampling.top_logprobs,
-                    token_policy=sampling.token_policy, workspace,
+                    token_policy, workspace,
                     capture_logits, capture_distribution)
             end
             push!(generated[b], token)
             push!(traces[b], merge((; step), trace))
             next_tokens[1, b] = token
             reason = _qwen3_vl_token_stop_reason(token, stops[b], on_token, static,
-                                                  stream, step == budgets[b], b)
+                                                  stream, step == budgets[b], cursors[b], b)
             if reason !== nothing
                 active[b] = false
                 reasons[b] = reason

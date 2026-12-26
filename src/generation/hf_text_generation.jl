@@ -271,6 +271,14 @@ an excluded ID. Sampling normalizes over retained candidates and draws in
 vocabulary order. Raw logits and model log probabilities continue to refer
 to the full vocabulary.
 
+Use `allowed_token_sequences=[[a, b], [a, c, d]]` instead of `allowed_token_ids`
+to select an entire label. At each step the model chooses only among valid
+next IDs after the generated prefix. Finishing a label returns `:sequence`.
+EOS, stop strings and callbacks retain priority and may interrupt a label.
+Duplicate paths count once. No label may be a proper prefix of another,
+and stop IDs are only allowed at the end. A positive token budget must fit
+the longest label. Bias and sampling filters still apply at each branch.
+
 Set `top_logprobs=N` (0 through the vocabulary size) to add `model_logprob`
 for the chosen token and `top_logprobs` for the N highest-scoring tokens to
 each trace step. These are natural log probabilities over the original model
@@ -294,6 +302,7 @@ function generate_hf_text(
     repetition_window=nothing,
     penalize_prompt=true,
     allowed_token_ids=nothing,
+    allowed_token_sequences=nothing,
     logit_bias=nothing,
     top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
@@ -358,7 +367,8 @@ function generate_hf_text(
     stream = _qwen3_text_stream(tokenizer, on_text; stop_strings, errors=decode_errors, skip_special_tokens)
     policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
         presence_penalty, frequency_penalty)
-    token_policy = _hf_token_policy(model.vocab_size; allowed_token_ids, logit_bias)
+    controls = _hf_token_policy(model.vocab_size; allowed_token_ids, allowed_token_sequences, logit_bias)
+    cursor = _hf_sequence_cursor(controls, max_new_tokens, stops)
     top_logprobs = _hf_logprob_count(top_logprobs, model.vocab_size)
 
     generated = copy(prompt_ids)
@@ -416,6 +426,7 @@ function generate_hf_text(
             input = device(reshape(generated, length(generated), 1))
             logits, state = model(input, bundle.parameters, state)
         end
+        token_policy = _hf_step_policy(controls, cursor)
         token_id, token_trace = if resolved_strategy === :greedy
             _hf_greedy_choice(logits, host, capture_logits; repetition, token_policy, top_logprobs)
         else
@@ -437,7 +448,7 @@ function generate_hf_text(
         push!(new_ids, token_id)
         push!(trace, merge((; step), token_trace))
         stop_reason = _qwen3_session_notify!(on_token, stream, token_id, stops,
-                                              step == max_new_tokens)
+                                              step == max_new_tokens, cursor)
         stop_reason === :length || break
         if step < max_new_tokens && cache !== :full
             logits, cache_state, state = decode_step(

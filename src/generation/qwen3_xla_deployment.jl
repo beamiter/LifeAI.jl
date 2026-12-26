@@ -1127,8 +1127,9 @@ Only `:sample` sessions return logits to the host and support
 `repetition_penalty`, `presence_penalty` and `frequency_penalty`.
 The history excludes XLA padding and accepts
 `repetition_window` and `penalize_prompt` as in [`generate_hf_text`](@ref).
-In this mode, `allowed_token_ids` and `logit_bias` accept one-based token
-IDs as in [`generate_hf_text`](@ref). Setting `top_logprobs` also returns a
+In this mode, `allowed_token_ids` or `allowed_token_sequences` can restrict
+the output, with optional `logit_bias` as in [`generate_hf_text`](@ref).
+A complete sequence stops with `:sequence`. Setting `top_logprobs` also returns a
 per-step `trace` with raw model log probabilities over the full vocabulary.
 Device-only strategies reject these options.
 """
@@ -1146,6 +1147,7 @@ function generate_hf_qwen3_bf16_xla!(
     repetition_window=nothing,
     penalize_prompt=true,
     allowed_token_ids=nothing,
+    allowed_token_sequences=nothing,
     logit_bias=nothing,
     top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
@@ -1164,9 +1166,10 @@ function generate_hf_qwen3_bf16_xla!(
         presence_penalty, frequency_penalty)
     session.strategy === :sample || !_hf_repetition_enabled(policy) || throw(ArgumentError(
         "token history penalties require an XLA session compiled with strategy=:sample"))
-    token_policy = _hf_token_policy(session.model.vocab_size; allowed_token_ids, logit_bias)
+    token_policy = _hf_token_policy(session.model.vocab_size;
+        allowed_token_ids, allowed_token_sequences, logit_bias)
     session.strategy === :sample || !_hf_token_controls_enabled(token_policy) || throw(ArgumentError(
-        "allowed_token_ids and logit_bias require an XLA session compiled with strategy=:sample"))
+        "allowed_token_ids, allowed_token_sequences and logit_bias require an XLA session compiled with strategy=:sample"))
     top_logprobs = _hf_logprob_count(top_logprobs, session.model.vocab_size)
     session.strategy === :sample || top_logprobs === nothing || throw(ArgumentError(
         "top_logprobs requires an XLA session compiled with strategy=:sample"))
@@ -1198,6 +1201,7 @@ function generate_hf_qwen3_bf16_xla!(
         raw_stop_token_ids,
         session.model.vocab_size,
     )
+    cursor = _hf_sequence_cursor(token_policy, plan.max_new_tokens, stops)
 
     resolved_temperature = temperature === nothing ?
         session.generation_config.temperature : temperature
@@ -1318,7 +1322,7 @@ function generate_hf_qwen3_bf16_xla!(
             top_p=resolved_top_p,
             min_p,
             repetition,
-            token_policy,
+            token_policy=_hf_step_policy(token_policy, cursor),
             top_logprobs,
             workspace,
             sample_uniform=uniforms === nothing ? nothing : uniforms[step],
@@ -1335,7 +1339,7 @@ function generate_hf_qwen3_bf16_xla!(
 
     generated_ids = Int[first_output]
     stop_reason = _qwen3_session_notify!(on_token, stream, first_output, stops,
-                                          plan.max_new_tokens == 1)
+                                          plan.max_new_tokens == 1, cursor)
 
     decode_started = time_ns()
     while length(generated_ids) < plan.max_new_tokens && stop_reason === :length
@@ -1378,7 +1382,7 @@ function generate_hf_qwen3_bf16_xla!(
         end
         push!(generated_ids, next_token)
         stop_reason = _qwen3_session_notify!(on_token, stream, next_token, stops,
-                                              step == plan.max_new_tokens)
+                                              step == plan.max_new_tokens, cursor)
     end
     decode_seconds = (time_ns() - decode_started) / 1.0e9
     expected_position =

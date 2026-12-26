@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[Qwen3 多词元候选](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter198_qwen3_token_sequences.md)支持用 `allowed_token_sequences` 指定完整答案，例如多个城市名或固定格式的分类结果。视觉批量聊天可逐列配置。[真实权重示例](examples/qwen3_token_sequences.jl)从三个 JSON 对象中选择一个，逐步检查分支概率并解析最终输出。
+
 [Qwen3 词元控制](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter197_qwen3_token_controls.md)支持用 `allowed_token_ids` 限定输出范围，用 `logit_bias` 调整指定词元的分数。文本和视觉生成均可使用，批量聊天支持逐列覆盖。[三选一示例](examples/qwen3_token_controls.jl)用真实权重复算候选概率。[CPU 基准](benchmarks/sampling_workspace.jl)可对照前后版本的 top-p 分配量与耗时。
 
 [Qwen3 频次与出现惩罚](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter196_qwen3_penalties.md)支持用 `presence_penalty` 调低已出现词元的分数，用 `frequency_penalty` 对重复次数更多的词元加大调整。文本和视觉生成可共用历史窗口规则，批量聊天支持逐列设置。CPU 采样复用请求内的分数与概率缓冲区。[真实权重对照](examples/qwen3_min_p.jl) · [分配量基准](benchmarks/sampling_workspace.jl)

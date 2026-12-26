@@ -1102,9 +1102,70 @@ end
         @test_throws ArgumentError generate_hf_text(bundle, "hi"; decode_errors=:unknown,
             max_new_tokens=1, on_token=id -> error("unexpected token"))
 
-        # Tie every logit so the four draws spell a three-byte character
-        # followed by a token that must not be generated after :stop.
+        # Tie every logit so explicit draws choose predictable vocabulary IDs.
         fill!(parameters.token_embedding.weight, 0)
+        @testset "prefix-constrained labels with shared branches" begin
+            # Zero logits make each choice uniform over outgoing IDs. The
+            # repeated path must not give its first branch extra weight.
+            path(s) = encode(tokenizer, s; add_special_tokens=false)
+            paths = path.(["adz", "ab", "ace", "ab", "xy"])
+            a, b, c, d, e = path("abcde")
+            x, y = path("xy")
+            eos = first(tokenizer.eos_ids)
+            budget = 5
+            for mode in (:full, :dynamic, :static)
+                mutable_paths = deepcopy(paths)
+                pieces = String[]
+                seen = Int[]
+                function change_inputs(id)
+                    push!(seen, id)
+                    foreach(empty!, mutable_paths)
+                    empty!(mutable_paths)
+                end
+                output = generate_hf_text(bundle, "hi"; cache=mode, strategy=:sample,
+                    temperature=1, top_k=10, top_p=1, sample_uniforms=[0.1, 0.5, 0.2, 0.2, 0.2],
+                    max_new_tokens=budget, allowed_token_sequences=mutable_paths,
+                    capture_distribution=true, top_logprobs=1, on_token=change_inputs,
+                    on_text=s -> push!(pieces, s), stop_strings="ce!")
+                @test output.generated_ids == seen == [a, c, e]
+                @test output.stop_reason === :sequence
+                @test output.completion == join(pieces) == "ace"
+                @test [t.distribution.token_ids for t in output.trace] == [[a, x], [b, c, d], [e]]
+                @test [t.sampled_probability for t in output.trace] ≈ [1/2, 1/3, 1]
+                @test all(t -> t.model_logprob ≈ -log(vocab_size(tokenizer)), output.trace)
+                @test all(t -> only(t.top_logprobs).token_id == 1, output.trace)
+                greedy = generate_hf_text(bundle, "hi"; cache=mode, strategy=:greedy,
+                    max_new_tokens=3, allowed_token_sequences=paths, logit_bias=Dict(d => 1))
+                @test greedy.completion == "adz"
+                @test greedy.stop_reason === :sequence
+                shorter = generate_hf_text(bundle, "hi"; cache=mode, strategy=:greedy,
+                    max_new_tokens=budget, allowed_token_sequences=paths, logit_bias=Dict(x => 2))
+                @test shorter.generated_ids == [x, y]
+                @test shorter.stop_reason === :sequence
+            end
+            force(ids; kw...) = generate_hf_text(bundle, "hi"; max_new_tokens=budget,
+                allowed_token_sequences=(ids,), strategy=:greedy, kw...)
+            @test force((a, eos)).stop_reason === :eos
+            @test force((a, b); on_text=s -> s == "b" ? :stop : nothing).stop_reason === :callback
+            stopped = force((a, b); stop_strings="b")
+            @test stopped.stop_reason === :stop_string
+            @test stopped.completion == "a"
+            @test stopped.generated_ids == [a, b]
+            @test force((a, b, c); on_text=s -> :stop).generated_ids == [a]
+            @test force(path("你!"); decode_errors=:strict).completion == "你!"
+            @test force((x,); max_new_tokens=0).stop_reason === :length
+            @test_throws ArgumentError force((a, eos, c))
+            @test_throws ArgumentError force((a, b); max_new_tokens=1)
+            @test_throws ArgumentError force((a,); allowed_token_ids=[a])
+            rng = Xoshiro(198)
+            for bad in ([], (), [a, b], [[a], [a, b]], [[a, b], [a]], [Int[]],
+                        [(true,)], [(1.0,)], [[0]], [[model.vocab_size + 1]], [(big(2)^88,)])
+                @test_throws ArgumentError generate_hf_text(bundle, "hi"; rng,
+                    max_new_tokens=0, allowed_token_sequences=bad, strategy=:sample)
+            end
+            @test rand(rng) == rand(Xoshiro(198))
+        end
+
         ids = encode(tokenizer, "你!"; add_special_tokens=false)
         uniforms = (ids .- 0.5) ./ vocab_size(tokenizer)
         for mode in (:full, :dynamic, :static)

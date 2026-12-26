@@ -191,3 +191,11 @@ function _qwen3_session_notify!(on_token, stream, token, stops, at_limit)
     reason = _qwen3_emit_text!(stream, token, eos || at_limit)
     return eos ? :eos : something(reason, :length)
 end
+
+# Flush pending UTF-8 and stop-string prefixes at the end of a sequence.
+# EOS, matched delimiters and callback stops retain their existing priority.
+function _qwen3_session_notify!(on_token, stream, token, stops, at_limit, cursor)
+    finished = _hf_advance_sequence!(cursor, token)
+    reason = _qwen3_session_notify!(on_token, stream, token, stops, at_limit || finished)
+    return finished && reason === :length ? :sequence : reason
+end

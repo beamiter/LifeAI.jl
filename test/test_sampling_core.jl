@@ -193,10 +193,13 @@ end
         (randn(rng, Float32, 32_768), 0.8f0, 40),
         (repeat(Float32[-0.0, 0, -1, 0], 512), 1f0, 15),
         (repeat(Float32[10, 10, 9, 8], 512), 1f-38, 16),
+        # Sparse top-k compacts multiple candidate blocks before top-p.
+        (randn(rng, Float32, 65_536), 0.8f0, 256),
+        (repeat(Float32[-0.0, 0, -1, 0], 16_384), 1f0, 256),
         # Off-centre peaks, including a tie across the cutoff.
         (vcat(Float32.(1:4000), zeros(Float32, 96)), 32f0, 16),
         (Float32[8 - abs(i - 2901) for i in 1:4096], 1f0, 16),
-        # A flat first half hides the peak and exhausts the insertion budget.
+        # A flat first half hides the peak and exhausts the candidate budget.
         (vcat(zeros(Float32, 2250), Float32.(1:1750), zeros(Float32, 96)), 32f0, 16),
     )
         original = copy(logits)
@@ -220,6 +223,19 @@ end
             @test isequal(reuse, (actual, probs))
         end
         @test isequal(logits, original)
+    end
+end
+
+@testset "sparse nucleus reuses scratch at vocabulary scale" begin
+    logits = randn(Xoshiro(505), Float32, 151_936)
+    workspace = _SamplingWorkspace()
+    draw(k) = _sampling_distribution(logits; temperature=0.8f0, top_k=k,
+        top_p=0.9f0, min_p=0.1f0, workspace)
+    for k in (40, 256)
+        scores, probs = draw(k)
+        @test count(isfinite, scores) <= k
+        @test probs == softmax(scores)
+        @test (@allocated draw(k)) < 16_384
     end
 end
 

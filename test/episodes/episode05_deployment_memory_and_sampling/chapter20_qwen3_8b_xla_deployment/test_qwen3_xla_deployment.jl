@@ -1121,6 +1121,9 @@ end
         strategy=:sample,
     )
     invalid_sampling_options = (
+        (; allowed_token_sequences=[[2, 3]]),
+        (; allowed_token_sequences=[[2]], allowed_token_ids=[2]),
+        (; allowed_token_sequences=[[17]]),
         (; allowed_token_ids=(1, 17)),
         (; logit_bias=Dict(2 => -101)),
         (; presence_penalty=Inf),
@@ -1357,6 +1360,27 @@ end
     end
     # ID 2 wins with 4 / 2 + 1.25, but would lose if the bias came first.
     @test run(; repetition_penalty=2, logit_bias=Dict(2 => 1.25)).generated_ids == [2, 2, 2]
+    sequences = [[66, 67], [66, 68, 69]]
+    long = run(; allowed_token_sequences=sequences, logit_bias=Dict(68 => 2),
+        top_logprobs=1)
+    @test long.generated_ids == [66, 68, 69] && long.stop_reason === :sequence
+    @test session.position == long.window_plan.prompt_bucket_tokens + 2
+    @test all(t -> only(t.top_logprobs).token_id == 2, long.trace)
+    fragments = String[]
+    short = run(; allowed_token_sequences=sequences, logit_bias=Dict(67 => 2),
+        on_token=_ -> fill!(first(sequences), 1), stop_strings="ABC",
+        on_text=piece -> push!(fragments, piece))
+    @test short.generated_ids == [66, 67] && short.stop_reason === :sequence
+    @test join(fragments) == short.completion == "AB"
+    @test session.position == short.window_plan.prompt_bucket_tokens + 1
+    single = run(; allowed_token_sequences=[[66]])
+    @test single.generated_ids == [66] && single.stop_reason === :sequence
+    @test session.position == single.window_plan.prompt_bucket_tokens
+    @test run(; allowed_token_sequences=[[66]], stop_token_ids=[66]).stop_reason === :eos
+    @test run(; allowed_token_sequences=[[66]], on_text=_ -> :stop).stop_reason === :callback
+    @test run(; allowed_token_sequences=[[66]], stop_strings="A").stop_reason === :stop_string
+    @test_throws ArgumentError run(; allowed_token_sequences=[[66, 67]], stop_token_ids=[66])
+    @test session.position == single.window_plan.prompt_bucket_tokens
     @test !hasproperty(run(), :trace)
     # A zero draw selects the lowest eligible ID. Token 1 has only exp(-1)
     # times the mass of token 2, so min_p=0.5 removes it on every step.
@@ -1380,6 +1404,8 @@ end
     @test logits[1:3] == Float32[3, 4, 2.25]
     for strategy in (:greedy, :device_sample)
         other = _qwen3_xla_session_double(forward, forward; strategy)
+        @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
+            max_new_tokens=1, allowed_token_sequences=[[2]])
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
             max_new_tokens=1, allowed_token_ids=[1])
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];

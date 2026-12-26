@@ -64,12 +64,12 @@ end
 function _sampling_top_k_cutoff!(scores, scratch, k)
     k == 1 && return maximum(scores), 1
 
-    # For a small shortlist, maintain just k sorted values in the eventual
-    # probability buffer. Budget O(n) moves even on adversarial score orders.
+    # In the sparse regime, compact batches of challengers in the existing
+    # probability buffer. Limit accepted challengers on adversarial inputs.
     n = length(scores)
-    budget = n ÷ k
-    # Use insertion only if we can afford at least eight updates per slot.
-    if scores isa Vector && scratch isa Vector && budget >= 8k
+    budget = n ÷ min(16, k)
+    # Only batch when the budget allows several 4k buffers of candidates.
+    if scores isa Vector && scratch isa Vector && budget >= 16k
         top = view(scratch, 1:k)
         # For scores rising to a peak then falling, move a k-wide window
         # toward the larger endpoint. Other inputs can yield any window.
@@ -83,29 +83,33 @@ function _sampling_top_k_cutoff!(scores, scratch, k)
             end
         end
         # Any k scores give a lower bound on the kth largest. Raising the
-        # tail seeds to that bound skips low insertions without changing
+        # tail seeds to that bound skips low candidates without changing
         # the cutoff or the count strictly above it. Resolve ties on scores.
         bound = minimum(view(scores, lo:(lo + k - 1)))
         @inbounds for j in 1:k
             top[j] = max(bound, scores[n - k + j])
         end
-        sort!(top; lt=(>), alg=Base.Sort.InsertionSort)
+        threshold = minimum(top)
+        used = k
         pending = 0
         @inbounds for i in 1:(n - k)
             value = scores[i]
-            value > top[k] || continue
+            value > threshold || continue
             budget -= 1
             if budget == 0
                 pending = i
                 break
             end
-            pos = k
-            while pos > 1 && value > top[pos - 1]
-                top[pos] = top[pos - 1]
-                pos -= 1
+            used += 1
+            scratch[used] = value
+            if used == 4k
+                # Request the entire retained prefix, not just its kth element.
+                sort!(view(scratch, 1:used); alg=PartialQuickSort(1:k), lt=(>))
+                threshold = scratch[k]
+                used = k
             end
-            top[pos] = value
         end
+        sort!(view(scratch, 1:used); alg=PartialQuickSort(1:k), lt=(>))
         pending == 0 && return top[k], count(==(top[k]), top)
         # The shortlist already represents the scanned prefix and tail.
         # Only the unprocessed middle can still displace its entries.
@@ -153,6 +157,23 @@ end
 
 _SamplingWorkspace() = _SamplingWorkspace(Float32[], Float32[], Int32[], Float32[], Float32[])
 
+# Match NNlib's host softmax with dims=1: compute exponentials only on
+# candidates but keep zeros at all other positions for the full-length sum!.
+# The one-element reduction buffer is disjoint from both input and output.
+function _sampling_sparse_softmax!(probabilities, values, ids, mass)
+    peak = maximum(values)
+    fill!(probabilities, 0)
+    @inbounds for i in eachindex(values)
+        isfinite(values[i]) || continue
+        probabilities[ids[i]] = @fastmath exp(values[i] - peak)
+    end
+    total = only(sum!(mass, probabilities))
+    @inbounds for i in ids
+        probabilities[i] /= total
+    end
+    return
+end
+
 function _sampling_nucleus!(values, ranked, probabilities, cumulative, p, min_p)
     # Only the ordered scores affect the nucleus boundary. Equal scores can
     # trade places in this copy because IDs are resolved on the original values.
@@ -160,6 +181,8 @@ function _sampling_nucleus!(values, ranked, probabilities, cumulative, p, min_p)
     k = length(ranked)
     if k == length(probabilities)
         softmax!(probabilities, ranked)
+    elseif probabilities isa Vector && 8k <= length(probabilities)
+        _sampling_sparse_softmax!(probabilities, ranked, 1:k, view(cumulative, 1:1))
     else
         # Preserve the full zero-mass tail. Shorter softmax and cumsum
         # reductions can move a Float32 cutoff by a token.
@@ -192,16 +215,22 @@ function _sampling_top_p!(scores, probabilities, k::Int, p::Float32, min_p, work
     scratch = workspace === nothing ? similar(scores, k) : resize!(workspace.scratch, k)
     if k == length(scores)
         # The original scores are already in vocabulary order. No IDs needed.
-        return _sampling_nucleus!(scores, ranked, probabilities, scratch, p, min_p)
+        _sampling_nucleus!(scores, ranked, probabilities, scratch, p, min_p)
+        softmax!(probabilities, scores)
+        return
     end
-    # Keep just k IDs and values so the full score buffer can hold the CDF.
+    # Gather the top-k scores directly in vocabulary order, including only
+    # the required number of ties. This frees the score buffer for the CDF.
     ids = workspace === nothing ? Vector{Int}(undef, k) : resize!(workspace.ids, k)
+    threshold, remaining = _sampling_top_k_cutoff!(scores, probabilities, k)
     count = 0
     for i in eachindex(scores)
-        if isfinite(scores[i])
+        score = scores[i]
+        if score > threshold || (score == threshold && remaining > 0)
+            remaining -= (score == threshold)
             count += 1
             ids[count] = i
-            scratch[count] = scores[i]
+            scratch[count] = score
         end
     end
     @assert count == k
@@ -209,6 +238,11 @@ function _sampling_top_p!(scores, probabilities, k::Int, p::Float32, min_p, work
     fill!(scores, -Inf)
     for i in eachindex(ids)
         scores[ids[i]] = scratch[i]
+    end
+    if probabilities isa Vector && 8k <= length(probabilities)
+        _sampling_sparse_softmax!(probabilities, scratch, ids, view(ranked, 1:1))
+    else
+        softmax!(probabilities, scores)
     end
     return
 end
@@ -306,7 +340,6 @@ function _sampling_distribution(
         top_k > 0 || throw(ArgumentError("`top_k` must be positive"))
         top_k <= typemax(Int) || throw(ArgumentError("`top_k` is too large"))
         k = min(Int(top_k), length(scores))
-        _sampling_top_k!(scores, probabilities, k)
     end
 
     resolved_top_p = 1f0
@@ -324,6 +357,7 @@ function _sampling_distribution(
     end
 
     if k == 1
+        _sampling_top_k!(scores, probabilities, k)
         # A singleton has unit mass even on the Float64 temperature fallback.
         fill!(probabilities, 0)
         probabilities[findfirst(isfinite, scores)] = 1
@@ -333,10 +367,13 @@ function _sampling_distribution(
     # reach one before small positive tail masses.
     if resolved_top_p < 1f0
         _sampling_top_p!(scores, probabilities, k, resolved_top_p, min_p, workspace)
-    elseif min_p !== nothing && min_p > 0
-        _sampling_min_p!(scores, min_p)
+    else
+        _sampling_top_k!(scores, probabilities, k)
+        if min_p !== nothing && min_p > 0
+            _sampling_min_p!(scores, min_p)
+        end
+        softmax!(probabilities, scores)
     end
-    softmax!(probabilities, scores)
     total = sum(Float64, probabilities)
     isfinite(total) && total > 0 || throw(ArgumentError(
         "sampling filters removed every candidate token",
