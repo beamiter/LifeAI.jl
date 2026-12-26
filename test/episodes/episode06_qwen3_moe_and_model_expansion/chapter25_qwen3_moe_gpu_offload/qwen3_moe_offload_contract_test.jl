@@ -753,6 +753,110 @@ end
     @test reset_hf_qwen3_moe_offload_session!(session).position == 0
 end
 
+@testset "Qwen3 MoE offloaded continuation scores and expert traffic" begin
+    score = LifeAI.score_hf_qwen3_moe_offload!
+    session = load_hf_qwen3_moe_offload_session(
+        QWEN3_MOE_TINY_OFFLOAD_FIXTURE;
+        context_tokens=5,
+        prefill_chunk_tokens=1,
+        grouped_experts=false,
+        expert_cache_budget_bytes=8 * 144,
+        expert_gc_interval_layers=0,
+    )
+    prompt = Int32[2, 3]
+    paths = [[4, 6, 7, 8], [5, 6, 7], [4, 6], [4, 7, 8], [4, 6, 7, 8], [5, 6, 8]]
+
+    # Force each path from a fresh prompt and normalize the full vocabulary.
+    expected = map(paths) do path
+        step = prefill_hf_qwen3_moe_offload!(session, prompt)
+        scores = Float64[]
+        for (i, id) in enumerate(path)
+            values = Float64.(LifeAI._sampling_float32(vec(step.logits)))
+            values .-= maximum(values)
+            push!(scores, values[id] - log(sum(exp, values)))
+            i == length(path) || (step = decode_hf_qwen3_moe_offload!(session, id))
+        end
+        scores
+    end
+    prefill_hf_qwen3_moe_offload!(session, prompt)
+    next_step = decode_hf_qwen3_moe_offload!(session, 9)
+    clear_hf_qwen3_moe_expert_cache!(session)
+    for layer in session.caches
+        fill!(layer.keys, BFloat16(NaN))
+        fill!(layer.values, BFloat16(NaN))
+    end
+    scored = score(session, prompt, paths)
+    @test scored.prompt_ids == prompt && scored.ranking === :sum
+    @test scored.best_index == argmax(sum.(expected))
+    @test scored.decode_steps == 6
+    @test length(scored.results) == length(paths)
+    for (result, path, scores) in zip(scored.results, paths, expected)
+        @test result.token_ids == path
+        @test result.token_logprobs ≈ scores
+        @test result.logprob ≈ sum(scores)
+        @test result.mean_logprob ≈ sum(scores) / length(scores)
+    end
+    # The two prompt tokens route through all eight layer/expert pairs.
+    # Every distinct prefix then hits two experts per layer.
+    cold = qwen3_moe_expert_cache_stats(session)
+    @test cold.entries == cold.misses == 8
+    @test cold.bytes_read == cold.bytes_uploaded == 8 * 144
+    @test cold.hits == 4 * scored.decode_steps
+    @test session.position == length(prompt)
+    resumed = decode_hf_qwen3_moe_offload!(session, 9)
+    @test resumed.logits == next_step.logits
+    @test resumed.active_experts == next_step.active_experts
+    @test resumed.expert_cache.hits == cold.hits + 4
+    averaged = score(session, prompt, paths; ranking=:mean)
+    @test averaged.results == scored.results
+    @test averaged.ranking === :mean
+    @test averaged.best_index == argmax([r.mean_logprob for r in scored.results])
+    warm = qwen3_moe_expert_cache_stats(session)
+    @test warm.hits == cold.hits + cold.misses
+    @test warm.misses == warm.bytes_read == warm.bytes_uploaded == 0
+
+    full = fill(2, session.context_tokens)
+    @test score(session, full, [[1], [3]]).decode_steps == 0
+    @test session.position == session.context_tokens
+    last_used = copy(session.expert_cache_last_used)
+    for (tokens, choices, ranking) in (
+        (full, [[1, 3]], :sum), (prompt, [[1], fill(1, 5)], :mean),
+        (Int[], [[1]], :sum), (Bool[true], [[1]], :sum),
+        (prompt, [[1], [18]], :sum), (prompt, [Int[]], :mean),
+        (prompt, ["text"], :sum), (prompt, [[1]], :invalid),
+    )
+        rejected = _qwen3_offload_atomic_failure(session) do
+            score(session, tokens, choices; ranking)
+        end
+        @test rejected.failure isa ArgumentError
+        @test rejected.unchanged
+        @test session.expert_cache_last_used == last_used
+    end
+
+    # Evictions during sibling traversal must preserve both scores and routes.
+    configure_hf_qwen3_moe_expert_cache!(session; budget_bytes=4 * 144,
+        dispatch=:scattered, miss_pipeline=:overlapped, read_workers=2)
+    @test score(session, prompt, paths) == scored
+    limited = qwen3_moe_expert_cache_stats(session)
+    @test limited.evictions > 0 && limited.peak_bytes <= limited.budget_bytes
+    @test limited.hits + limited.misses == cold.hits + cold.misses
+    @test limited.host_buffer_borrows == limited.host_buffer_returns
+    @test decode_hf_qwen3_moe_offload!(session, 9).logits == next_step.logits
+
+    # Simulate a transfer failure after prefill and one successful decode.
+    to_device = session.to_device
+    session.to_device = x -> session.position == 3 ? error("transfer failed") : to_device(x)
+    failure = try
+        _qwen3_offload_captured_error(() -> score(session, prompt, [[4, 6, 7]]))
+    finally
+        session.to_device = to_device
+    end
+    @test failure isa ErrorException && failure.msg == "transfer failed"
+    @test session.position == 0
+    @test_throws ArgumentError decode_hf_qwen3_moe_offload!(session, 9)
+    @test score(session, prompt, paths) == scored
+end
+
 @testset "Qwen3 MoE real GPU offload result contract" begin
     repo_root = normpath(joinpath(@__DIR__, "..", "..", "..", ".."))
     summary_path = joinpath(

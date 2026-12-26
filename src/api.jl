@@ -155,7 +155,7 @@ export ActivationCalibration, activation_second_moment
 export calibrate_hf_qwen3_activations
 export quantized_parameter_bytes, estimate_qwen3_quantized_bytes
 export load_hf_qwen3_quantized
-export load_hf_qwen3_bundle, generate_hf_text, score_hf_continuations
+export load_hf_qwen3_bundle, generate_hf_text, score_hf_continuations, continuation_consensus
 export Qwen3DeploymentProfile, load_qwen3_deployment_profile
 export verify_qwen3_deployment_assets
 export qwen3_kv_cache_bytes
@@ -170,6 +170,7 @@ export reset_hf_qwen3_moe_offload_session!
 export clear_hf_qwen3_moe_expert_cache!, qwen3_moe_expert_cache_stats
 export configure_hf_qwen3_moe_expert_cache!
 export prefill_hf_qwen3_moe_offload!, decode_hf_qwen3_moe_offload!
+export score_hf_qwen3_moe_offload!
 export Qwen3XLAWindowPlan, plan_qwen3_xla_window
 export qwen3_xla_pad_prompt, qwen3_xla_key_positions
 export HFQwen3BF16XLASession, load_hf_qwen3_bf16_xla_session

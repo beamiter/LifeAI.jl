@@ -400,6 +400,22 @@ function _block_with_kv_cache(
     )
 end
 
+function _prefill_logits_to_keep(value, seq_len::Int)
+    keep = _strict_host_int(value, "logits_to_keep")
+    0 <= keep <= seq_len || throw(ArgumentError(
+        "logits_to_keep must be between zero and the prefill length",
+    ))
+    return keep
+end
+
+# All blocks must populate the full cache. Only the final normalization and
+# vocabulary projection are independent of the unrequested prompt positions.
+function _prefill_projection_input(hidden, keep::Int)
+    n = size(hidden, 2)
+    (keep == 0 || keep == n) && return hidden
+    return view(hidden, :, (n - keep + 1):n, :)
+end
+
 function _gpt_with_kv_cache(
     model::GPTModel,
     tokens,
@@ -407,6 +423,7 @@ function _gpt_with_kv_cache(
     st::NamedTuple,
     cache::GPTKVCache;
     start_pos::Int,
+    logits_to_keep::Int=0,
 )
     _validate_kv_cache(model, cache)
 
@@ -446,6 +463,7 @@ function _gpt_with_kv_cache(
     end
 
     st_blocks = NamedTuple{keys(st.blocks)}(Tuple(new_block_states))
+    x = _prefill_projection_input(x, logits_to_keep)
     x, st_final_norm = model.final_norm(x, ps.final_norm, st.final_norm)
     logits, st_lm_head = _project_logits(model, x, ps, st.lm_head)
 
@@ -492,9 +510,13 @@ function _dynamic_gpt_decode_kernel(model, tokens, ps, st, cache)
 end
 
 """
-    prefill(model, ps, st, prompt_tokens, cache; device=get_device(ps))
+    prefill(model, ps, st, prompt_tokens, cache; device=get_device(ps), logits_to_keep=0)
 
-Process a complete prompt and populate every layer's KV cache.
+Process a complete prompt and populate every layer's dynamic or static KV cache.
+For a prompt of length `N`, return logits at all positions by default. Set
+`logits_to_keep=k` with `1 <= k <= N` to normalize and project only the last
+`k` positions, returning logits of shape `(vocab_size, k, batch_size)`.
+The cache always advances by `N` positions.
 
 Returns `(logits, updated_cache, updated_state)`. `cache` must be empty; later
 single-token updates should use `decode_step`.
@@ -506,6 +528,7 @@ function prefill(
     prompt_tokens,
     cache::GPTKVCache;
     device=get_device(ps),
+    logits_to_keep=0,
 )
     _validate_kv_cache(model, cache)
     isempty(cache) || throw(ArgumentError("`prefill` requires an empty cache"))
@@ -514,6 +537,7 @@ function prefill(
     size(tokens, 2) == cache.batch_size ||
         throw(DimensionMismatch("prompt batch size does not match cache.batch_size"))
     _validate_generation_ids(tokens, model.vocab_size)
+    keep = _prefill_logits_to_keep(logits_to_keep, size(tokens, 1))
 
     return _gpt_with_kv_cache(
         model,
@@ -522,6 +546,7 @@ function prefill(
         st,
         cache;
         start_pos=1,
+        logits_to_keep=keep,
     )
 end
 
@@ -604,6 +629,7 @@ function generate_cached(
         generated,
         cache;
         device,
+        logits_to_keep=1,
     )
     host = cpu_device()
 

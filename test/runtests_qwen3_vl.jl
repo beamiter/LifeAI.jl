@@ -343,4 +343,9 @@ end
         "chapter199_qwen3_continuation_scoring",
         "test_qwen3_continuation_scoring.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter200_qwen3_scoring_efficiency",
+        "test_qwen3_vl_static_scoring.jl",
+    ))
 end

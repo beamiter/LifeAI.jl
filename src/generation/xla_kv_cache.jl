@@ -681,6 +681,7 @@ function _static_gpt_prefill_kernel!(
     ps,
     st::NamedTuple,
     cache::StaticGPTKVCache,
+    logits_to_keep::Int=0,
 )
     seq_len, _ = size(tokens)
     x, st_token_embedding = model.token_embedding(
@@ -699,6 +700,7 @@ function _static_gpt_prefill_kernel!(
     )
     st_blocks = NamedTuple{keys(st.blocks)}(st_blocks_tuple)
 
+    x = _prefill_projection_input(x, logits_to_keep)
     x, st_final_norm = model.final_norm(x, ps.final_norm, st.final_norm)
     logits, st_lm_head = _project_logits(model, x, ps, st.lm_head)
 
@@ -775,6 +777,7 @@ function prefill(
     prompt_tokens,
     cache::StaticGPTKVCache;
     device=get_device(ps),
+    logits_to_keep=0,
 )
     position = _validate_static_kv_cache(model, cache)
     position == 0 || throw(ArgumentError("`prefill` requires an empty cache"))
@@ -785,6 +788,7 @@ function prefill(
     size(tokens, 1) <= cache.max_seq_len ||
         throw(ArgumentError("prompt exceeds cache.max_seq_len"))
     _validate_generation_ids(tokens, model.vocab_size)
+    keep = _prefill_logits_to_keep(logits_to_keep, size(tokens, 1))
 
     return _static_gpt_prefill_kernel!(
         model,
@@ -792,6 +796,7 @@ function prefill(
         ps,
         st,
         cache,
+        keep,
     )
 end
 

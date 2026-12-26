@@ -18,6 +18,10 @@ function continuation_scoring_demo(dir)
     spec = qwen3_dense_spec(:qwen3_0_6b)
     bundle = load_hf_qwen3_bundle(dir; variant=spec.variant, revision=spec.revision,
                                   max_seq_len=128)
+    return recheck_scores(bundle)
+end
+
+function recheck_scores(bundle)
     messages = [(role="user", content="法国的首都是北京、东京还是巴黎？只输出含 city 字段的 JSON 对象。")]
     prompt = apply_qwen3_chat_template(bundle.tokenizer, messages; enable_thinking=false)
     labels = [JSON3.write((; city)) for city in ("北京", "东京", "巴黎")]

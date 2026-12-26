@@ -2178,3 +2178,47 @@ function decode_hf_qwen3_moe_offload!(
         expert_cache=qwen3_moe_expert_cache_stats(session),
     )
 end
+
+"""
+    score_hf_qwen3_moe_offload!(session, prompt_tokens, candidates; ranking=:sum)
+
+Score complete continuations using one-based token IDs. The offload session
+does not load a tokenizer. Results follow [`score_hf_continuations`](@ref),
+with `ranking=:sum` for total or `ranking=:mean` for mean log probability.
+
+Prefill the prompt once and decode each distinct nonempty proper prefix once.
+Only the prompt remains active on success. Invalid arguments leave the session
+unchanged, and execution failures reset the logical position to zero.
+The expert cache stays warm across branches and requests. Inspect
+`qwen3_moe_expert_cache_stats(session)` for the traffic of the entire scoring
+request, including every branch actually visited.
+"""
+function score_hf_qwen3_moe_offload!(
+    session::HFQwen3MoEOffloadSession,
+    prompt_tokens,
+    candidates;
+    ranking=:sum,
+)
+    _qwen3_moe_validate_offload_session(session)
+    prompt_ids = _qwen3_session_token_vector(session, prompt_tokens)
+    prepared = _hf_prepare_continuations(candidates, session.model.vocab_size; ranking)
+    _hf_generation_limits(session.model, length(prompt_ids), prepared.longest)
+
+    # Only KV positions follow the depth-first traversal. Expert weights are
+    # keyed by layer and expert, and traffic accumulates across all branches.
+    function decode_prefix(id, position)
+        session.position = position
+        step = decode_hf_qwen3_moe_offload!(session, id)
+        return step.logits, step.position
+    end
+    try
+        prompt = prefill_hf_qwen3_moe_offload!(session, prompt_ids)
+        result = _hf_score_continuations(decode_prefix, prompt_ids, prepared,
+            prompt.logits, prompt.position)
+        session.position = prompt.position
+        return result
+    catch
+        session.position = 0
+        rethrow()
+    end
+end

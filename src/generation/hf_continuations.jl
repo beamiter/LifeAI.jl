@@ -119,10 +119,12 @@ their sum `logprob` and their per-token average `mean_logprob`. Rank by
 `:sum` or `:mean`, resolving ties in favor of the first candidate. These
 are full-vocabulary scores, not probabilities normalized across candidates.
 
+Only the final prompt position is projected to vocabulary logits.
 The prompt is processed once. Each distinct nonempty proper prefix is
 decoded once, counted in `decode_steps`. Duplicate candidates and candidates
 that are prefixes of others are supported. Both `:dynamic` and `:static`
-caches are local to the call.
+caches are local to the call. Use [`continuation_consensus`](@ref) to
+check whether different prompts favor the same candidate.
 """
 function score_hf_continuations(bundle, prompt, candidates;
                                 cache=:dynamic, ranking=:sum, device=get_device(bundle.parameters))
@@ -140,7 +142,7 @@ function score_hf_continuations(bundle, prompt, candidates;
         init_static_kv_cache(model; batch_size=1, dtype=eltype(parameters.token_embedding.weight),
                              device)
     end
-    logits, kv, st = prefill(model, parameters, states, prompt_ids, initial; device)
+    logits, kv, st = prefill(model, parameters, states, prompt_ids, initial; device, logits_to_keep=1)
     function advance(id, parent)
         parent_kv, parent_st = parent
         values, child_kv, child_st = decode_step(model, parameters, parent_st, id, parent_kv; device)

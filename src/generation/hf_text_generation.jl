@@ -238,6 +238,11 @@ in the completion. The delimiter and any remaining text in its last token
 are hidden from text output. IDs and trace include that token. EOS wins
 over `:stop_string`, which takes precedence over `:callback`.
 
+Dynamic and static caches keep all prompt keys and values, projecting only
+the last prompt position to vocabulary logits. As with cached decoding,
+changing the matrix shape can cause small floating-point differences
+compared to `cache=:full`.
+
 `repetition_penalty` (default 1) adjusts each distinct prior token once,
 before greedy selection or temperature and top-k/top-p sampling. Negative
 scores are multiplied by the penalty, other scores divided by it. Set
@@ -395,6 +400,7 @@ function generate_hf_text(
             generated,
             cache_state;
             device,
+            logits_to_keep=1,
         )
     elseif cache === :static
         cache_state = init_static_kv_cache(
@@ -410,6 +416,7 @@ function generate_hf_text(
             generated,
             cache_state;
             device,
+            logits_to_keep=1,
         )
     end
 

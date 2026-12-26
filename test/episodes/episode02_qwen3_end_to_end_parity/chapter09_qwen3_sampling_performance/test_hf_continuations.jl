@@ -107,3 +107,70 @@ end
     @test_throws ArgumentError LifeAI._hf_score_continuations(
         identity, [1], prep, reshape([NaN, 2.0], 2, 1, 1), nothing)
 end
+
+@testset "Prompt consensus requires an unambiguous winner for every prompt" begin
+    # Construct real scoring reports with known odds. Duplicate copies of
+    # the winner must not count as its own runner-up.
+    function report(raw; paths=[[2], [1], [2]], ranking=:sum)
+        prepared = LifeAI._hf_prepare_continuations(paths, length(raw); ranking)
+        logits = reshape(raw, :, 1, 1)
+        return LifeAI._hf_score_continuations((_, st) -> (logits, st), [1], prepared, logits, 0)
+    end
+    agree = LifeAI.continuation_consensus
+    strong, weak = report([0.0, 5.0]), report([1.5, 1.75])
+    reversed, tie = report([3.0, 2.0]), report([0.0, 0.0])
+    outcome = agree((strong, weak))
+    @test outcome.reason === :accepted
+    @test outcome.best_index == 1
+    @test outcome.winners == [1, 1]
+    @test outcome.margins ≈ [5, 0.25]
+    threshold = last(outcome.margins)
+    @test agree([strong, weak]; min_margin=threshold) == outcome
+    uncertain = agree([strong, weak]; min_margin=nextfloat(threshold))
+    @test uncertain.best_index === nothing
+    @test uncertain.reason === :low_margin
+    different = agree([strong, reversed, strong]; min_margin=10)
+    @test different.reason === :disagreement
+    @test different.best_index === nothing
+    @test different.winners == [1, 2, 1]
+    @test different.margins ≈ [5, 1, 5]
+    @test agree([strong, tie, reversed]).reason === :tie
+    @test agree([tie]).best_index === nothing
+    @test agree([tie]).margins == [0.0]
+
+    # Mean scores can prefer a longer completion with a slightly stronger
+    # individual token. The gap is then measured per token.
+    by_mean = report([0.0, 0.1]; paths=[[1], [2, 2]], ranking=:mean)
+    by_sum = report([0.0, 0.1]; paths=[[1], [2, 2]])
+    @test agree([by_mean]).best_index == 2
+    @test agree([by_mean]).margins ≈ [0.1]
+    @test agree([by_sum]).best_index == 1
+    @test_throws ArgumentError agree([by_mean, by_sum])
+    for invalid in (-1, true, NaN, Inf, "0", nothing)
+        @test_throws ArgumentError agree([strong]; min_margin=invalid)
+    end
+    for invalid in ([], strong, [nothing], [report([0.0, 1.0]; paths=[[1]])],
+                    [report([0.0, 1.0]; paths=[[1], [1]])],
+                    [strong, report([0.0, 1.0]; paths=[[1], [2]])],
+                    [strong, report([0.0, 1.0]; paths=[[1], [2], [2]])])
+        @test_throws ArgumentError agree(invalid)
+    end
+    broken = deepcopy(strong)
+    broken.results[1] = merge(broken.results[1], (; logprob=NaN))
+    @test_throws ArgumentError agree([broken])
+    broken.results[1] = merge(broken.results[1], (; logprob=-1.0))
+    @test_throws ArgumentError agree([broken])
+end
+
+@testset "Repeated alternatives cannot skew the consensus margin" begin
+    row(id, v) = (; token_ids=[id], logprob=v, mean_logprob=v)
+    for ranking in (:sum, :mean)
+        check(rows) = LifeAI.continuation_consensus([(; ranking, results=rows)])
+        @test_throws ArgumentError check([row(1, -1.0), row(2, -11.0), row(2, -1.25)])
+        @test_throws ArgumentError check([row(1, -1.0), row(2, -Inf)])
+        @test_throws ArgumentError check([row(1, -1.0), row(2, false)])
+        @test_throws ArgumentError check([row(1, -1.0), nothing])
+        @test check([row(1, typemin(Int)), row(2, 0)]).margins == [-Float64(typemin(Int))]
+        @test check([row(1, -1//7), row(1, -1//7), row(2, -2//7)]).margins ≈ [1/7]
+    end
+end
