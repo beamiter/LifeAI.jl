@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录 Chapter 46–149、151–152、157–170、190–192
+> 收录 Chapter 46–149、151–152、157–170、190–193
 
 ## 本卷主题
 
@@ -141,6 +141,7 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 121. [Chapter 190 — 同批混合贪心与采样，逐词元接收和停止](chapter190_qwen3_vl_mixed_batch.md)（CPU 真实权重验证通过）
 122. [Chapter 191 — Qwen3 流式文本与跨词元 UTF-8 解码](chapter191_qwen3_text_stream.md)（CPU 真实权重验证通过）
 123. [Chapter 192 — Qwen3 停止词与流式输出](chapter192_qwen3_stop_strings.md)（CPU 真实权重验证通过）
+124. [Chapter 193 — Qwen3 重复惩罚与逐会话历史窗口](chapter193_qwen3_repetition.md)（CPU 真实权重验证通过）
 
 ## 预期能力变化
 

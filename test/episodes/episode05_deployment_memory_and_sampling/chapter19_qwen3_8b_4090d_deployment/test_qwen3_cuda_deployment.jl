@@ -743,6 +743,14 @@ end
         @test first_run.stop_reason === :length
         @test first_run.prefill_seconds >= 0
         @test first_run.decode_seconds >= 0
+        for strategy in (:greedy, :sample)
+            penalized = generate_hf_qwen3_bf16!(session, tokens; strategy,
+                max_new_tokens=4, stop_token_ids=Int[], top_k=1, top_p=1.0,
+                repetition_penalty=1.25, repetition_window=1, penalize_prompt=false)
+            @test penalized.generated_ids[1] == first_run.generated_ids[1]
+            @test [t.penalized_count for t in penalized.trace] == [0, 1, 1, 1]
+            @test all(t -> t.repetition_penalty === 1.25f0, penalized.trace)
+        end
         generation_prefill_positions = Int[]
         generate_hf_qwen3_bf16!(
             session,
@@ -758,6 +766,9 @@ end
         @test generation_prefill_positions == [3, 5]
 
         callback_preflight_state = _qwen3_dense_session_state(session)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, repetition_window=-1)
+        @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
             session, tokens; max_new_tokens=0, stop_strings=["ok", ""])
         @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)

@@ -308,4 +308,9 @@ end
         "chapter192_qwen3_stop_strings",
         "test_qwen3_stop_strings.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter193_qwen3_repetition",
+        "test_qwen3_repetition.jl",
+    ))
 end

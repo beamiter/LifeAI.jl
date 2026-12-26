@@ -1122,6 +1122,9 @@ fragment. Returning `:stop` from `on_text` retains the current token and
 ends generation with `:callback`, unless EOS was reached on that step.
 `stop_strings` hides matched delimiters from `on_text` and `completion`
 and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
+Only `:sample` sessions return logits to the host and support a non-unit
+`repetition_penalty`. The history excludes XLA padding and accepts
+`repetition_window` and `penalize_prompt` as in [`generate_hf_text`](@ref).
 """
 function generate_hf_qwen3_bf16_xla!(
     session::HFQwen3BF16XLASession,
@@ -1130,6 +1133,9 @@ function generate_hf_qwen3_bf16_xla!(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    repetition_penalty=1f0,
+    repetition_window=nothing,
+    penalize_prompt=true,
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
     stop_strings=nothing,
@@ -1140,12 +1146,16 @@ function generate_hf_qwen3_bf16_xla!(
 )
     _qwen3_xla_validate_session(session)
     _qwen3_session_callback_preflight(on_token, "on_token")
+    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
+    session.strategy === :sample || policy.penalty == 1f0 || throw(ArgumentError(
+        "a non-unit repetition_penalty requires an XLA session compiled with strategy=:sample"))
     stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     prompt_ids = vec(_strict_host_int_array(
         prompt_tokens,
         "Qwen3 XLA prompt token",
     ))
     _validate_generation_ids(prompt_ids, session.model.vocab_size)
+    repetition = _hf_repetition_history(policy, prompt_ids)
     plan = plan_qwen3_xla_window(
         length(prompt_ids),
         max_new_tokens;
@@ -1276,6 +1286,7 @@ function generate_hf_qwen3_bf16_xla!(
             temperature=resolved_temperature,
             top_k=resolved_top_k,
             top_p=resolved_top_p,
+            repetition,
             sample_uniform=uniforms === nothing ? nothing : uniforms[1],
         )
         _qwen3_xla_generated_token(choice, session.model.vocab_size)
@@ -1332,6 +1343,7 @@ function generate_hf_qwen3_bf16_xla!(
                 temperature=resolved_temperature,
                 top_k=resolved_top_k,
                 top_p=resolved_top_p,
+                repetition,
                 sample_uniform=uniforms === nothing ? nothing : uniforms[step],
             )
             _qwen3_xla_generated_token(choice, session.model.vocab_size)

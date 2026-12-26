@@ -1131,10 +1131,11 @@ function _qwen3_session_choice(
     temperature,
     top_k,
     top_p,
+    repetition=nothing,
     sample_uniform=nothing,
 )
     return strategy === :greedy ?
-        _hf_greedy_choice(logits, host, false) :
+        _hf_greedy_choice(logits, host, false; repetition) :
         _hf_sample_choice(
             logits,
             host,
@@ -1142,6 +1143,7 @@ function _qwen3_session_choice(
             temperature,
             top_k,
             top_p,
+            repetition,
             sample_uniform,
         )
 end
@@ -1156,6 +1158,8 @@ after `on_token(token_id)` and can return `:stop` to end with `:callback`.
 An EOS token takes priority. The return value of `on_token` is ignored.
 `stop_strings` hides matched delimiters from `on_text` and `completion`
 and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
+Both strategies support `repetition_penalty`, `repetition_window` and
+`penalize_prompt`. History starts fresh for every request.
 """
 function generate_hf_qwen3_bf16!(
     session::HFQwen3BF16Session,
@@ -1165,6 +1169,9 @@ function generate_hf_qwen3_bf16!(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    repetition_penalty=1f0,
+    repetition_window=nothing,
+    penalize_prompt=true,
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
     stop_strings=nothing,
@@ -1204,6 +1211,7 @@ function generate_hf_qwen3_bf16!(
         session.model.vocab_size,
     )
 
+    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
     stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     if requested == 0
         reset_hf_qwen3_bf16_session!(session)
@@ -1227,6 +1235,7 @@ function generate_hf_qwen3_bf16!(
         "on_prefill_chunk",
     )
 
+    repetition = _hf_repetition_history(policy, prompt_ids)
     prefill_started = time_ns()
     logits = prefill_hf_qwen3_bf16!(
         session,
@@ -1244,6 +1253,7 @@ function generate_hf_qwen3_bf16!(
         temperature=resolved_temperature,
         top_k=resolved_top_k,
         top_p=resolved_top_p,
+        repetition,
     )
     prefill_seconds = (time_ns() - prefill_started) / 1.0e9
     push!(generated_ids, token_id)
@@ -1262,6 +1272,7 @@ function generate_hf_qwen3_bf16!(
                 temperature=resolved_temperature,
                 top_k=resolved_top_k,
                 top_p=resolved_top_p,
+                repetition,
             )
             push!(generated_ids, token_id)
             push!(trace, merge((; step), token_trace))

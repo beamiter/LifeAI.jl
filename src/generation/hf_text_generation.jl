@@ -36,8 +36,9 @@ function _hf_top_two(values)
     return best, runner_up
 end
 
-function _hf_greedy_choice(logits, host, capture_logits::Bool)
-    values = _hf_generation_last_logits(logits, host)
+function _hf_greedy_choice(logits, host, capture_logits::Bool; repetition=nothing)
+    raw = _hf_generation_last_logits(logits, host)
+    values = _hf_repetition_scores(raw, repetition)
     all(isfinite, values) || throw(ArgumentError(
         "`logits` contains non-finite values",
     ))
@@ -49,7 +50,7 @@ function _hf_greedy_choice(logits, host, capture_logits::Bool)
     token_id, second_id = _hf_top_two(values)
     top_logit = Float32(values[token_id])
     second_logit = Float32(values[second_id])
-    return token_id, (;
+    trace = (;
         token_id,
         hf_token_id=token_id - 1,
         top_logit,
@@ -57,8 +58,9 @@ function _hf_greedy_choice(logits, host, capture_logits::Bool)
         second_hf_token_id=second_id - 1,
         second_logit,
         margin=top_logit - second_logit,
-        logits=capture_logits ? _sampling_float32(values) : nothing,
+        logits=capture_logits ? _sampling_float32(raw) : nothing,
     )
+    return _hf_record_choice!(repetition, token_id, trace)
 end
 
 function _hf_sample_choice(
@@ -68,11 +70,13 @@ function _hf_sample_choice(
     temperature::Real,
     top_k,
     top_p,
+    repetition=nothing,
     sample_uniform=nothing,
     capture_logits::Bool=false,
     capture_distribution::Bool=false,
 )
-    values = _hf_generation_last_logits(logits, host)
+    raw = _hf_generation_last_logits(logits, host)
+    values = _hf_repetition_scores(raw, repetition)
     filtered_logits, probabilities = _sampling_distribution(
         values;
         temperature,
@@ -101,7 +105,7 @@ function _hf_sample_choice(
     end
     candidate_count = isnothing(distribution) ?
         count(isfinite, filtered_logits) : length(distribution.token_ids)
-    return token_id, (;
+    trace = (;
         token_id,
         hf_token_id=token_id - 1,
         top_logit=Float32(values[top_id]),
@@ -109,7 +113,7 @@ function _hf_sample_choice(
         second_hf_token_id=second_id - 1,
         second_logit=Float32(values[second_id]),
         margin=Float32(values[top_id] - values[second_id]),
-        logits=capture_logits ? _sampling_float32(values) : nothing,
+        logits=capture_logits ? _sampling_float32(raw) : nothing,
         sample_uniform=uniform,
         sampled_probability=probabilities[token_id],
         candidate_count,
@@ -118,6 +122,7 @@ function _hf_sample_choice(
         top_p=Float32(top_p),
         distribution,
     )
+    return _hf_record_choice!(repetition, token_id, trace)
 end
 
 function _hf_generation_limits(model::GPTModel, prompt_length::Int, max_new_tokens::Int)
@@ -155,6 +160,13 @@ Only `on_text` can return `:stop` to stop after the current token. Pass
 in the completion. The delimiter and any remaining text in its last token
 are hidden from text output. IDs and trace include that token. EOS wins
 over `:stop_string`, which takes precedence over `:callback`.
+
+`repetition_penalty` (default 1) adjusts each distinct prior token once,
+before greedy selection or temperature and top-k/top-p sampling. Negative
+scores are multiplied by the penalty, other scores divided by it. Set
+`penalize_prompt=false` to count generated IDs only. `repetition_window=N`
+limits history to the last N IDs (default all). Captured logits remain raw.
+Ranks, margins and sampling probabilities use adjusted scores.
 """
 function generate_hf_text(
     bundle,
@@ -165,6 +177,9 @@ function generate_hf_text(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    repetition_penalty=1f0,
+    repetition_window=nothing,
+    penalize_prompt=true,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
     stop_token_ids=nothing,
@@ -235,6 +250,7 @@ function generate_hf_text(
     stops = _qwen3_stop_token_set(raw_stops, model.vocab_size)
     _qwen3_session_callback_preflight(on_token, "on_token")
     stream = _qwen3_text_stream(tokenizer, on_text; stop_strings, errors=decode_errors, skip_special_tokens)
+    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
 
     generated = copy(prompt_ids)
     new_ids = Int[]
@@ -255,6 +271,7 @@ function generate_hf_text(
         cache=cache_state,
     )
 
+    repetition = _hf_repetition_history(policy, prompt_ids)
     host = cpu_device()
     logits = nothing
     if cache === :dynamic
@@ -290,7 +307,7 @@ function generate_hf_text(
             logits, state = model(input, bundle.parameters, state)
         end
         token_id, token_trace = if resolved_strategy === :greedy
-            _hf_greedy_choice(logits, host, capture_logits)
+            _hf_greedy_choice(logits, host, capture_logits; repetition)
         else
             _hf_sample_choice(
                 logits,
@@ -299,6 +316,7 @@ function generate_hf_text(
                 temperature=resolved_temperature,
                 top_k=resolved_top_k,
                 top_p=resolved_top_p,
+                repetition,
                 sample_uniform=uniforms === nothing ? nothing : uniforms[step],
                 capture_logits,
                 capture_distribution,

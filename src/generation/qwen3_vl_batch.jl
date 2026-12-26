@@ -117,16 +117,19 @@ function _qwen3_vl_batch_stop_ids(parameters, batch, stop_token_ids, overrides)
     return stops
 end
 
-function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temperature, top_k, top_p)
-    shared = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p)
+function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temperature, top_k,
+    top_p, repetition_penalty, repetition_window, penalize_prompt)
+    shared = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p,
+        repetition_penalty, repetition_window, penalize_prompt)
     overrides === nothing && return fill(shared, batch)
     overrides isa AbstractVector && length(overrides) == batch || throw(ArgumentError(
         "sampling_by_request must be a vector with one entry per batch column"))
     return map(enumerate(overrides)) do (b, entry)
         entry === nothing && return shared
-        entry isa NamedTuple && all(k -> k in (:strategy, :temperature, :top_k, :top_p),
-                                    keys(entry)) || throw(ArgumentError(
-            "sampling_by_request[$b] must be nothing or a named tuple of strategy, temperature, top_k, top_p"))
+        allowed = (:strategy, :temperature, :top_k, :top_p, :repetition_penalty,
+                   :repetition_window, :penalize_prompt)
+        entry isa NamedTuple && all(k -> k in allowed, keys(entry)) || throw(ArgumentError(
+            "sampling_by_request[$b] must be nothing or a named tuple with keys in $allowed"))
         # Switching to greedy drops inherited filters, but never silently
         # discards a sampling option explicitly supplied for a greedy column.
         mode = get(entry, :strategy, strategy)
@@ -134,13 +137,17 @@ function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temper
         _qwen3_vl_sampling_policy(vocab_size; strategy=mode,
             temperature=get(entry, :temperature, inherit ? shared.temperature : nothing),
             top_k=get(entry, :top_k, inherit ? shared.top_k : nothing),
-            top_p=get(entry, :top_p, inherit ? shared.top_p : nothing))
+            top_p=get(entry, :top_p, inherit ? shared.top_p : nothing),
+            repetition_penalty=get(entry, :repetition_penalty, shared.repetition.penalty),
+            repetition_window=get(entry, :repetition_window, shared.repetition.window),
+            penalize_prompt=get(entry, :penalize_prompt, shared.repetition.penalize_prompt))
     end
 end
 
 function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_tokens,
     pad_token_id, stop_token_ids, cache, static_capacity, strategy, temperature, top_k,
     top_p, sample_uniforms, capture_distribution;
+    repetition_penalty, repetition_window, penalize_prompt,
     stop_token_ids_by_request=nothing, sampling_by_request=nothing, on_token=nothing)
     on_token === nothing || applicable(on_token, 1, 1) || throw(ArgumentError(
         "on_token must accept two integers: column and token_id"))
@@ -168,7 +175,7 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
             throw(ArgumentError("sample_uniforms must have shape (largest token budget, batch_size)"))
     end
     policies = _qwen3_vl_batch_policies(spec.vocab_size, batch, sampling_by_request;
-        strategy, temperature, top_k, top_p)
+        strategy, temperature, top_k, top_p, repetition_penalty, repetition_window, penalize_prompt)
     has_sampling = any(p -> p.strategy === :sample, policies)
     uniforms = _qwen3_vl_generation_draws(requested,
         sample_uniforms === nothing ? nothing : vec(sample_uniforms),
@@ -201,6 +208,7 @@ end
         capture_logits=false, pad_token_id=1,
         max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
         strategy=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
+        repetition_penalty=1, repetition_window=nothing, penalize_prompt=true,
         sampling_by_request=nothing, rng=default_rng(), sample_uniforms=nothing,
         capture_distribution=false, on_token=nothing)
 
@@ -223,7 +231,9 @@ in the output and sets `stop_reason=:eos`, even on the last allowed step.
 
 Use `sampling_by_request` to override the shared settings in input order, e.g.
 `[nothing, (; strategy=:sample, top_k=8), (; strategy=:greedy)]`. Each named
-tuple inherits omitted settings. Switching to greedy drops inherited filters.
+tuple inherits omitted settings. Switching to greedy drops inherited temperature,
+top-k and top-p but retains repetition settings. Set `repetition_penalty=1`
+in an override to disable the penalty. Histories exclude batch padding.
 Only sampled columns record a distribution when `capture_distribution=true`.
 
 If any column uses sampling, supply a (largest budget, batch) matrix of draws
@@ -243,6 +253,7 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
     capture_logits::Bool=false,
     pad_token_id=1, max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
     strategy::Symbol=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
+    repetition_penalty=1f0, repetition_window=nothing, penalize_prompt=true,
     sampling_by_request=nothing, on_token=nothing,
     rng::AbstractRNG=default_rng(), sample_uniforms=nothing, capture_distribution::Bool=false)
     isempty(requests) && throw(ArgumentError("batch must contain at least one request"))
@@ -250,7 +261,8 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
     options = _qwen3_vl_batch_options(parameters, length(requests), max_new_tokens,
         max_prefill_tokens, pad_token_id, stop_token_ids, cache, static_capacity, strategy,
         temperature, top_k, top_p, sample_uniforms, capture_distribution;
-        stop_token_ids_by_request, sampling_by_request, on_token)
+        stop_token_ids_by_request, sampling_by_request, on_token,
+        repetition_penalty, repetition_window, penalize_prompt)
     return _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
 end
 
@@ -286,6 +298,8 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
     rope_deltas = Int[only(r.rope_layout.rope_deltas) for r in requests]
     visual = falses(width, batch)
     active = budgets .> 0
+    histories = [active[b] ? _hf_repetition_history(policies[b].repetition, prompts[b]) :
+                  nothing for b in 1:batch]
     for b in 1:batch
         offset = width - lengths[b]
         original_mask[(offset + 1):end, b] .= true
@@ -348,11 +362,12 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
             sampling = policies[b]
             column = view(logits, :, :, b:b)
             token, trace = if sampling.strategy === :greedy
-                _hf_greedy_choice(column, identity, capture_logits)
+                _hf_greedy_choice(column, identity, capture_logits; repetition=histories[b])
             else
                 _hf_sample_choice(column, identity, rng;
                     temperature=sampling.temperature, top_k=sampling.top_k,
                     top_p=sampling.top_p, sample_uniform=uniform,
+                    repetition=histories[b],
                     capture_logits, capture_distribution)
             end
             push!(generated[b], token)

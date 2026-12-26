@@ -4,11 +4,7 @@
 using LifeAI, JSON3
 using Random: MersenneTwister
 
-function main(args)
-    stop_mode = length(args) == 2 && args[2] == "--stop-strings"
-    length(args) == 1 || stop_mode || error(
-        "usage: julia --project=. examples/qwen3_vl_mixed_batch.jl MODEL_DIR [--stop-strings]")
-    dir = abspath(first(args))
+function qwen3_vl_mixed_inputs(dir)
     @info "Checking Qwen3-VL-2B-Instruct assets"
     report = verify_qwen3_vl_checkpoint(dir)
     @info "Loading Float32 weights on CPU"
@@ -31,6 +27,15 @@ function main(args)
     inputs = (vision, decoder, tokenizer, chats)
     options = (; processor_spec, max_new_tokens=limits, stop_token_ids_by_request=[Int[], nothing],
         sampling_by_request=[nothing, policy], sample_uniforms=draws)
+    return (; inputs, options, questions, report)
+end
+
+function main(args)
+    stop_mode = length(args) == 2 && args[2] == "--stop-strings"
+    length(args) == 1 || stop_mode || error(
+        "usage: julia --project=. examples/qwen3_vl_mixed_batch.jl MODEL_DIR [--stop-strings]")
+    (; inputs, options, questions, report) = qwen3_vl_mixed_inputs(abspath(first(args)))
+    _, _, tokenizer, chats = inputs
     @info "Generating a baseline, then replaying with early stopping"
     baseline = generate_hf_qwen3_vl_batch(inputs...; options..., cache=:static)
     # The English delimiter is inside a token. The Chinese one spans two.

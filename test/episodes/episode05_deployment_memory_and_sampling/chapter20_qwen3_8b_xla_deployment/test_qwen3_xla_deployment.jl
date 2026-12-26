@@ -1297,6 +1297,33 @@ end
     end
 end
 
+@testset "XLA host sampling excludes padding from repetition history" begin
+    tokenizer = mktempdir() do dir
+        write_qwen3_tokenizer_fixture(dir)
+        LifeAI.load_hf_qwen3_tokenizer(dir; revision="repetition-test")
+    end
+    logits = fill(-1f0, LifeAI.vocab_size(tokenizer), 1, 1)
+    logits[1:3] = Float32[3, 4, 2.25]
+    forward(_...) = (logits, nothing)
+    fields = _qwen3_xla_session_double_fields(forward, forward;
+        strategy=:sample, prefill_chunk_tokens=2)
+    model = merge(fields.model, (; vocab_size=LifeAI.vocab_size(tokenizer)))
+    session = HFQwen3BF16XLASession(; fields..., tokenizer, model)
+    run(; kwargs...) = generate_hf_qwen3_bf16_xla!(session, [2]; pad_token_id=1,
+        max_new_tokens=3, top_k=1, sample_uniforms=zeros(3), kwargs...)
+    @test run().generated_ids == [2, 2, 2]
+    @test run(; repetition_penalty=2).generated_ids == [1, 3, 2]
+    @test run(; repetition_penalty=2, repetition_window=1).generated_ids == [1, 2, 1]
+    @test run(; repetition_penalty=2, penalize_prompt=false).generated_ids == [2, 1, 3]
+    @test logits[1:3] == Float32[3, 4, 2.25]
+    for strategy in (:greedy, :device_sample)
+        other = _qwen3_xla_session_double(forward, forward; strategy)
+        @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
+            max_new_tokens=1, repetition_penalty=1.25)
+        @test other.position == fields.position
+    end
+end
+
 @testset "XLA stops at the first complete UTF-8 character" begin
     tokenizer = mktempdir() do dir
         write_qwen3_tokenizer_fixture(dir)

@@ -281,6 +281,36 @@ end
     )
 end
 
+@testset "Repetition penalty uses the sign, deduplicates and expires IDs" begin
+    values = Float32[4, -2, 3, 0, -4]
+    logits = reshape(copy(values), :, 1, 1)
+    policy = LifeAI._hf_repetition_policy(2, 3, true)
+    state = LifeAI._hf_repetition_history(policy, [5, 1, 1, 2])
+    @test LifeAI._hf_repetition_scores(values, state) == Float32[2, -4, 3, 0, -4]
+    id, first_step = LifeAI._hf_greedy_choice(logits, identity, true; repetition=state)
+    @test id == 3
+    @test first_step.penalized_count == 2
+    @test first_step.logits == values
+    # One 1 is still in the window after the first eviction.
+    @test LifeAI._hf_repetition_scores(values, state) == Float32[2, -4, 1.5, 0, -4]
+    LifeAI._hf_remember!(state, 5)
+    @test LifeAI._hf_repetition_scores(values, state) == Float32[4, -4, 1.5, 0, -8]
+    @test first_step.logits == vec(logits) == values
+    @test LifeAI._hf_repetition_history(LifeAI._hf_repetition_policy(1, 2, true), [1]) === nothing
+
+    reward = LifeAI._hf_repetition_history(LifeAI._hf_repetition_policy(0.5, nothing, true), [1, 2])
+    @test LifeAI._hf_repetition_scores(values, reward) == Float32[8, -1, 3, 0, -4]
+    state = LifeAI._hf_repetition_history(policy, [1, 1, 2])
+    sampled, trace = LifeAI._hf_sample_choice(logits, identity, Xoshiro(193);
+        repetition=state, temperature=0.5f0, top_k=2, top_p=1f0, sample_uniform=0.7,
+        capture_logits=true, capture_distribution=true)
+    @test sampled == 3
+    @test trace.distribution.token_ids == [1, 3]
+    @test trace.distribution.logits == Float32[4, 6]
+    @test trace.sampled_probability ≈ 1 / (1 + exp(-2))
+    @test trace.logits == vec(logits) == values
+end
+
 @testset "Qwen3 greedy logits fail closed" begin
     logits = reshape(Float32[1, 4, 2], 3, 1, 1)
     token, trace = LifeAI._hf_greedy_choice(logits, identity, true)

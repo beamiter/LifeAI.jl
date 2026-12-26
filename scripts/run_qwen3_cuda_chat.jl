@@ -28,6 +28,9 @@ options:
   --seed N               seed sampled generation for repeatable tests
   --max-new-tokens N     override the per-request output allowance
   --stop TEXT            stop before this literal string (repeatable)
+  --repetition-penalty P adjust scores of previously seen tokens (default 1)
+  --repetition-window N  use the last N tokens (default all)
+  --generated-only       exclude the prompt from repetition history
   --max-prompt-tokens N  override the retained prompt/history allowance
   --metrics PATH         write the last request metrics as JSON
   -h, --help             show this help
@@ -49,6 +52,9 @@ function parse_args(args)
     options = Dict{Symbol,Any}(
         :prompt => nothing,
         :stop_strings => String[],
+        :repetition_penalty => 1f0,
+        :repetition_window => nothing,
+        :penalize_prompt => true,
         :system => nothing,
         :chat => true,
         :thinking => nothing,
@@ -66,6 +72,20 @@ function parse_args(args)
             options[:thinking] = true
         elseif option == "--greedy"
             options[:greedy] = true
+        elseif option == "--generated-only"
+            options[:penalize_prompt] = false
+        elseif option == "--repetition-penalty"
+            index < length(args) || error("$option requires a value")
+            penalty = parse(Float32, args[index + 1])
+            isfinite(penalty) && penalty > 0 || error("$option must be finite and positive")
+            options[:repetition_penalty] = penalty
+            index += 1
+        elseif option == "--repetition-window"
+            index < length(args) || error("$option requires a value")
+            window = parse(Int, args[index + 1])
+            window > 0 || error("$option must be positive")
+            options[:repetition_window] = window
+            index += 1
         elseif option == "--stop"
             index += 1
             index <= length(args) && !isempty(args[index]) && isvalid(args[index]) ||
@@ -268,6 +288,9 @@ function run_request(input)
         temperature=profile.temperature,
         top_k=profile.top_k,
         top_p=profile.top_p,
+        repetition_penalty=options[:repetition_penalty],
+        repetition_window=options[:repetition_window],
+        penalize_prompt=options[:penalize_prompt],
         stop_strings=options[:stop_strings],
         on_token,
         on_text,

@@ -1,14 +1,16 @@
 using MLDataDevices: cpu_device, get_device
 using Random: AbstractRNG, default_rng
 
-function _qwen3_vl_sampling_policy(vocab_size::Int; strategy, temperature, top_k, top_p)
+function _qwen3_vl_sampling_policy(vocab_size::Int; strategy, temperature, top_k, top_p,
+                                    repetition_penalty, repetition_window, penalize_prompt)
+    repetition = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
     strategy === :greedy || strategy === :sample || throw(ArgumentError(
         "Qwen3-VL strategy must be :greedy or :sample",
     ))
     if strategy === :greedy
         (temperature === nothing && top_k === nothing && top_p === nothing) ||
             throw(ArgumentError("sampling options require strategy=:sample"))
-        return (; strategy, temperature=nothing, top_k=nothing, top_p=nothing)
+        return (; strategy, temperature=nothing, top_k=nothing, top_p=nothing, repetition)
     end
 
     resolved_temperature = temperature === nothing ? 1.0f0 : temperature
@@ -31,7 +33,7 @@ function _qwen3_vl_sampling_policy(vocab_size::Int; strategy, temperature, top_k
         "top_p must remain finite and positive at Float32 sampling precision",
     ))
 
-    return (; strategy, temperature=float_temperature, top_k=resolved_top_k, top_p=float_top_p)
+    return (; strategy, temperature=float_temperature, top_k=resolved_top_k, top_p=float_top_p, repetition)
 end
 
 function _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribution, has_sampling)
@@ -56,8 +58,10 @@ function _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribu
 end
 
 function _qwen3_vl_generation_sampling(vocab_size, requested;
-    strategy, temperature, top_k, top_p, sample_uniforms, capture_distribution)
-    policy = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p)
+    strategy, temperature, top_k, top_p, repetition_penalty, repetition_window, penalize_prompt,
+    sample_uniforms, capture_distribution)
+    policy = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p,
+        repetition_penalty, repetition_window, penalize_prompt)
     uniforms = _qwen3_vl_generation_draws(requested, sample_uniforms, capture_distribution,
         strategy === :sample)
     return (; policy..., uniforms)
@@ -505,6 +509,8 @@ _qwen3_vl_generation_decode(
                                 capture_prefill_states=false,
                                 strategy=:greedy, temperature=nothing,
                                 top_k=nothing, top_p=nothing,
+                                repetition_penalty=1, repetition_window=nothing,
+                                penalize_prompt=true,
                                 rng=Random.default_rng(), sample_uniforms=nothing,
                                 capture_distribution=false, on_token=nothing)
 
@@ -537,6 +543,10 @@ Each sampled trace records the draw and selected probability;
 options are validated before vision work or cache reset and require
 `strategy=:sample`. A zero-token request consumes no random draws.
 
+Both strategies accept `repetition_penalty`, `repetition_window` and
+`penalize_prompt` as in [`generate_hf_text`](@ref). By default history
+includes all expanded prompt IDs, including visual placeholders.
+
 `on_token(token_id)` receives each selected one-based ID synchronously,
 including EOS. Return `:stop` to finish with `stop_reason=:callback` and keep
 the current token. EOS takes precedence. A thrown exception propagates and
@@ -563,6 +573,9 @@ function _qwen3_vl_generate_tokens(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    repetition_penalty=1f0,
+    repetition_window=nothing,
+    penalize_prompt=true,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
     capture_distribution::Bool=false,
@@ -581,7 +594,8 @@ function _qwen3_vl_generate_tokens(
     requested = preflight.max_new_tokens
     sampling = _qwen3_vl_generation_sampling(
         text_parameters.spec.vocab_size, requested;
-        strategy, temperature, top_k, top_p, sample_uniforms, capture_distribution,
+        strategy, temperature, top_k, top_p, repetition_penalty, repetition_window,
+        penalize_prompt, sample_uniforms, capture_distribution,
     )
     tokens = _qwen3_vl_token_matrix(input_ids)
     prompt_length = size(tokens, 1)
@@ -637,16 +651,18 @@ function _qwen3_vl_generate_tokens(
     )
     logits = prefill_result.logits
     host = cpu_device()
+    repetition = _hf_repetition_history(sampling.repetition, prompt_ids)
 
     for step in 1:requested
         token_id, token_trace = if sampling.strategy === :greedy
-            _hf_greedy_choice(logits, host, capture_logits)
+            _hf_greedy_choice(logits, host, capture_logits; repetition)
         else
             _hf_sample_choice(
                 logits, host, rng;
                 temperature=sampling.temperature,
                 top_k=sampling.top_k,
                 top_p=sampling.top_p,
+                repetition,
                 sample_uniform=sampling.uniforms === nothing ? nothing :
                     sampling.uniforms[step],
                 capture_logits, capture_distribution,
@@ -1058,6 +1074,9 @@ current token. A truncated final character follows `decode_errors`.
 `stop_strings` accepts a literal string or list of strings. Matches in the
 completion stop generation with `:stop_string` and are excluded from visible
 text, as in [`generate_hf_text`](@ref). Prompt text is never matched.
+To discourage repeated output without penalizing prompt IDs, use e.g.
+`repetition_penalty=1.1, penalize_prompt=false`. Set `repetition_window`
+to count only the most recent IDs.
 
 Pass `allow_fp32_vision=true` to use a Float32 vision tower with a BF16
 decoder. The main and DeepStack features are cast after visual merging.
@@ -1086,6 +1105,9 @@ function generate_hf_qwen3_vl(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    repetition_penalty=1f0,
+    repetition_window=nothing,
+    penalize_prompt=true,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
     capture_distribution::Bool=false,
@@ -1108,7 +1130,8 @@ function generate_hf_qwen3_vl(
     requested = preflight.max_new_tokens
     sampling = _qwen3_vl_generation_sampling(
         text_parameters.spec.vocab_size, requested;
-        strategy, temperature, top_k, top_p, sample_uniforms, capture_distribution,
+        strategy, temperature, top_k, top_p, repetition_penalty, repetition_window,
+        penalize_prompt, sample_uniforms, capture_distribution,
     )
 
     request = _qwen3_vl_prepare_chat(
@@ -1136,6 +1159,9 @@ function generate_hf_qwen3_vl(
         temperature=sampling.temperature,
         top_k=sampling.top_k,
         top_p=sampling.top_p,
+        repetition_penalty=sampling.repetition.penalty,
+        repetition_window=sampling.repetition.window,
+        penalize_prompt=sampling.repetition.penalize_prompt,
         rng,
         sample_uniforms=sampling.uniforms,
         capture_distribution,
@@ -1182,6 +1208,9 @@ Pass `cache=:static` or a reusable `Qwen3VLBatchStaticKVCache` for bounded K/V
 storage. Use `strategy=:sample` with optional temperature, top-k and top-p.
 To mix strategies or filters, pass `sampling_by_request` in chat order, e.g.
 `[nothing, (; strategy=:sample, temperature=0.8, top_k=32)]`.
+Each chat has its own repetition history. Override `repetition_penalty`,
+`repetition_window` or `penalize_prompt` via the same named tuples, including
+on greedy columns. Batch padding is excluded.
 As for a single chat, `allow_fp32_vision=true` permits a Float32 vision tower
 and BF16 text decoder, with conversion only after visual merging.
 Pass `on_token(column, token_id)` for streaming IDs and `on_text(column, piece)`
@@ -1212,6 +1241,9 @@ function generate_hf_qwen3_vl_batch(
     temperature=nothing,
     top_k=nothing,
     top_p=nothing,
+    repetition_penalty=1f0,
+    repetition_window=nothing,
+    penalize_prompt=true,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
     capture_distribution::Bool=false,
@@ -1236,7 +1268,8 @@ function generate_hf_qwen3_vl_batch(
         max_new_tokens, max_prefill_tokens, pad_token_id,
         stop_token_ids === nothing ? tokenizer.eos_ids : stop_token_ids,
         cache, static_capacity, strategy, temperature, top_k, top_p, sample_uniforms,
-        capture_distribution; stop_token_ids_by_request, sampling_by_request, on_token)
+        capture_distribution; stop_token_ids_by_request, sampling_by_request, on_token,
+        repetition_penalty, repetition_window, penalize_prompt)
     (; budgets, limit) = options
     prompts = map(conversations, budgets) do messages, budget
         item = _qwen3_vl_prepare_chat(

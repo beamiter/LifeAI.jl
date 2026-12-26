@@ -22,6 +22,18 @@ include(joinpath(@__DIR__, "..", "scripts", "qwen3_xla_client.jl"))
         @test isempty(last(parse_chat(args[1:3]))[:stop_strings])
         @test_throws ErrorException parse_chat(args[1:end-1])
         @test_throws ErrorException parse_chat(vcat(args, "--stop", ""))
+        if script == "run_qwen3_cuda_chat.jl"
+            defaults = last(parse_chat(args))
+            @test defaults[:repetition_penalty] == 1 && defaults[:penalize_prompt]
+            @test defaults[:repetition_window] === nothing
+            configured = last(parse_chat(vcat(args, "--repetition-penalty", "1.2",
+                "--repetition-window", "64", "--generated-only")))
+            @test configured[:repetition_penalty] === 1.2f0
+            @test configured[:repetition_window] == 64
+            @test !configured[:penalize_prompt]
+            @test_throws ErrorException parse_chat(vcat(args, "--repetition-penalty", "NaN"))
+            @test_throws ErrorException parse_chat(vcat(args, "--repetition-window", "0"))
+        end
     end
 end
 

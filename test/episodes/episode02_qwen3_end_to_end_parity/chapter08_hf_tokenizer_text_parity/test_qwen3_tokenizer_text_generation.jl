@@ -1046,6 +1046,41 @@ end
         @test length(results[:dynamic].trace) == 2
         @test results[:dynamic].stop_reason == :length
         @test results[:dynamic].completion == decode(tokenizer, results[:dynamic].generated_ids; errors=:replace)
+        for mode in (:full, :dynamic, :static)
+            common = (; cache=mode, max_new_tokens=4, capture_logits=true,
+                stop_token_ids=Int[], repetition_window=2)
+            plain = generate_hf_text(bundle, "hi"; common...)
+            adjusted = generate_hf_text(bundle, "hi"; common..., repetition_penalty=1.5)
+            @test plain.trace[1].logits == adjusted.trace[1].logits
+            @test !hasproperty(plain.trace[1], :penalized_count)
+            history = copy(adjusted.prompt_ids)
+            for step in adjusted.trace
+                expected = copy(step.logits)
+                prior = unique(last(history, 2))
+                for id in prior
+                    x = expected[id]
+                    expected[id] = x < 0 ? x * 1.5f0 : x / 1.5f0
+                end
+                @test step.penalized_count == length(prior)
+                @test step.token_id == argmax(expected)
+                @test step.top_logit == maximum(expected)
+                push!(history, step.token_id)
+            end
+            sampled = generate_hf_text(bundle, "hi"; common..., strategy=:sample,
+                repetition_penalty=1.5, penalize_prompt=false, top_k=1,
+                sample_uniforms=fill(0.5, 4))
+            @test sampled.trace[1].penalized_count == 0
+            @test sampled.trace[2].penalized_count == 1
+            @test sampled.generated_ids[1] == plain.generated_ids[1]
+        end
+        for bad in ((; repetition_penalty=true), (; repetition_penalty=0),
+                    (; repetition_penalty=1e-100), (; repetition_penalty=1e100),
+                    (; repetition_penalty=Inf), (; repetition_penalty=NaN),
+                    (; repetition_window=0), (; repetition_window=false),
+                    (; repetition_window=1.5), (; repetition_window=big(typemax(Int)) + 1),
+                    (; penalize_prompt=1))
+            @test_throws ArgumentError generate_hf_text(bundle, "hi"; max_new_tokens=0, bad...)
+        end
         @test_throws ArgumentError generate_hf_text(bundle, ""; max_new_tokens=1)
         @test_throws ArgumentError generate_hf_text(bundle, "hi"; strategy=:unknown)
         @test_throws ArgumentError generate_hf_text(bundle, "hi"; cache=:xla)
