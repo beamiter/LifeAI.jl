@@ -130,15 +130,17 @@ function _hf_score_from_context(decode, prompt_ids, prepared, context, state)
         decode_steps += 1
     end
 
-    results = map(paths, scores) do token_ids, token_logprobs
-        logprob = sum(token_logprobs)
-        # Identical probabilities have the same mean at every length. A
-        # rounded sum divided by the length can spuriously break such ties.
-        mean_logprob = allequal(token_logprobs) ? first(token_logprobs) :
-            logprob / length(token_ids)
-        (; token_ids, token_logprobs, logprob, mean_logprob)
-    end
+    results = map(_hf_scored_continuation, paths, scores)
     return _hf_score_result(prompt_ids, results, ranking, decode_steps)
+end
+
+function _hf_scored_continuation(token_ids, token_logprobs)
+    logprob = sum(token_logprobs)
+    # Identical probabilities have the same mean at every length. A
+    # rounded sum divided by the length can spuriously break such ties.
+    mean_logprob = allequal(token_logprobs) ? first(token_logprobs) :
+        logprob / length(token_ids)
+    return (; token_ids, token_logprobs, logprob, mean_logprob)
 end
 
 """
@@ -163,17 +165,23 @@ that are prefixes of others are supported. Both `:dynamic` and `:static`
 caches are local to the call. Use [`continuation_consensus`](@ref) to
 check whether different prompts favor the same candidate. For repeated
 scoring of one prompt, pass the result of [`prepare_hf_scoring`](@ref)
-and a new candidate list to `score_hf_continuations`.
+and a new candidate list to `score_hf_continuations`. Use
+[`top_hf_continuations`](@ref) when only the best few candidates are needed.
 """
 function score_hf_continuations(bundle, prompt, candidates;
                                 cache=:dynamic, ranking=:sum, device=get_device(bundle.parameters))
+    prompt_ids, prepared = _hf_text_scoring_inputs(bundle, prompt, candidates, cache, ranking)
+    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, cache, device)
+    return _hf_score_continuations(advance, prompt_ids, prepared, logits, root)
+end
+
+function _hf_text_scoring_inputs(bundle, prompt, candidates, cache, ranking)
     _hf_scoring_cache(cache)
     (; model, tokenizer) = bundle
     prompt_ids = _hf_scoring_prompt_ids(bundle, prompt)
     prepared = _hf_prepare_continuations(candidates, model.vocab_size; tokenizer, ranking)
     _hf_generation_limits(model, length(prompt_ids), prepared.longest)
-    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, cache, device)
-    return _hf_score_continuations(advance, prompt_ids, prepared, logits, root)
+    return prompt_ids, prepared
 end
 
 function _hf_scoring_prompt_ids(bundle, prompt)

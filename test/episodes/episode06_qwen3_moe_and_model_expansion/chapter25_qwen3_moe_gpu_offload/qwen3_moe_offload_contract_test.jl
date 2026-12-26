@@ -857,6 +857,118 @@ end
     @test score(session, prompt, paths) == scored
 end
 
+@testset "Qwen3 MoE reusable scoring owns KV, expert state and traffic" begin
+    prepare = prepare_hf_qwen3_moe_offload_scoring
+    source = load_hf_qwen3_moe_offload_session(
+        QWEN3_MOE_TINY_OFFLOAD_FIXTURE;
+        context_tokens=8, prefill_chunk_tokens=3, grouped_experts=false,
+        expert_cache_budget_bytes=4 * 144, expert_cache_dispatch=:scattered,
+        expert_miss_pipeline=:overlapped, expert_read_workers=2,
+        expert_gc_interval_layers=0,
+    )
+    prompt = Int32[2, 3]
+    paths = [[4, 6, 7, 8], [5, 6, 7], [4, 6], [4, 7, 8], [4, 6, 7, 8], [5]]
+    expected = score_hf_qwen3_moe_offload!(source, prompt, paths)
+    prefill_hf_qwen3_moe_offload!(source, [7, 8])
+    resumed = decode_hf_qwen3_moe_offload!(source, 9)
+    prefill_hf_qwen3_moe_offload!(source, [7, 8])
+    preserved = _qwen3_offload_session_state(source)
+    entries = copy(source.expert_cache)
+    last_used = copy(source.expert_cache_last_used)
+    clock = source.expert_cache_clock
+    generation = source.expert_cache_entry_generation
+    @test !isempty(entries)
+
+    for bad in (true, 0, -1, 1.0, 8, big(typemax(Int)) + 1)
+        @test_throws ArgumentError prepare(source, prompt; max_candidate_tokens=bad)
+    end
+    for bad in (Int[], Bool[true], [0], [18], "text")
+        @test_throws ArgumentError prepare(source, bad; max_candidate_tokens=1)
+    end
+    # Force the slow validation path. Neither a failed nor a successful
+    # preparation should refresh the source's storage contract.
+    contract = source.storage_contract
+    source.resident_blocks = copy(source.resident_blocks)
+    fail = Ref(false)
+    source.to_device = x -> fail[] && x isa AbstractMatrix{<:Integer} ?
+        error("route upload failed") : x
+    fail[] = true
+    @test_throws ErrorException prepare(source, prompt; max_candidate_tokens=4)
+    fail[] = false
+    input = copy(prompt)
+    prepared = prepare(source, input; max_candidate_tokens=Int128(4))
+    fill!(input, 1)
+    @test prepared isa HFScoringPrompt
+    @test prepared.prompt_ids == prompt
+    @test prepared.tokenizer === nothing
+    private = prepared.advance.session
+    @test private !== source
+    @test private.context_tokens == 5
+    @test private.model === source.model
+    @test private.logits_weight === source.logits_weight
+    @test private.final_scale === source.final_scale
+    @test private.cos_table === source.cos_table
+    @test private.resident_blocks !== source.resident_blocks
+    @test all(private.resident_blocks .=== source.resident_blocks)
+    @test private.expert_cache !== source.expert_cache
+    @test private.expert_cache_last_used !== source.expert_cache_last_used
+    @test private.expert_read_buffer_pool !== source.expert_read_buffer_pool
+    @test private.expert_cache_budget_bytes == source.expert_cache_budget_bytes
+    @test private.expert_cache_misses > 0
+    for (owned, original) in zip(private.caches, source.caches)
+        @test size(owned.keys, 3) == size(owned.values, 3) == 5
+        @test !Base.mightalias(owned.keys, original.keys)
+        @test !Base.mightalias(owned.values, original.values)
+    end
+    # A valid model-wide length can still exceed the private window. Reject
+    # it before an attempted second prefill destroys the saved root.
+    rejected = _qwen3_offload_atomic_failure(private) do
+        score_hf_qwen3_moe_offload!(private, prompt, [fill(1, 5)])
+    end
+    @test rejected.failure isa ArgumentError && rejected.unchanged
+    @test_throws ArgumentError prepare(private, prompt; max_candidate_tokens=5)
+    @test_throws ArgumentError score_hf_continuations(prepared, ["text"])
+    @test_throws ArgumentError top_hf_continuations(prepared, [[1], fill(1, 5)])
+    @test score_hf_continuations(prepared, paths) == expected
+    for ranking in (:sum, :mean)
+        field = ranking === :sum ? :logprob : :mean_logprob
+        order = sortperm(expected.results; by=row -> getproperty(row, field), rev=true)
+        for k in (1, length(paths))
+            best = top_hf_continuations(prepared, paths; k, ranking)
+            @test best.indices == order[1:k]
+            @test best.results == expected.results[order[1:k]]
+            @test best.decode_steps <= expected.decode_steps
+        end
+    end
+    # Interrupt a branch after its first KV write, then reuse the saved root.
+    fail[] = true
+    @test_throws ErrorException score_hf_continuations(prepared, [[4, 6, 7]])
+    @test top_hf_continuations(prepared, [[1], [2]]).decode_steps == 0
+    fail[] = false
+    @test score_hf_continuations(prepared, paths) == expected
+    @test isequal(_qwen3_offload_session_state(source), preserved)
+    @test source.storage_contract === contract
+    @test source.expert_cache_clock == clock
+    @test source.expert_cache_entry_generation == generation
+    @test source.expert_cache_last_used == last_used
+    @test source.expert_cache == entries
+    @test decode_hf_qwen3_moe_offload!(source, 9).logits == resumed.logits
+
+    configure_hf_qwen3_moe_expert_cache!(source; budget_bytes=0,
+        dispatch=:materialized, miss_pipeline=:sequential)
+    reset_hf_qwen3_moe_offload_session!(source)
+    @test score_hf_continuations(prepared, reverse(paths)).results == reverse(expected.results)
+    @test private.expert_cache_budget_bytes == 4 * 144
+    @test private.expert_cache_evictions > 0
+    @test isempty(source.expert_cache) && source.position == 0
+    short = prepare(source, [2]; max_candidate_tokens=1)
+    @test short.advance.session.prefill_chunk_tokens == 1
+    @test score_hf_continuations(short, [[1], [2]]).decode_steps == 0
+    full = prepare(source, fill(2, 8); max_candidate_tokens=1)
+    @test top_hf_continuations(full, [[4], [4]]; k=2).indices == [1, 2]
+    @test source.expert_bytes_read == 0 && source.position == 0
+end
+
 @testset "Qwen3 MoE real GPU offload result contract" begin
     repo_root = normpath(joinpath(@__DIR__, "..", "..", "..", ".."))
     summary_path = joinpath(

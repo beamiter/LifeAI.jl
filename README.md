@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 202 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter202_qwen3_top_continuations.md)新增 `top_hf_continuations`，只取前 K 个候选时可以跳过已无法入选的分支。[Qwen3-0.6B 实测](benchmarks/qwen3_top_continuations.jl)在八个带句号的城市名中选第一名，解码从 8 步减至 1 步，首选和逐词元分数与完整打分一致。Qwen3 MoE 卸载会话也支持跨轮复用提示词。
+
 [第 201 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter201_qwen3_reusable_scoring.md)支持在同一提示词下多次更换候选。Qwen3、GPT-2、Qwen3 BF16 和 Qwen3-VL 可以保留预填充结果，图像和视频也只需处理一次。[真实权重基准](benchmarks/qwen3_reusable_scoring.jl)用 Qwen3-0.6B 比较三组城市名，预填充从三次减到一次，各项分数完全一致。
 
 [第 200 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter200_qwen3_scoring_efficiency.md)为文本生成和打分增加末位词表投影，支持 Qwen3-VL 静态缓存与 Qwen3 MoE 卸载会话打分。[提示词一致性示例](examples/qwen3_prompt_consensus.jl)改变题目中的选项顺序，检查多次评分的首选和分差。首选不一致、并列或分差不足时，`continuation_consensus` 会暂不选择。

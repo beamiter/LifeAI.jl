@@ -337,7 +337,8 @@ function _qwen3_moe_capture_storage_contract(
 end
 
 function _qwen3_moe_validate_offload_session(
-    session::HFQwen3MoEOffloadSession,
+    session::HFQwen3MoEOffloadSession;
+    record_storage::Bool=true,
 )
     model = session.model
     model isa GPTModel || throw(ArgumentError(
@@ -349,8 +350,9 @@ function _qwen3_moe_validate_offload_session(
     context > 0 || throw(ArgumentError(
         "Qwen3 MoE offload session context_tokens must be positive",
     ))
-    context == model.max_seq_len || throw(DimensionMismatch(
-        "Qwen3 MoE offload session context does not match model.max_seq_len",
+    # A private scorer may reserve a shorter window on a shared model.
+    context == session.config.max_seq_len <= model.max_seq_len || throw(DimensionMismatch(
+        "Qwen3 MoE offload session context does not match model.max_seq_len or the configured window",
     ))
     0 < session.prefill_chunk_tokens <= context || throw(ArgumentError(
         "Qwen3 MoE offload session prefill_chunk_tokens must be in " *
@@ -468,7 +470,7 @@ function _qwen3_moe_validate_offload_session(
         table isa AbstractArray || throw(ArgumentError(
             "Qwen3 MoE offload $name RoPE table must be an array",
         ))
-        size(table) == (model.head_dim ÷ 2, context) ||
+        size(table) == (model.head_dim ÷ 2, model.max_seq_len) ||
             throw(DimensionMismatch(
                 "Qwen3 MoE offload $name RoPE table does not match " *
                 "the model/session window",
@@ -495,7 +497,7 @@ function _qwen3_moe_validate_offload_session(
                 block,
             )
         end
-        session.storage_contract = _qwen3_moe_capture_storage_contract(session)
+        record_storage && (session.storage_contract = _qwen3_moe_capture_storage_contract(session))
     end
     return nothing
 end
@@ -1907,14 +1909,6 @@ function load_hf_qwen3_moe_offload_session(
         "model directory does not exist: $model_dir",
     ))
     context = preflight.context_tokens
-    chunk = preflight.prefill_chunk_tokens
-    cache_budget = preflight.cache_budget
-    cache_policy = preflight.cache_policy
-    cache_dispatch = preflight.cache_dispatch
-    gc_interval = preflight.gc_interval
-    read_mode = preflight.read_mode
-    miss_pipeline = preflight.miss_pipeline
-    read_workers = preflight.read_workers
     config = load_hf_qwen3_moe_config(
         joinpath(model_dir, "config.json");
         max_seq_len=context,
@@ -1927,15 +1921,6 @@ function load_hf_qwen3_moe_offload_session(
         Set(String.(collect(keys(reader)))),
     )
     tensors = _StreamedTensors(reader, BFloat16)
-    read_buffer_pool = _qwen3_moe_expert_read_buffer_pool(
-        reader,
-        expert_read_buffer_reuse,
-        cache_budget,
-        read_mode,
-        miss_pipeline,
-        read_workers,
-    )
-
     resident_blocks = Vector{Any}(undef, model.num_layers)
     resident_parameter_bytes = 0
     for layer_index in 1:model.num_layers
@@ -1981,11 +1966,37 @@ function load_hf_qwen3_moe_offload_session(
     cos_table, sin_table = _bf16_rope_tables(rope, context; to_device)
     caches = _qwen3_session_cache(final_scale, model, context)
     GC.gc()
+    resident = (; model, config, reader, tensors, resident_blocks, final_scale,
+        logits_weight, cos_table, sin_table, to_device, source=abspath(model_dir),
+        resident_parameter_bytes, grouped_experts, expert_read_buffer_reuse,
+        expert_host_buffer_reuse, expert_pinned_upload)
+    return _qwen3_moe_offload_from_resident(resident, preflight, caches)
+end
+
+# Both a freshly loaded model and a prepared prompt start with independent
+# expert entries, dispatch plans, staging pools, counters and storage checks.
+function _qwen3_moe_offload_from_resident(resident, preflight, caches)
+    (; model, config, reader, tensors, resident_blocks, final_scale, logits_weight,
+       cos_table, sin_table, to_device, source, resident_parameter_bytes,
+       grouped_experts, expert_read_buffer_reuse, expert_host_buffer_reuse,
+       expert_pinned_upload) = resident
+    (; cache_budget, cache_policy, cache_dispatch, gc_interval, read_mode,
+       miss_pipeline, read_workers) = preflight
+    context = preflight.context_tokens
+    chunk = preflight.prefill_chunk_tokens
     expert_pinned_upload &&
         !_qwen3_moe_pinned_upload_supported(final_scale) &&
         throw(ArgumentError(
             "pinned expert upload is not supported by the selected device",
         ))
+    read_buffer_pool = _qwen3_moe_expert_read_buffer_pool(
+        reader,
+        expert_read_buffer_reuse,
+        cache_budget,
+        read_mode,
+        miss_pipeline,
+        read_workers,
+    )
     host_buffer_pool = _qwen3_moe_expert_host_buffer_pool(
         final_scale,
         expert_host_buffer_reuse,
@@ -2000,10 +2011,10 @@ function load_hf_qwen3_moe_offload_session(
     session = HFQwen3MoEOffloadSession(
         _HF_QWEN3_MOE_OFFLOAD_SESSION_VALIDATED,
         model,
-        config,
+        merge(config, (; max_seq_len=context)),
         reader,
         tensors,
-        resident_blocks,
+        copy(resident_blocks),
         final_scale,
         logits_weight,
         cos_table,
@@ -2014,7 +2025,7 @@ function load_hf_qwen3_moe_offload_session(
         chunk,
         grouped_experts,
         to_device,
-        abspath(model_dir),
+        source,
         resident_parameter_bytes,
         0,
         0,
@@ -2179,6 +2190,67 @@ function decode_hf_qwen3_moe_offload!(
     )
 end
 
+function _qwen3_moe_scoring_capacity(session, prompt_length, limit)
+    _hf_generation_limits(session.model, prompt_length, limit)
+    capacity = prompt_length + (limit - 1)
+    capacity <= session.context_tokens || throw(ArgumentError(
+        "prompt plus candidate context exceeds the offload session capacity"))
+    return capacity
+end
+
+# Only KV positions follow the depth-first traversal. Expert weights are
+# keyed by layer and expert, and traffic accumulates across all branches.
+function _qwen3_moe_prefix_decoder(session)
+    function advance(id, position)
+        session.position = position
+        step = decode_hf_qwen3_moe_offload!(session, id)
+        return step.logits, step.position
+    end
+    return advance
+end
+
+"""
+    prepare_hf_qwen3_moe_offload_scoring(session, prompt_ids; max_candidate_tokens)
+
+Prefill one-based token IDs once for repeated calls to `score_hf_continuations`
+or `top_hf_continuations`. Candidates must also be token IDs. The private KV
+cache reserves `length(prompt_ids) + max_candidate_tokens - 1` slots, which
+must fit the source session's context. The source position and KV are unused.
+
+The scorer shares read-only resident weights, RoPE tables and the safetensors
+index. Keep the checkpoint files accessible and unchanged. Each scorer starts
+with a cold, independent expert cache using the source's budget and settings
+at preparation time. Allow memory for that additional budget and private
+staging buffers. Expert traffic and cache state never accrue to the source.
+"""
+function prepare_hf_qwen3_moe_offload_scoring(
+    session::HFQwen3MoEOffloadSession,
+    prompt_ids;
+    max_candidate_tokens,
+)
+    _qwen3_moe_validate_offload_session(session; record_storage=false)
+    limit = _hf_scoring_limit(max_candidate_tokens)
+    ids = _qwen3_session_token_vector(session, prompt_ids)
+    capacity = _qwen3_moe_scoring_capacity(session, length(ids), limit)
+    preflight = _qwen3_moe_offload_preflight(;
+        context_tokens=capacity,
+        prefill_chunk_tokens=min(session.prefill_chunk_tokens, capacity),
+        session.expert_cache_budget_bytes,
+        session.expert_cache_policy,
+        session.expert_cache_dispatch,
+        session.expert_gc_interval_layers,
+        session.expert_read_mode,
+        session.expert_miss_pipeline,
+        session.expert_read_workers,
+        session.expert_pinned_upload,
+    )
+    caches = _qwen3_session_cache(session.final_scale, session.model, capacity)
+    private = _qwen3_moe_offload_from_resident(session, preflight, caches)
+    prompt = prefill_hf_qwen3_moe_offload!(private, ids)
+    return _hf_scoring_prompt(_qwen3_moe_prefix_decoder(private), ids, nothing,
+        private.model.vocab_size, limit, prompt.logits, prompt.position)
+end
+
 """
     score_hf_qwen3_moe_offload!(session, prompt_tokens, candidates; ranking=:sum)
 
@@ -2202,15 +2274,8 @@ function score_hf_qwen3_moe_offload!(
     _qwen3_moe_validate_offload_session(session)
     prompt_ids = _qwen3_session_token_vector(session, prompt_tokens)
     prepared = _hf_prepare_continuations(candidates, session.model.vocab_size; ranking)
-    _hf_generation_limits(session.model, length(prompt_ids), prepared.longest)
-
-    # Only KV positions follow the depth-first traversal. Expert weights are
-    # keyed by layer and expert, and traffic accumulates across all branches.
-    function decode_prefix(id, position)
-        session.position = position
-        step = decode_hf_qwen3_moe_offload!(session, id)
-        return step.logits, step.position
-    end
+    _qwen3_moe_scoring_capacity(session, length(prompt_ids), prepared.longest)
+    decode_prefix = _qwen3_moe_prefix_decoder(session)
     try
         prompt = prefill_hf_qwen3_moe_offload!(session, prompt_ids)
         result = _hf_score_continuations(decode_prefix, prompt_ids, prepared,

@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录 Chapter 46–149、151–152、157–170、190–201
+> 收录 Chapter 46–149、151–152、157–170、190–202
 
 ## 本卷主题
 
@@ -150,6 +150,7 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 130. [Chapter 199 — Qwen3 完整候选打分与共享前缀](chapter199_qwen3_continuation_scoring.md)（CPU 真实权重核对）
 131. [Chapter 200 — 候选打分效率与提示词一致性](chapter200_qwen3_scoring_efficiency.md)（CPU 真实权重核对）
 132. [Chapter 201 — 提示词复用与静态缓存有效区](chapter201_qwen3_reusable_scoring.md)（CPU 真实权重核对）
+133. [Chapter 202 — 精确筛选前 K 个候选与 MoE 提示词复用](chapter202_qwen3_top_continuations.md)（CPU 真实权重核对）
 
 ## 预期能力变化
 

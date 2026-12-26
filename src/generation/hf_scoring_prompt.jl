@@ -66,12 +66,17 @@ shared within a call. No candidate extends the prompt for future calls.
 Use `:sum` for total log probability or `:mean` for average per token.
 """
 function score_hf_continuations(prompt::HFScoringPrompt, candidates; ranking=:sum)
-    prepared = _hf_prepare_continuations(candidates, prompt.vocab_size;
-        tokenizer=prompt.tokenizer, ranking)
-    prepared.longest <= prompt.max_candidate_tokens || throw(ArgumentError(
-        "candidate exceeds max_candidate_tokens for the prepared prompt"))
+    prepared = _hf_prompt_continuations(prompt, candidates, ranking)
     return lock(prompt.guard) do
         _hf_score_from_context(prompt.advance, copy(prompt.prompt_ids), prepared,
                                prompt.context, prompt.root)
     end
+end
+
+function _hf_prompt_continuations(prompt, candidates, ranking)
+    prepared = _hf_prepare_continuations(candidates, prompt.vocab_size;
+        tokenizer=prompt.tokenizer, ranking)
+    prepared.longest <= prompt.max_candidate_tokens || throw(ArgumentError(
+        "candidate exceeds max_candidate_tokens for the prepared prompt"))
+    return prepared
 end

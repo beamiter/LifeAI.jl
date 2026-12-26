@@ -353,4 +353,9 @@ end
         "chapter201_qwen3_reusable_scoring",
         "test_qwen3_vl_reusable_scoring.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter202_qwen3_top_continuations",
+        "test_qwen3_vl_top_continuations.jl",
+    ))
 end

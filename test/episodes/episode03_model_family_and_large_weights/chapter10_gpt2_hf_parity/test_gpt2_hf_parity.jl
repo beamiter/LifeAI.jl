@@ -277,6 +277,11 @@ include(joinpath(@__DIR__, "..", "..", "..", "support", "gpt2_byte_fixture.jl"))
         @test LifeAI.score_hf_continuations(prompt, reverse(paths); ranking=:mean) ==
             LifeAI.score_hf_continuations(bundle, "hi", reverse(labels); cache, ranking=:mean)
         @test LifeAI.score_hf_continuations(prompt, paths) == scores
+        top = LifeAI.top_hf_continuations(prompt, labels; k=3)
+        @test top.indices == sortperm([row.logprob for row in scores.results]; rev=true)[1:3]
+        @test top.results == scores.results[top.indices]
+        @test LifeAI.top_hf_continuations(bundle, "hi", paths; k=3, cache) == top
+        @test top.decode_steps <= scores.decode_steps
         @test scores.prompt_ids == [257]
         @test scores.decode_steps == length(Set(Tuple(p[1:i]) for p in paths for i in 1:length(p)-1))
         for (row, path) in zip(scores.results, paths)

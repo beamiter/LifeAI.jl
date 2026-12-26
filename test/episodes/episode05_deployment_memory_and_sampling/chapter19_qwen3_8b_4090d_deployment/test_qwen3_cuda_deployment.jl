@@ -1196,6 +1196,10 @@ end
         fill!(input, 2)
         first_batch = score_hf_continuations(prepared, paths)
         @test first_batch == expected
+        top = LifeAI.top_hf_continuations(prepared, paths; k=3)
+        @test top.indices == sortperm([row.logprob for row in expected.results]; rev=true)[1:3]
+        @test top.results == expected.results[top.indices]
+        @test top.decode_steps <= expected.decode_steps
         fill!(first_batch.prompt_ids, 2)
         fill!(first(first_batch.results).token_logprobs, NaN)
         @test score_hf_continuations(prepared, other; ranking=:mean) == alternate

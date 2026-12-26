@@ -44,7 +44,9 @@ and its lead over the next distinct answer is at least `min_margin` in
 each report. Supply a nonempty vector or tuple of results from
 [`score_hf_continuations`](@ref) or its vision or deployment counterparts.
 Use the same tokenizer, candidate IDs in the same order, and ranking in
-every report. At least two distinct candidates are required.
+every report. At least two distinct candidates are required. Supply complete
+input-order reports. Ranked subsets from [`top_hf_continuations`](@ref) can
+omit the next distinct answer and are rejected.
 
 Return `best_index` (or `nothing` on abstention), `reason` (`:accepted`,
 `:tie`, `:disagreement` or `:low_margin`), and the per-report `winners` and
@@ -61,6 +63,10 @@ function continuation_consensus(reports; min_margin=0)
     all(report -> report isa NamedTuple && haskey(report, :ranking) &&
         haskey(report, :results) && report.results isa AbstractVector, reports) ||
         throw(ArgumentError("expected continuation scoring reports"))
+    # A top-k result is in rank order. Treating its first row as original
+    # candidate 1 could silently return the wrong answer.
+    any(report -> haskey(report, :indices), reports) && throw(ArgumentError(
+        "consensus requires complete input-order scores from score_hf_continuations"))
     ranking = first(reports).ranking
     ranking === :sum || ranking === :mean || throw(ArgumentError("ranking must be :sum or :mean"))
     candidates = first(reports).results
