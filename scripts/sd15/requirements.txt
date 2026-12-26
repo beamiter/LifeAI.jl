@@ -1,0 +1,10 @@
+# Install the PyTorch 2.8.0 wheel for your CPU or CUDA runtime first.
+torch==2.8.0
+diffusers==0.35.2
+transformers==4.57.3
+peft==0.17.1
+accelerate==1.12.0
+safetensors==0.6.2
+numpy==2.3.5
+pillow==12.1.1
+ftfy==6.3.1

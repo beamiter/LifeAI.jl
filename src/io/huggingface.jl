@@ -1153,7 +1153,7 @@ function _decode_safetensors_values!(
     return destination
 end
 
-function _safetensors_entries(path::AbstractString)
+function _safetensors_entries(path::AbstractString; dtypes=_SAFETENSORS_DTYPES)
     file_bytes = filesize(path)
     file_bytes >= 8 || throw(ArgumentError("safetensors file is shorter than 8 bytes: $path"))
 
@@ -1204,7 +1204,7 @@ function _safetensors_entries(path::AbstractString)
                 "dtype for safetensors tensor `$name` must be a string",
             ))
             dtype = String(dtype_raw)
-            haskey(_SAFETENSORS_DTYPES, dtype) || throw(ArgumentError(
+            haskey(dtypes, dtype) || throw(ArgumentError(
                 "unsupported safetensors dtype `$dtype` for tensor `$name`",
             ))
 
@@ -1230,7 +1230,7 @@ function _safetensors_entries(path::AbstractString)
                 "invalid data_offsets for safetensors tensor `$name`",
             ))
             expected_bytes = try
-                Base.Checked.checked_mul(element_count, _SAFETENSORS_DTYPES[dtype])
+                Base.Checked.checked_mul(element_count, dtypes[dtype])
             catch
                 throw(ArgumentError("byte length overflows for safetensors tensor `$name`"))
             end

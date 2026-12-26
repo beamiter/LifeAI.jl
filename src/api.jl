@@ -22,6 +22,9 @@ export UNet, DiT, TextDiT, diffusion_timestep_embedding
 export TextToImagePipeline, text_to_image
 export TextUNet, StableDiffusion, latent_diffusion_cache, latent_diffusion_stats
 export latent_diffusion_batch, train_stable_diffusion
+export download_sd15_weights, inspect_sd15_weights, load_sd15_tensor
+export SD15Pipeline, load_sd15, sd15_generate, train_sd15_lora
+export load_sd15_lora, sd15_lora_projection
 export Autoencoder, VariationalAutoencoder, VAE, GaussianSampler
 export reparameterize, gaussian_kl, reconstruction_loss, vae_loss, sample_vae
 export VectorQuantizer, VQAutoencoder, VQVAE, vqvae_loss
