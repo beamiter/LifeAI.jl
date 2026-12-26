@@ -59,5 +59,6 @@ end
 if abspath(PROGRAM_FILE) == @__FILE__
     length(ARGS) <= 1 || throw(ArgumentError("expected one trusted baseline path or no arguments"))
     isempty(ARGS) || Base.include(StaticPrefixBaseline, abspath(only(ARGS)))
-    benchmark_static_prefix()
+    # Julia 1.12 must see the methods added by the optional include above.
+    Base.invokelatest(benchmark_static_prefix)
 end
