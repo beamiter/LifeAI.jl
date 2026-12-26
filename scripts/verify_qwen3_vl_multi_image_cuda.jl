@@ -268,6 +268,7 @@ function _multi_main(args=ARGS)
         "scripts/export_qwen3_vl_multi_image_reference.py",
         "scripts/export_qwen3_vl_decode_reference.py",
         "scripts/export_qwen3_vl_prefill_reference.py",
+        "src/generation/qwen3_vl_media.jl",
         "src/generation/qwen3_vl_generation.jl", "src/generation/sampling.jl",
         "src/generation/hf_text_generation.jl", "src/models/qwen3_vl_vision.jl",
         "src/data/hf_qwen3_vl_processor.jl", "src/models/qwen3_vl_decoder.jl",

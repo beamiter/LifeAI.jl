@@ -147,6 +147,7 @@ function _sampling_main(args=ARGS)
     all(a.logits == b.logits for (a, b) in zip(greedy.trace, sampled.trace)) ||
         error("top-k=1 logits differ from default greedy")
     source_files = (
+        "src/generation/qwen3_vl_media.jl",
         "src/generation/qwen3_vl_generation.jl", "src/generation/sampling.jl",
         "src/generation/hf_text_generation.jl", "src/models/qwen3_vl_cache.jl",
         "ext/LifeAICUDAExt.jl", "scripts/verify_qwen3_vl_sampling_cuda.jl",

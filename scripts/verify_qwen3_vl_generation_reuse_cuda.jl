@@ -120,6 +120,7 @@ function _reuse_main(args=ARGS)
     _reuse_assert_storage(original, storage)
     _reuse_assert_disjoint(storage, _reuse_storage(text_fresh.cache))
     source_files = (
+        "src/generation/qwen3_vl_media.jl",
         "src/generation/qwen3_vl_generation.jl", "src/models/qwen3_vl_cache.jl",
         "src/models/qwen3_vl_attention_scratch.jl", "ext/LifeAICUDAExt.jl",
         "scripts/verify_qwen3_vl_generation_reuse_cuda.jl",

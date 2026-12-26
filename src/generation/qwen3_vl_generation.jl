@@ -663,6 +663,7 @@ function _qwen3_vl_generation_media(messages)
             has_video = content_type == "video" ||
                 _qwen3_vl_content_has(item, :video) ||
                 _qwen3_vl_content_has(item, :video_url)
+            has_image && has_video && throw(ArgumentError("a media item must be either image or video"))
             if has_image
                 String(role) == "user" || throw(ArgumentError(
                     "Qwen3-VL generation only accepts image content in user messages",
@@ -694,6 +695,12 @@ function _qwen3_vl_generation_media(messages)
                 video === nothing && throw(ArgumentError(
                     "Qwen3-VL video payload must not be null",
                 ))
+                if video isa Qwen3VLPreparedMedia
+                    for key in (:fps, :frame_indices, :target_fps, :min_frames, :max_frames, :frame_sampling)
+                        _qwen3_vl_content_has(item, key) && throw(ArgumentError(
+                            "set $key when preparing the video, not during reuse"))
+                    end
+                end
                 fps = _qwen3_vl_content_value(item, :fps; default=24.0)
                 frame_indices = _qwen3_vl_content_value(item, :frame_indices; default=nothing)
                 target_fps = _qwen3_vl_content_value(item, :target_fps; default=2.0)
@@ -753,10 +760,19 @@ function _qwen3_vl_generation_process_images(images, processor_spec)
     )
 end
 
+# Avoid copying a single raw input and allow fully prepared chats to carry
+# no pixel matrix. Metadata still covers every item in prompt order.
+function _qwen3_vl_media_pixels(blocks)
+    isempty(blocks) && return nothing
+    length(blocks) == 1 && return only(blocks)
+    return reduce(hcat, blocks)
+end
+
 function _qwen3_vl_generation_process_media(
     media,
     processor_spec::Qwen3VLProcessorSpec,
-    video_processor_spec::Qwen3VLProcessorSpec,
+    video_processor_spec::Qwen3VLProcessorSpec;
+    vision_parameters=nothing,
 )
     isempty(media) && throw(ArgumentError(
         "Qwen3-VL raw generation requires at least one image or video",
@@ -771,36 +787,36 @@ function _qwen3_vl_generation_process_media(
     resized_video_sizes = Tuple{Int,Int}[]
     video_timestamps = Vector{Float64}[]
 
+    prepared = Union{Nothing,Qwen3VLPreparedMedia}[]
     for entry in media
-        if entry.kind === :image
-            item = _qwen3_vl_generation_process_image(entry.payload, processor_spec)
-            push!(pixel_blocks, item.pixel_values)
-            push!(combined_grids, item.grid_thw)
-            push!(image_grids, item.grid_thw)
-            push!(original_image_sizes, item.original_size)
-            push!(resized_image_sizes, item.resized_size)
+        image = entry.kind === :image
+        spec = image ? processor_spec : video_processor_spec
+        if entry.payload isa Qwen3VLPreparedMedia
+            item = entry.payload
+            item.kind === entry.kind || throw(ArgumentError("prepared media kind mismatch"))
+            item.vision === vision_parameters ||
+                throw(ArgumentError("prepared media belongs to different vision parameters"))
+            item.processor === spec ||
+                throw(ArgumentError("prepared media processor settings have changed"))
+            grid = reshape(collect(item.grid), 3, 1)
+            push!(prepared, item)
+            image || push!(video_timestamps, collect(Float64, item.timestamps))
         else
-            item = qwen3_vl_process_video(
-                entry.payload;
-                fps=entry.fps,
-                frame_indices=entry.frame_indices,
-                target_fps=entry.target_fps,
-                min_frames=entry.min_frames,
-                max_frames=entry.max_frames,
-                frame_sampling=entry.frame_sampling,
-                spec=video_processor_spec,
-            )
+            item = _qwen3_vl_process_media_item(entry, spec)
+            grid = item.grid_thw
+            push!(prepared, nothing)
             push!(pixel_blocks, item.pixel_values)
-            push!(combined_grids, item.grid_thw)
-            push!(video_grids, item.grid_thw)
-            push!(original_video_sizes, item.original_size)
-            push!(resized_video_sizes, item.resized_size)
-            push!(video_timestamps, item.timestamps)
+            image || push!(video_timestamps, item.timestamps)
         end
+        push!(combined_grids, grid)
+        push!(image ? image_grids : video_grids, grid)
+        push!(image ? original_image_sizes : original_video_sizes, item.original_size)
+        push!(image ? resized_image_sizes : resized_video_sizes, item.resized_size)
     end
 
     return (;
-        pixel_values=reduce(hcat, pixel_blocks),
+        prepared,
+        pixel_values=_qwen3_vl_media_pixels(pixel_blocks),
         grid_thw=reduce(hcat, combined_grids),
         image_grid_thw=isempty(image_grids) ? nothing : reduce(hcat, image_grids),
         video_grid_thw=isempty(video_grids) ? nothing : reduce(hcat, video_grids),
@@ -860,9 +876,10 @@ end
 # Only merged visual tokens enter the language model. Avoid converting the
 # larger per-patch output or retaining it in the generation cache.
 function _qwen3_vl_chat_features(vision, processed, requested, text)
-    features = _qwen3_vl_generation_vision_features(vision, processed, requested)
+    requested == 0 && return nothing
+    features = _qwen3_vl_reuse_media(vision, processed, requested, eltype(text.embedding))
     features === nothing && return nothing
-    eltype(vision.patch_weight) === eltype(text.embedding) && return features
+    eltype(features.visual_embeddings) === eltype(text.embedding) && return features
     # The only mixed combination admitted by _qwen3_vl_check_generation_model
     # is Float32 vision with a BF16 decoder on the same device.
     return (; visual_embeddings=BFloat16.(features.visual_embeddings),
@@ -895,14 +912,14 @@ end
 function _qwen3_vl_prepare_chat(
     text_parameters, tokenizer, messages, requested;
     processor_spec, video_processor_spec, tools, add_vision_id,
-    cache=:dynamic, static_capacity=nothing,
+    cache=:dynamic, static_capacity=nothing, vision_parameters=nothing,
 )
     message_list = collect(Any, messages)
     media = _qwen3_vl_generation_media(message_list)
     processed = _qwen3_vl_generation_process_media(
         media,
         processor_spec,
-        video_processor_spec,
+        video_processor_spec; vision_parameters,
     )
     has_videos = processed.video_grid_thw !== nothing
     prompt = apply_qwen3_vl_chat_template(
@@ -1001,7 +1018,8 @@ encoding, mRoPE layout, vision tower, cached multimodal prefill, and
 incremental decode. Image content must carry a local path or 3D UInt8 array in
 `image`; video content must carry a frame sequence (paths or 3D UInt8 frames),
 a 4D UInt8 tensor (with optional `fps` and `frame_indices`), a decoded video,
-or a local container path in `video`.
+or a local container path in `video`. To reuse merged vision features across
+questions, supply a [`Qwen3VLPreparedMedia`](@ref) in the matching field.
 
 Pass `allow_fp32_vision=true` to use a Float32 vision tower with a BF16
 decoder. The main and DeepStack features are cast after visual merging.
@@ -1053,7 +1071,7 @@ function generate_hf_qwen3_vl(
     request = _qwen3_vl_prepare_chat(
         text_parameters, tokenizer, messages, requested;
         processor_spec, video_processor_spec, tools, add_vision_id,
-        cache, static_capacity=preflight.static_capacity,
+        cache, static_capacity=preflight.static_capacity, vision_parameters,
     )
     (; prompt_ids, rope_layout, processed, has_videos) = request
     vision_features = _qwen3_vl_chat_features(
@@ -1085,9 +1103,11 @@ end
 function _qwen3_vl_batch_chat_features(vision, text, prompts, options)
     options.requested == 0 && return nothing
     media = [p.processed for (p, budget) in zip(prompts, options.budgets) if budget > 0]
+    pixels = [m.pixel_values for m in media if m.pixel_values !== nothing]
     combined = (;
-        pixel_values=reduce(hcat, [m.pixel_values for m in media]),
+        pixel_values=_qwen3_vl_media_pixels(pixels),
         grid_thw=reduce(hcat, [m.grid_thw for m in media]),
+        prepared=reduce(vcat, [m.prepared for m in media]),
     )
     features = _qwen3_vl_chat_features(vision, combined, options.requested, text)
     # The decoder needs only merged tokens. Drop the larger per-patch output.
@@ -1102,7 +1122,7 @@ Greedy or sampled Qwen3-VL generation for a vector of independent image/video ch
 element is a message list accepted by `generate_hf_qwen3_vl`. Pass an integer
 `max_new_tokens` or one nonnegative budget per conversation, e.g. `[8, 0, 32]`.
 Zero-budget chats keep their input metadata and skip the vision tower. Process
-all other media in one vision pass. Left-pad to the longest expanded prompt
+all remaining raw media in one vision pass, reusing any prepared items. Left-pad to the longest expanded prompt
 and use a dynamic or static batch cache. The per-prompt prefill limit applies to the
 padded width. Attention storage also scales with the number of conversations.
 
@@ -1161,7 +1181,7 @@ function generate_hf_qwen3_vl_batch(
         item = _qwen3_vl_prepare_chat(
             text_parameters, tokenizer, messages, budget;
             processor_spec, video_processor_spec, tools, add_vision_id,
-            static_capacity=options.capacity,
+            static_capacity=options.capacity, vision_parameters,
         )
         length(item.prompt_ids) <= limit || throw(ArgumentError("batch prefill exceeds max_prefill_tokens"))
         item

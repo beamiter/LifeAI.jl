@@ -283,4 +283,14 @@ end
         "chapter168_qwen3_vl_video_preprocessing",
         "test_qwen3_vl_video_preprocessing.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter169_qwen3_vl_prepared_media",
+        "test_qwen3_vl_prepared_media.jl",
+    ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter170_qwen3_vl_real_tracking",
+        "test_qwen3_vl_real_tracking.jl",
+    ))
 end

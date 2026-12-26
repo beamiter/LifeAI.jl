@@ -1,5 +1,5 @@
 #!/usr/bin/env julia
-# Chapters 159–160 and 168. Reuse Chapter 158 inputs, checkpoint checks and CUDA loader.
+# Chapters 159–160 and 168–169. Reuse Chapter 158 inputs, checkpoint checks and CUDA loader.
 include(joinpath(@__DIR__, "verify_qwen3_vl_batch_cuda.jl"))
 using Random: MersenneTwister
 
@@ -73,6 +73,36 @@ function compare_case(model, chats, shared, name, steps; kwargs...)
     return signature, dynamic.results
 end
 
+function check_prepared_video(model, chats, cache, one, raw_rows)
+    # The last two fixture chats share one video. Its timing is already
+    # encoded in the saved object, so do not forward the original fps field.
+    video = first(only(chats[1]).content)
+    saved = Qwen3VLPreparedMedia(model.vision, video;
+        video_processor_spec=model.video_processor_spec)
+    prepared = map(chats) do chat
+        message = only(chat)
+        content = Any[item.type == "video" ? (type="video", video=saved) : item
+                      for item in message.content]
+        [merge(message, (; content))]
+    end
+    # A single video gives identical vision GEMM shapes for the two paths.
+    replay = run_batch_case(model, prepared[1:1], cache, length(only(one.ids)))
+    replay.cache === cache && cache.position == one.position && cache.active_batch_size == 1 &&
+        batch_signature(replay) == one ||
+        error("prepared video changed the raw single-video result or cache")
+    # Only the raw image enters the tower here. Compare bits within these
+    # cache modes, and check input geometry against both original prompts.
+    mixed, rows = compare_case(model, prepared, cache, "raw image and prepared video", 2)
+    function check_inputs(r, raw)
+        r.prompt_ids == raw.prompt_ids && r.video_timestamps == raw.video_timestamps &&
+            r.video_grid_thw == raw.video_grid_thw && r.image_grid_thw == raw.image_grid_thw ||
+            error("preparing the video changed the input")
+    end
+    check_inputs(only(replay.results), first(raw_rows))
+    foreach(check_inputs, rows, raw_rows)
+    return (; single_video_exact=true, mixed)
+end
+
 function measured_case(model, chats, cache, expected)
     GC.gc(true)
     CUDA.synchronize()
@@ -105,14 +135,26 @@ function check_batch_storage(model, previous)
             error("a neighboring limit changed the greedy prefix")
     end
     check_storage()
-    small, _ = compare_case(model, chats[2:3], cache, "two rows", 4)
+    small, small_rows = compare_case(model, chats[2:3], cache, "two rows", 4)
     check_storage()
     one, _ = compare_case(model, chats[2:2], cache, "one row", 6)
+    check_storage()
+    prepared = check_prepared_video(model, chats[2:3], cache, one, small_rows)
     check_storage()
     early, _ = compare_case(model, chats, cache, "early EOS", 8;
         stop_token_ids=[rows[1].generated_ids[1]])
     length.(early.ids) == [1, 8, 8] && early.ids[2:3] == greedy.ids[2:3] ||
         error("early stop changed another row")
+    check_storage()
+    # All first tokens would stop under the shared policy. Inherit it in
+    # column one, replace it in column two and disable it in column three.
+    independent, ir = compare_case(model, chats, cache, "independent stop IDs", 3;
+        stop_token_ids=[first(r.generated_ids) for r in rows],
+        stop_token_ids_by_request=[nothing, [rows[2].generated_ids[2]], Int[]])
+    for (r, full, n) in zip(ir, rows, 1:3)
+        r.stop_reason === (n == 3 ? :length : :eos) &&
+            isequal(r.trace, full.trace[1:n]) || error("wrong per-chat stop or prefix")
+    end
     check_storage()
     draws = rand(MersenneTwister(160), Float64, 8, 3)
     sampled, sr = compare_case(model, chats, cache, "sampling", 8; strategy=:sample,
@@ -134,14 +176,13 @@ function check_batch_storage(model, previous)
     long, _ = compare_case(model, chats, cache, "exact capacity", 32)
     check_storage()
     long.position == cache.capacity || error("expected a full cache")
-    for steps in (33, 8)
+    for (steps, invalid) in (
+        (33, (;)),
+        (8, (; strategy=:sample, sample_uniforms=fill(NaN, 8, 3))),
+        (8, (; stop_token_ids_by_request=[nothing, Int[], [0]])),
+    )
         try
-            if steps == 33
-                run_batch_case(model, chats, cache, steps)
-            else
-                run_batch_case(model, chats, cache, steps; strategy=:sample,
-                    sample_uniforms=fill(NaN, 8, 3))
-            end
+            run_batch_case(model, chats, cache, steps; invalid...)
             error("expected preflight rejection")
         catch err
             err isa ArgumentError || rethrow()
@@ -163,7 +204,8 @@ function check_batch_storage(model, previous)
     reset_qwen3_vl_static_kv_cache!(cache; clear=true)
     all(a -> all(iszero, a), storage) && isempty(cache) || error("clear failed")
     check_storage()
-    return (; greedy, limited, budgets, small, one, early, sampled, masked, masked_budgets, long,
+    return (; greedy, limited, budgets, small, one, prepared, early, independent,
+        sampled, masked, masked_budgets, long,
         sample_uniforms_by_row=[draws[:,b] for b in axes(draws, 2)],
         sample_probability_max_abs=maximum(errors), sampled_decisions=length(errors),
         masked_probability_max_abs=maximum(masked_errors), masked_decisions=length(masked_errors),

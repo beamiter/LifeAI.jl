@@ -927,6 +927,7 @@ source_files = [
     "src/models/qwen3_vl_cache.jl",
     "src/generation/hf_text_generation.jl",
     "src/generation/qwen3_vl_generation.jl",
+    "src/generation/qwen3_vl_media.jl",
     "ext/LifeAICUDAExt.jl",
     "scripts/verify_qwen3_vl_static_cache_cuda.jl",
     "scripts/qwen3_vl_long_reference_contract.jl",

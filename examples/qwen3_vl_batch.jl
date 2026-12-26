@@ -1,6 +1,7 @@
 #!/usr/bin/env julia
 # Run independent first-frame and video chats together. The second pass reuses
 # the first pass's K/V allocation and saves one replayable draw per step/column.
+# With --prepare, all three passes also share the same merged visual features.
 using LifeAI, CUDA, JSON3
 using BFloat16s: BFloat16
 using Random: MersenneTwister
@@ -15,7 +16,9 @@ function batch_token_limits(value)
 end
 
 function main(args)
-    length(args) in 2:4 || error("usage: julia --project=. examples/qwen3_vl_batch.jl MODEL_DIR VIDEO [MAX_NEW_TOKENS|FIRST_FRAME,VIDEO [uniform|adjacent_pairs]]")
+    prepare = !isempty(args) && last(args) == "--prepare"
+    prepare && (args = args[1:end-1])
+    length(args) in 2:4 || error("usage: julia --project=. examples/qwen3_vl_batch.jl MODEL_DIR VIDEO [MAX_NEW_TOKENS|FIRST_FRAME,VIDEO [uniform|adjacent_pairs]] [--prepare]")
     dir, video_path = abspath.(args[1:2])
     limits = batch_token_limits(length(args) >= 3 ? args[3] : "32")
     frame_sampling = length(args) == 4 ? args[4] : "uniform"
@@ -35,10 +38,19 @@ function main(args)
     vision = load_hf_qwen3_vl_vision_parameters(dir; target_dtype=BFloat16, to_device=CUDA.cu)
     decoder = load_hf_qwen3_vl_text_parameters(dir; target_dtype=BFloat16, to_device=CUDA.cu)
     tokenizer = load_hf_qwen3_vl_tokenizer(dir)
-    inputs = (vision, decoder, tokenizer, chats)
-    options = (; max_new_tokens=limits,
+    specs = (;
         processor_spec=load_hf_qwen3_vl_processor_config(joinpath(dir, "preprocessor_config.json")),
         video_processor_spec=load_hf_qwen3_vl_video_processor_config(joinpath(dir, "video_preprocessor_config.json")))
+    if prepare
+        for (chat, limit) in zip(chats, limits)
+            limit == 0 && continue
+            items = only(chat).content
+            media = Qwen3VLPreparedMedia(vision, first(items); specs...)
+            items[1] = media.kind === :image ? (type="image", image=media) : (type="video", video=media)
+        end
+    end
+    inputs = (vision, decoder, tokenizer, chats)
+    options = (; max_new_tokens=limits, specs...)
     greedy = generate_hf_qwen3_vl_batch(inputs...; options..., cache=:static)
     draws = rand(MersenneTwister(160), Float64, maximum(limits), length(chats))
     sample_options = (; strategy=:sample, temperature=0.85f0, top_k=32, top_p=0.92f0,
@@ -52,7 +64,7 @@ function main(args)
            max_new_tokens=limits[i], greedy=greedy.results[i].completion, sampled=sampled.results[i].completion,
            draws=draws[:, i])
     end
-    JSON3.pretty(stdout, (; frame_sampling, frame_indices=video.frame_indices, capacity=greedy.cache.capacity,
+    JSON3.pretty(stdout, (; frame_sampling, prepared_media=prepare, frame_indices=video.frame_indices, capacity=greedy.cache.capacity,
         replay_exact=true, rows))
     println()
 end
