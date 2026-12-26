@@ -1121,6 +1121,10 @@ end
         strategy=:sample,
     )
     invalid_sampling_options = (
+        (; presence_penalty=Inf),
+        (; frequency_penalty=-2.1),
+        (; sample_uniforms=[false]),
+        (; sample_uniforms=[1.0]),
         (; min_p=NaN),
         (; min_p=1.1),
         (; temperature=true, top_k=5, top_p=0.8),
@@ -1317,6 +1321,25 @@ end
     @test run(; repetition_penalty=2).generated_ids == [1, 3, 2]
     @test run(; repetition_penalty=2, repetition_window=1).generated_ids == [1, 2, 1]
     @test run(; repetition_penalty=2, penalize_prompt=false).generated_ids == [2, 1, 3]
+    @test run(; presence_penalty=0.75).generated_ids == [2, 2, 2]
+    @test run(; frequency_penalty=0.75).generated_ids == [2, 1, 2]
+    @test run(; frequency_penalty=0.75, penalize_prompt=false).generated_ids == [2, 2, 1]
+    @test run(; frequency_penalty=0.75, repetition_window=1).generated_ids == [2, 2, 2]
+    # The first adjusted score for ID 2 is 4/2 + 0.75 + 0.5, above ID 1.
+    boosted = run(; repetition_penalty=2, presence_penalty=-0.75,
+        frequency_penalty=-0.5, top_logprobs=1)
+    @test [t.top_logit for t in boosted.trace] == Float32[3.25, 3.75, 4.25]
+    @test all(t -> t.presence_penalty === -0.75f0 && t.frequency_penalty === -0.5f0,
+        boosted.trace)
+
+    # Penalizing only the latest ID 2 ties IDs 1 and 2 on the first two
+    # steps. Float32 conversion would round both draws to the same boundary.
+    draws = [0.5, prevfloat(0.5), prevfloat(1.0)]
+    replay = run(; top_k=2, presence_penalty=1, repetition_window=1,
+        sample_uniforms=draws, top_logprobs=1)
+    @test replay.generated_ids == [2, 1, 3]
+    @test [t.sample_uniform for t in replay.trace] == draws
+    @test all(t -> only(t.top_logprobs).token_id == 2, replay.trace)
     @test !hasproperty(run(), :trace)
     # A zero draw selects the lowest eligible ID. Token 1 has only exp(-1)
     # times the mass of token 2, so min_p=0.5 removes it on every step.
@@ -1344,6 +1367,10 @@ end
             max_new_tokens=1, min_p=0)
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
             max_new_tokens=1, repetition_penalty=1.25)
+        @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
+            max_new_tokens=1, presence_penalty=-0.25)
+        @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
+            max_new_tokens=1, frequency_penalty=0.25)
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
             max_new_tokens=1, top_logprobs=0)
         @test other.position == fields.position

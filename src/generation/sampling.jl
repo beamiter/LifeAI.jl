@@ -69,15 +69,34 @@ function _sampling_top_k_cutoff!(scores, scratch, k)
     # Use insertion only if we can afford at least eight updates per slot.
     if scores isa Vector && scratch isa Vector && budget >= 8k
         top = view(scratch, 1:k)
-        # Seeding from the tail, then scanning from the head, makes both
-        # increasing and decreasing inputs need at most k insertions.
-        copyto!(top, 1, scores, n - k + 1, k)
+        # For scores rising to a peak then falling, move a k-wide window
+        # toward the larger endpoint. Other inputs can yield any window.
+        lo, hi = 1, n - k + 1
+        @inbounds while lo < hi
+            mid = (lo + hi) ÷ 2
+            if scores[mid] < scores[mid + k]
+                lo = mid + 1
+            else
+                hi = mid
+            end
+        end
+        # Any k scores give a lower bound on the kth largest. Raising the
+        # tail seeds to that bound skips low insertions without changing
+        # the cutoff or the count strictly above it. Resolve ties on scores.
+        bound = minimum(view(scores, lo:(lo + k - 1)))
+        @inbounds for j in 1:k
+            top[j] = max(bound, scores[n - k + j])
+        end
         sort!(top; lt=(>), alg=Base.Sort.InsertionSort)
+        pending = 0
         @inbounds for i in 1:(n - k)
             value = scores[i]
             value > top[k] || continue
             budget -= 1
-            budget == 0 && break
+            if budget == 0
+                pending = i
+                break
+            end
             pos = k
             while pos > 1 && value > top[pos - 1]
                 top[pos] = top[pos - 1]
@@ -85,11 +104,18 @@ function _sampling_top_k_cutoff!(scores, scratch, k)
             end
             top[pos] = value
         end
-        budget > 0 && return top[k], count(==(top[k]), top)
+        pending == 0 && return top[k], count(==(top[k]), top)
+        # The shortlist already represents the scanned prefix and tail.
+        # Only the unprocessed middle can still displace its entries.
+        unseen = n - k - pending + 1
+        copyto!(scratch, k + 1, scores, pending, unseen)
+        candidates = view(scratch, 1:(k + unseen))
+    else
+        candidates = copyto!(scratch, scores)
     end
 
-    threshold = partialsort!(copyto!(scratch, scores), k; rev=true)
-    return threshold, k - count(>(threshold), scores)
+    threshold = partialsort!(candidates, k; rev=true)
+    return threshold, k - count(>(threshold), candidates)
 end
 
 function _sampling_top_k!(scores, scratch, k::Int)
@@ -113,19 +139,44 @@ function _sampling_top_k!(scores, scratch, k::Int)
     return
 end
 
-function _sampling_top_p!(scores, probabilities, k::Int, p::Float32, min_p)
+# Request-local scratch for sequential host draws. Never return these
+# buffers in a trace or store them on a model or a reusable KV cache.
+struct _SamplingWorkspace
+    scores::Vector{Float32}
+    probabilities::Vector{Float32}
+    ids::Vector{Int}
+    ranked::Vector{Float32}
+end
+
+_SamplingWorkspace() = _SamplingWorkspace(Float32[], Float32[], Int[], Float32[])
+
+function _sampling_top_p!(scores, probabilities, k::Int, p::Float32, min_p, workspace)
     # Rank only survivors, preserving vocabulary order on exact score ties.
     if k < length(scores)
-        ids = findall(isfinite, scores)
+        if workspace === nothing
+            ids = findall(isfinite, scores)
+        else
+            ids = empty!(workspace.ids)
+            sizehint!(ids, k; shrink=false)
+            for i in eachindex(scores)
+                isfinite(scores[i]) && push!(ids, i)
+            end
+        end
         sort!(ids; by=i -> scores[i], rev=true, alg=Base.Sort.MergeSort)
-    else
+    elseif workspace === nothing
         ids = sortperm(scores; rev=true, alg=Base.Sort.MergeSort)
+    else
+        ids = sortperm!(resize!(workspace.ids, k), scores; rev=true, alg=Base.Sort.MergeSort)
     end
 
     # Retain the zero-mass tail. Shortening these arrays changes the reduction
     # trees of softmax and cumsum, which can move a Float32 nucleus boundary.
     # Save just k values so both dense output buffers can double as scratch.
-    values = scores[ids]
+    values = if workspace === nothing
+        scores[ids]
+    else
+        map!(i -> scores[i], resize!(workspace.ranked, k), ids)
+    end
     k < length(scores) && fill!(scores, -Inf)
     copyto!(scores, values)
     softmax!(probabilities, scores)
@@ -147,11 +198,15 @@ end
 # AVX512-BF16 disabled. Every finite BF16 is exactly the high half of an
 # IEEE Float32. Keep non-host arrays on their backend's broadcast path.
 _sampling_float32(logits) = Float32.(logits)
+_sampling_float32!(dest, logits) = map!(Float32, resize!(dest, length(logits)), logits)
+_sampling_float32!(dest, logits::StridedVector{Float32}) =
+    copyto!(resize!(dest, length(logits)), logits)
 @static if Sys.ARCH === :x86_64 && Base.libllvm_version.major == 18
-    function _sampling_float32(logits::StridedVector{BFloat16})
+    _sampling_float32(logits::StridedVector{BFloat16}) = _sampling_float32!(Float32[], logits)
+    function _sampling_float32!(dest, logits::StridedVector{BFloat16})
         # Reinterpret the storage before indexing. At -O0 even loading a
         # scalar BF16 can flush a subnormal to signed zero on x86.
-        return map(reinterpret(UInt16, logits)) do bits
+        return map!(resize!(dest, length(logits)), reinterpret(UInt16, logits)) do bits
             reinterpret(Float32, UInt32(bits) << 16)
         end
     end
@@ -188,6 +243,7 @@ function _sampling_distribution(
     top_k=nothing,
     top_p=nothing,
     min_p=nothing,
+    workspace=nothing,
 )
     _sampling_length(logits, "logits")
     temperature isa Bool && throw(ArgumentError("`temperature` must not be Bool"))
@@ -200,7 +256,10 @@ function _sampling_distribution(
     isfinite(resolved_temperature) && resolved_temperature > 0 || throw(ArgumentError(
         "`temperature` must remain finite and positive at Float32 sampling precision",
     ))
-    scores = _sampling_float32(logits)
+    # Without scratch the returned arrays are owned by the caller. Host
+    # generation consumes them before the next draw reuses the workspace.
+    scores = workspace === nothing ? _sampling_float32(logits) :
+        _sampling_float32!(workspace.scores, logits)
     all(isfinite, scores) || throw(ArgumentError(
         "`logits` must remain finite at Float32 sampling precision",
     ))
@@ -211,12 +270,16 @@ function _sampling_distribution(
         # has a chance to subtract their maximum. Float64 can represent every
         # difference/temperature ratio of finite Float32 inputs; centering also
         # keeps tied maxima at zero rather than turning them into Inf - Inf.
+        # Keep this rare branch in Float64 without retaining a second pair
+        # of full-vocabulary buffers in every request.
+        workspace = nothing
         scores = Float64.(_sampling_float32(logits))
         scores .-= maximum(scores)
         scores ./= Float64(resolved_temperature)
     end
     k = length(scores)
-    probabilities = similar(scores)
+    probabilities = workspace === nothing ? similar(scores) :
+        resize!(workspace.probabilities, k)
     if top_k !== nothing
         top_k isa Integer && !(top_k isa Bool) || throw(ArgumentError(
             "`top_k` must be an integer other than Bool, or nothing",
@@ -250,7 +313,7 @@ function _sampling_distribution(
     # At p=1 skip the nucleus. A rounded Float32 cumulative sum may
     # reach one before small positive tail masses.
     if resolved_top_p < 1f0
-        _sampling_top_p!(scores, probabilities, k, resolved_top_p, min_p)
+        _sampling_top_p!(scores, probabilities, k, resolved_top_p, min_p, workspace)
     elseif min_p !== nothing && min_p > 0
         _sampling_min_p!(scores, min_p)
     end

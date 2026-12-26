@@ -755,6 +755,22 @@ end
             @test penalized.generated_ids[1] == first_run.generated_ids[1]
             @test [t.penalized_count for t in penalized.trace] == [0, 1, 1, 1]
             @test all(t -> t.repetition_penalty === 1.25f0, penalized.trace)
+            @test all(t -> !hasproperty(t, :frequency_penalty), penalized.trace)
+        end
+        # Count both copies of ID 5 for frequency, but only one for presence.
+        prompt = [5, 5]
+        adjusted = LifeAI._sampling_float32(vec(prefill_hf_qwen3_bf16!(session, prompt)))
+        adjusted[5] += 1f0 + 2 * 1.5f0
+        options = (; max_new_tokens=3, stop_token_ids=Int[],
+            presence_penalty=-1, frequency_penalty=-1.5)
+        greedy = generate_hf_qwen3_bf16!(session, prompt; strategy=:greedy, options...)
+        sampled = generate_hf_qwen3_bf16!(session, prompt; strategy=:sample,
+            top_k=1, rng=Xoshiro(196), options...)
+        @test greedy.generated_ids == sampled.generated_ids
+        for output in (greedy, sampled)
+            @test first(output.trace).top_logit == maximum(adjusted)
+            @test all(t -> t.presence_penalty === -1f0 &&
+                t.frequency_penalty === -1.5f0, output.trace)
         end
         generation_prefill_positions = Int[]
         generate_hf_qwen3_bf16!(
@@ -771,6 +787,11 @@ end
         @test generation_prefill_positions == [3, 5]
 
         callback_preflight_state = _qwen3_dense_session_state(session)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, strategy=:greedy, presence_penalty=true)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, strategy=:sample, frequency_penalty=2.01)
+        @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
             session, tokens; max_new_tokens=0, strategy=:greedy, min_p=0)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(

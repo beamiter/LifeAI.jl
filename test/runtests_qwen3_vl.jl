@@ -323,4 +323,9 @@ end
         "chapter195_qwen3_min_p",
         "test_qwen3_min_p.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter196_qwen3_penalties",
+        "test_qwen3_penalties.jl",
+    ))
 end

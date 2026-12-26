@@ -556,6 +556,32 @@ end
                 max_new_tokens=0, invalid...)
         end
 
+        opts = (; max_new_tokens=3, sample_uniforms=uniforms, stop_token_ids=Int[],
+                  strategy=:config, capture_distribution=true)
+        zeroed = generate_hf_text(bundle, "hi"; opts..., cache=:full,
+            presence_penalty=0.0, frequency_penalty=-0.0)
+        @test zeroed.trace == results[:full].trace
+        for mode in (:full, :dynamic, :static)
+            penalized = generate_hf_text(bundle, "hi"; opts..., cache=mode,
+                presence_penalty=0.25, frequency_penalty=0.5, penalize_prompt=false,
+                capture_logits=true)
+            history = Int[]
+            for t in penalized.trace
+                expected = copy(t.logits)
+                for id in unique(history)
+                    expected[id] -= 0.25f0 + 0.5f0 * count(==(id), history)
+                end
+                @test t.top_logit == maximum(expected)
+                @test t.penalized_count == length(unique(history))
+                @test t.distribution.logits == expected[t.distribution.token_ids] ./ t.temperature
+                push!(history, t.token_id)
+            end
+        end
+        @test_throws ArgumentError generate_hf_text(bundle, "hi"; max_new_tokens=0,
+            presence_penalty=-3)
+        @test_throws ArgumentError generate_hf_text(bundle, "hi"; max_new_tokens=0,
+            frequency_penalty=true)
+
         @test results[:full].strategy === :sample
         @test results[:full].generated_ids == results[:dynamic].generated_ids ==
               results[:static].generated_ids
@@ -597,4 +623,73 @@ end
             temperature=0.6,
         )
     end
+end
+
+@testset "Presence and frequency share the repetition window" begin
+    policy = LifeAI._hf_repetition_policy(2, 3, true;
+        presence_penalty=0.5, frequency_penalty=0.25)
+    history = LifeAI._hf_repetition_history(policy, [4, 1, 1, 2])
+    raw = Float32[4, -2, 1.5, 0]
+    # Last three IDs are 1, 1, 2. Multiply or divide once, then subtract
+    # 0.5 for presence and 0.25 per occurrence.
+    @test LifeAI._hf_repetition_scores(raw, history) == Float32[1, -4.75, 1.5, 0]
+    logits = reshape(raw, :, 1, 1)
+    token, step = LifeAI._hf_greedy_choice(logits, identity, true; repetition=history,
+                                            top_logprobs=1)
+    @test token == 3
+    @test step.penalized_count == 2
+    @test step.presence_penalty === 0.5f0
+    @test step.frequency_penalty === 0.25f0
+    @test only(step.top_logprobs).token_id == 1
+    @test step.logits == raw
+    @test LifeAI._hf_repetition_scores(raw, history) == Float32[1.25, -4.75, 0, 0]
+    LifeAI._hf_remember!(history, 2)
+    @test LifeAI._hf_repetition_scores(raw, history) == Float32[4, -5, 0, 0]
+    @test raw == Float32[4, -2, 1.5, 0]
+
+    reward = LifeAI._hf_repetition_policy(1, nothing, false;
+        presence_penalty=-2, frequency_penalty=-0.5)
+    history = LifeAI._hf_repetition_history(reward, [2, 2, 2])
+    @test LifeAI._hf_repetition_scores(raw, history) === raw
+    for _ in 1:2
+        LifeAI._hf_remember!(history, 3)
+    end
+    token, sampled = LifeAI._hf_sample_choice(logits, identity, Xoshiro(196);
+        repetition=history, temperature=0.5, top_k=4, top_p=1, min_p=0.5,
+        sample_uniform=0, capture_distribution=true, capture_logits=true)
+    @test token == 3
+    @test sampled.distribution.logits == Float32[9]
+    @test sampled.logits == raw
+    @test sampled.penalized_count == 1
+    for invalid in (true, nothing, NaN, Inf, "0", nextfloat(2.0), prevfloat(-2.0),
+                    1e-80, -1e-80)
+        @test_throws ArgumentError LifeAI._hf_repetition_policy(1, nothing, true;
+            presence_penalty=invalid)
+        @test_throws ArgumentError LifeAI._hf_repetition_policy(1, nothing, true;
+            frequency_penalty=invalid)
+    end
+end
+
+@testset "Sampling workspace reuses storage without aliasing captured steps" begin
+    rng = Xoshiro(196)
+    workspace = LifeAI._SamplingWorkspace()
+    choose(x, opts; work=nothing) = LifeAI._hf_sample_choice(reshape(x, :, 1, 1),
+        identity, rng; opts..., workspace=work, capture_logits=true,
+        capture_distribution=true, top_logprobs=3, sample_uniform=prevfloat(0.5))
+    first_step = choose(Float32[1, 3, 2], (; temperature=1, top_k=3, top_p=1);
+                        work=workspace)
+    snapshot = deepcopy(first_step)
+    for x in (randn(rng, Float32, 32768), Float32[10, 10, 9, -1],
+              Float32[-0.0, 0, 0, -0.0, -1], randn(rng, Float16, 257)),
+        (t, k, p, m) in ((0.8f0, 40, 0.9, 0.1), (1f0, 1, 0.5, 0),
+                         (1f0, length(x), 0.95, 0), (1f-38, 3, 0.8, 0.3))
+        opts = (; temperature=t, top_k=k, top_p=p, min_p=m)
+        @test isequal(choose(x, opts; work=workspace), choose(x, opts))
+        @test isequal(first_step, snapshot)
+    end
+    logits = randn(rng, Float32, 32768, 1, 1)
+    draw() = LifeAI._hf_sample_choice(logits, identity, rng; workspace,
+        temperature=0.8f0, top_k=40, top_p=0.9f0, min_p=0.1f0, sample_uniform=0.25)
+    draw()
+    @test (@allocated draw()) < sizeof(logits)
 end

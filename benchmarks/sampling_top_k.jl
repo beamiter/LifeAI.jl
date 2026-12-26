@@ -40,3 +40,7 @@ for k in (32, 40, 50, 256)
     compare_top_k("random", logits, k)
 end
 compare_top_k("ascending then descending", [-Float32(abs(i - n ÷ 2)) for i in 1:n], 40)
+compare_top_k("off-centre peak", [-Float32(abs(i - n ÷ 8)) for i in 1:n], 40)
+# A long flat prefix can hide a later peak from the initial window search.
+compare_top_k("flat then rising", vcat(zeros(Float32, n - 10_000),
+    Float32.(1:9_900), zeros(Float32, 100)), 40)

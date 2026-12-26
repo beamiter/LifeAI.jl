@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[Qwen3 频次与出现惩罚](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter196_qwen3_penalties.md)支持用 `presence_penalty` 调低已出现词元的分数，用 `frequency_penalty` 对重复次数更多的词元加大调整。文本和视觉生成可共用历史窗口规则，批量聊天支持逐列设置。CPU 采样复用请求内的分数与概率缓冲区。[真实权重对照](examples/qwen3_min_p.jl) · [分配量基准](benchmarks/sampling_workspace.jl)
+
 [Qwen3 相对概率采样](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter195_qwen3_min_p.md)支持在 top-k 和 top-p 之后用 `min_p=0.1` 保留概率至少为最高值十分之一的词元。Qwen3-VL 批量聊天可以逐列设置阈值。另有[真实权重示例](examples/qwen3_min_p.jl)逐步复算候选和采样概率，以及[CPU 基准](benchmarks/sampling_top_k.jl)测量小 k 筛选的耗时与分配。
 
 [Qwen3 逐词元对数概率](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter194_qwen3_logprobs.md)支持用 `top_logprobs=3` 查看选中词元和模型原始分数最高的三个候选。用 `exp(step.model_logprob)` 读取模型在完整词表上给出的概率，与筛选后的 `step.sampled_probability` 对照。Qwen3-VL 批量请求可逐列设置候选数。

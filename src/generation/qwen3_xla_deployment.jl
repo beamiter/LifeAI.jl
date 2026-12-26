@@ -1114,8 +1114,8 @@ Generate from a reusable single-tree XLA session.
     temperature/top-k/top-p policy of the eager deployment path. Only this
     strategy supports the optional `min_p` filter after top-p.
 
-`sample_uniforms` replaces the RNG draws with a fixed sequence, which is how
-the two sampling strategies are compared token by token.
+`sample_uniforms` replaces the RNG draws with a fixed sequence. Host sampling
+preserves Float64 draws. Use Float32 draws to compare with device sampling.
 `on_token`, when supplied, is called as `on_token(token_id)` after the cache
 mutation for that generation stage has been committed to `session.position`.
 `on_text(piece)` runs after `on_token` for each nonempty, complete UTF-8
@@ -1123,8 +1123,9 @@ fragment. Returning `:stop` from `on_text` retains the current token and
 ends generation with `:callback`, unless EOS was reached on that step.
 `stop_strings` hides matched delimiters from `on_text` and `completion`
 and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
-Only `:sample` sessions return logits to the host and support a non-unit
-`repetition_penalty`. The history excludes XLA padding and accepts
+Only `:sample` sessions return logits to the host and support
+`repetition_penalty`, `presence_penalty` and `frequency_penalty`.
+The history excludes XLA padding and accepts
 `repetition_window` and `penalize_prompt` as in [`generate_hf_text`](@ref).
 In this mode, setting `top_logprobs` also returns a per-step `trace` with
 raw model log probabilities. Device-only strategies reject this option.
@@ -1138,6 +1139,8 @@ function generate_hf_qwen3_bf16_xla!(
     top_p=nothing,
     min_p=nothing,
     repetition_penalty=1f0,
+    presence_penalty=0f0,
+    frequency_penalty=0f0,
     repetition_window=nothing,
     penalize_prompt=true,
     top_logprobs=nothing,
@@ -1153,9 +1156,10 @@ function generate_hf_qwen3_bf16_xla!(
     _qwen3_session_callback_preflight(on_token, "on_token")
     session.strategy === :sample || min_p === nothing || throw(ArgumentError(
         "min_p requires an XLA session compiled with strategy=:sample"))
-    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
-    session.strategy === :sample || policy.penalty == 1f0 || throw(ArgumentError(
-        "a non-unit repetition_penalty requires an XLA session compiled with strategy=:sample"))
+    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
+        presence_penalty, frequency_penalty)
+    session.strategy === :sample || !_hf_repetition_enabled(policy) || throw(ArgumentError(
+        "token history penalties require an XLA session compiled with strategy=:sample"))
     top_logprobs = _hf_logprob_count(top_logprobs, session.model.vocab_size)
     session.strategy === :sample || top_logprobs === nothing || throw(ArgumentError(
         "top_logprobs requires an XLA session compiled with strategy=:sample"))
@@ -1211,10 +1215,17 @@ function generate_hf_qwen3_bf16_xla!(
         session.strategy === :greedy && throw(ArgumentError(
             "sample_uniforms requires a sampling strategy",
         ))
-        uniforms = Float32[
-            _validate_device_sampling_uniform(value)
-            for value in vec(collect(sample_uniforms))
-        ]
+        uniforms = vec(collect(sample_uniforms))
+        if session.strategy === :device_sample
+            uniforms = Float32[_validate_device_sampling_uniform(value) for value in uniforms]
+        else
+            # Rounding an explicit draw to Float32 can move it across a CDF
+            # boundary or turn a valid value just below one into one.
+            all(value -> value isa Real && !(value isa Bool) &&
+                isfinite(value) && 0 <= value < 1, uniforms) || throw(ArgumentError(
+                    "sample_uniforms values must be finite and in [0, 1)",
+                ))
+        end
         length(uniforms) >= plan.max_new_tokens || throw(ArgumentError(
             "sample_uniforms must supply one value per requested token",
         ))
@@ -1240,6 +1251,7 @@ function generate_hf_qwen3_bf16_xla!(
         top_p_state = Reactant.to_rarray(Float32[options.top_p])
     end
 
+    workspace = session.strategy === :sample ? _SamplingWorkspace() : nothing
     key_positions = Reactant.to_rarray(qwen3_xla_key_positions(plan))
     position_state = Reactant.to_rarray(zeros(Int32, 1))
     reset_hf_qwen3_bf16_xla_session!(session)
@@ -1300,6 +1312,7 @@ function generate_hf_qwen3_bf16_xla!(
             min_p,
             repetition,
             top_logprobs,
+            workspace,
             sample_uniform=uniforms === nothing ? nothing : uniforms[step],
         )
         trace === nothing || push!(trace, merge((; step), token_trace))

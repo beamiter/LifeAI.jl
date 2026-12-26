@@ -11,6 +11,7 @@ if isdefined(@__MODULE__, :LifeAI)
         device_sample_token,
         _sample_categorical,
         _sample_token,
+        _SamplingWorkspace,
         _sampling_distribution
 else
     include(joinpath(@__DIR__, "..", "src", "generation", "sampling.jl"))
@@ -178,9 +179,11 @@ end
     # Reference the full vocabulary at every stage, including the -Inf tail.
     # Numeric comparison breaks top-k ties (including signed zeros) by index.
     rng = Xoshiro(257)
+    workspace = _SamplingWorkspace()
     for (logits, temperature, k) in (
         (randn(rng, Float32, 4097), 0.8f0, 40),
         (randn(rng, Float32, 1025), 0.6f0, 257),
+        (rand(rng, -2:2, 513), 0.8f0, 513),
         (rand(rng, -3:3, 513), 1f0, 128),
         (Float32[-0.0, 0, -0.0, 0, -1], 1f0, 3),
         (Float32[3, 3, 2, 1], 0.7f0, 1),
@@ -190,8 +193,11 @@ end
         (randn(rng, Float32, 32_768), 0.8f0, 40),
         (repeat(Float32[-0.0, 0, -1, 0], 512), 1f0, 15),
         (repeat(Float32[10, 10, 9, 8], 512), 1f-38, 16),
-        # A rising prefix and low tail exhaust the insertion budget.
+        # Off-centre peaks, including a tie across the cutoff.
         (vcat(Float32.(1:4000), zeros(Float32, 96)), 32f0, 16),
+        (Float32[8 - abs(i - 2901) for i in 1:4096], 1f0, 16),
+        # A flat first half hides the peak and exhausts the insertion budget.
+        (vcat(zeros(Float32, 2250), Float32.(1:1750), zeros(Float32, 96)), 32f0, 16),
     )
         original = copy(logits)
         scores, _ = _sampling_distribution(logits; temperature)
@@ -210,6 +216,8 @@ end
             actual, probs = _sampling_distribution(logits; temperature, top_k=k, top_p=p)
             @test isequal(actual, expected)
             @test isequal(probs, softmax(expected))
+            reuse = _sampling_distribution(logits; temperature, top_k=k, top_p=p, workspace)
+            @test isequal(reuse, (actual, probs))
         end
         @test isequal(logits, original)
     end
@@ -242,6 +250,8 @@ end
     scores, probabilities = _sampling_distribution(view(raw, :))
     @test isequal(scores, expected)
     @test probabilities == softmax(collect(expected))
+    work = _SamplingWorkspace()
+    @test isequal(_sampling_distribution(view(raw, :); workspace=work), (scores, probabilities))
     if isdefined(@__MODULE__, :LifeAI)
         logits = reshape(raw, :, 1, 1)
         token, trace = LifeAI._hf_greedy_choice(logits, identity, true)

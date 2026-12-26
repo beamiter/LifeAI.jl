@@ -1101,6 +1101,7 @@ function _qwen3_session_choice(
     repetition=nothing,
     top_logprobs=nothing,
     sample_uniform=nothing,
+    workspace=nothing,
 )
     return strategy === :greedy ?
         _hf_greedy_choice(logits, host, false; repetition, top_logprobs) :
@@ -1115,6 +1116,7 @@ function _qwen3_session_choice(
             repetition,
             top_logprobs,
             sample_uniform,
+            workspace,
         )
 end
 
@@ -1130,8 +1132,9 @@ after `on_token(token_id)` and can return `:stop` to end with `:callback`.
 An EOS token takes priority. The return value of `on_token` is ignored.
 `stop_strings` hides matched delimiters from `on_text` and `completion`
 and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
-Both strategies support `repetition_penalty`, `repetition_window` and
-`penalize_prompt`. History starts fresh for every request.
+Both strategies support `repetition_penalty`, `presence_penalty` and
+`frequency_penalty`. All three use the same `repetition_window` and
+`penalize_prompt` settings. History starts fresh for every request.
 Use `top_logprobs` for raw model log probabilities as in [`generate_hf_text`](@ref).
 """
 function generate_hf_qwen3_bf16!(
@@ -1144,6 +1147,8 @@ function generate_hf_qwen3_bf16!(
     top_p=nothing,
     min_p=nothing,
     repetition_penalty=1f0,
+    presence_penalty=0f0,
+    frequency_penalty=0f0,
     repetition_window=nothing,
     penalize_prompt=true,
     top_logprobs=nothing,
@@ -1190,7 +1195,8 @@ function generate_hf_qwen3_bf16!(
         session.model.vocab_size,
     )
 
-    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
+    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
+        presence_penalty, frequency_penalty)
     top_logprobs = _hf_logprob_count(top_logprobs, session.model.vocab_size)
     stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     if requested == 0
@@ -1216,6 +1222,7 @@ function generate_hf_qwen3_bf16!(
     )
 
     repetition = _hf_repetition_history(policy, prompt_ids)
+    workspace = resolved_strategy === :sample ? _SamplingWorkspace() : nothing
     prefill_started = time_ns()
     logits = prefill_hf_qwen3_bf16!(
         session,
@@ -1236,6 +1243,7 @@ function generate_hf_qwen3_bf16!(
         min_p,
         repetition,
         top_logprobs,
+        workspace,
     )
     prefill_seconds = (time_ns() - prefill_started) / 1.0e9
     push!(generated_ids, token_id)
@@ -1257,6 +1265,7 @@ function generate_hf_qwen3_bf16!(
                 min_p,
                 repetition,
                 top_logprobs,
+                workspace,
             )
             push!(generated_ids, token_id)
             push!(trace, merge((; step), token_trace))

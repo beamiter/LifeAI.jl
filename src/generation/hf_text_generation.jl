@@ -134,6 +134,7 @@ function _hf_sample_choice(
     top_k,
     top_p,
     min_p=nothing,
+    workspace=nothing,
     repetition=nothing,
     top_logprobs=nothing,
     sample_uniform=nothing,
@@ -148,6 +149,7 @@ function _hf_sample_choice(
         top_k,
         top_p,
         min_p,
+        workspace,
     )
     # Preserve an explicit draw's type until `_sample_categorical` validates it
     # and compares it at host precision. In particular, pre-converting here
@@ -235,7 +237,11 @@ before greedy selection or temperature and top-k/top-p sampling. Negative
 scores are multiplied by the penalty, other scores divided by it. Set
 `penalize_prompt=false` to count generated IDs only. `repetition_window=N`
 limits history to the last N IDs (default all). Captured logits remain raw.
-Ranks, margins and sampling probabilities use adjusted scores.
+For each token appearing `count` times in this same history, subtract
+`presence_penalty + frequency_penalty * count` after the multiplicative
+adjustment. Both options default to zero and accept values in [-2, 2].
+Negative values encourage reuse. Ranks, margins and sampling probabilities
+use adjusted scores.
 
 For sampling, `min_p` in [0, 1] keeps candidates with probability at least
 `min_p` times the largest probability after temperature, top-k and top-p.
@@ -260,6 +266,8 @@ function generate_hf_text(
     top_p=nothing,
     min_p=nothing,
     repetition_penalty=1f0,
+    presence_penalty=0f0,
+    frequency_penalty=0f0,
     repetition_window=nothing,
     penalize_prompt=true,
     top_logprobs=nothing,
@@ -323,7 +331,8 @@ function generate_hf_text(
     stops = _qwen3_stop_token_set(raw_stops, model.vocab_size)
     _qwen3_session_callback_preflight(on_token, "on_token")
     stream = _qwen3_text_stream(tokenizer, on_text; stop_strings, errors=decode_errors, skip_special_tokens)
-    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
+    policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
+        presence_penalty, frequency_penalty)
     top_logprobs = _hf_logprob_count(top_logprobs, model.vocab_size)
 
     generated = copy(prompt_ids)
@@ -346,6 +355,7 @@ function generate_hf_text(
     )
 
     repetition = _hf_repetition_history(policy, prompt_ids)
+    workspace = resolved_strategy === :sample ? _SamplingWorkspace() : nothing
     host = cpu_device()
     logits = nothing
     if cache === :dynamic
@@ -388,6 +398,7 @@ function generate_hf_text(
                 host,
                 rng;
                 sampling...,
+                workspace,
                 repetition,
                 top_logprobs,
                 sample_uniform=uniforms === nothing ? nothing : uniforms[step],
