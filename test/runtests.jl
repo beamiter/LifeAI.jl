@@ -170,6 +170,7 @@ end
 
     @testset "Chapter 20 — XLA deployment" begin
         include(chapter_test("episode05_deployment_memory_and_sampling", "chapter20_qwen3_8b_xla_deployment", "test_qwen3_xla_deployment.jl"))
+        include(chapter_test("episode05_deployment_memory_and_sampling", "chapter20_qwen3_8b_xla_deployment", "test_bf16_static_prefix.jl"))
     end
 
     @testset "Chapter 21 — Resident HTTP service" begin

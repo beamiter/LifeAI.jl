@@ -27,6 +27,14 @@ function _bf16a_static_attention(
     _, num_kv_heads, max_len, _ = size(keys_cache)
     groups = num_heads ÷ num_kv_heads
     kv_batches = num_kv_heads * batch_size
+    query_limits = query_tokens == 1 ?
+        valid_length : repeat(valid_length; outer=groups)
+    visible = reshape(key_positions, 1, max_len, 1) .<= query_limits
+    # The last query in a chunk sees the entire written prefix except left
+    # padding. Reuse that row across heads, keeping per-query causality below.
+    # Mask the permuted operands only: zero weight times a stale NaN or Inf
+    # would contaminate the product, and the cache must remain untouched.
+    active = query_tokens == 1 ? visible : visible[query_tokens:query_tokens, :, :]
     q5 = reshape(
         permutedims(queries, (3, 1, 2, 4)),
         query_tokens, head_dim, groups, num_kv_heads, batch_size,
@@ -39,11 +47,9 @@ function _bf16a_static_attention(
         permutedims(keys_cache, (1, 3, 2, 4)),
         head_dim, max_len, kv_batches,
     )
+    k3 .= ifelse.(active, k3, zero(BFloat16))
     scores = _bf16a_batched_mul(q3, k3)
     scaled = _bf16a_f32(BFloat16.(_bf16a_f32(scores) .* scaling))
-    query_limits = query_tokens == 1 ?
-        valid_length : repeat(valid_length; outer=groups)
-    visible = reshape(key_positions, 1, max_len, 1) .<= query_limits
     masked = ifelse.(visible, scaled, _BF16_MASK_MIN)
     maxima = maximum(masked; dims=2)
     exponents = exp.(masked .- maxima)
@@ -53,6 +59,7 @@ function _bf16a_static_attention(
         permutedims(values_cache, (1, 3, 2, 4)),
         head_dim, max_len, kv_batches,
     )
+    v3 .= ifelse.(active, v3, zero(BFloat16))
     context3 = _bf16a_batched_mul(v3, permutedims(weights, (2, 1, 3)))
     context5 = permutedims(
         reshape(

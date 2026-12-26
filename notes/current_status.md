@@ -6,7 +6,7 @@
 
 ## 2026-12-26 提示词复用与静态缓存有效区
 
-[第 201 章](episodes/episode10_qwen3_vl_efficient_generation/chapter201_qwen3_reusable_scoring.md)增加 `HFScoringPrompt`。Qwen3、GPT-2、Qwen3 BF16 和 Qwen3-VL 可以跨轮复用提示词的 K/V 和首词元分布。每轮支持更换候选和排序方式。单词元候选直接查询分数，多词元候选在本轮内共享前缀。通用文本模型的静态解码只处理有效的 K/V，`XLAKVDecoder` 则在固定形状的计算中将无效部分视为零，防止 NaN 和无穷值污染注意力输出。
+[第 201 章](episodes/episode10_qwen3_vl_efficient_generation/chapter201_qwen3_reusable_scoring.md)增加 `HFScoringPrompt`。Qwen3、GPT-2、Qwen3 BF16 和 Qwen3-VL 可以跨轮复用提示词的 K/V 和首词元分布。每轮支持更换候选和排序方式。单词元候选直接查询分数，多词元候选在本轮内共享前缀。通用文本模型的静态解码只处理有效的 K/V，`XLAKVDecoder` 和 BF16 XLA 的解码与分块预填充在固定形状的计算中将无效部分视为零，防止 NaN 和无穷值污染注意力输出。
 
 ## 2026-12-26 候选打分效率与提示词一致性
 

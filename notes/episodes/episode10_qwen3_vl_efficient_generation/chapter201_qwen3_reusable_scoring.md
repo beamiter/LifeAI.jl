@@ -52,12 +52,14 @@ second_round = score_hf_continuations(prepared, answers; ranking=:mean)
 
 Julia 1.12.6、Zen 4 CPU、单线程 OpenBLAS、`-O0`。Qwen3-0.6B 修订版 `c1899de289a04d12100db370d81485cdf75e47ca`，Float32，静态缓存容量 256，提示词占 25 个词元。三组候选分别有 3、3、5 项，均为单词元。三组首选都是“巴黎”。两种方式的完整返回值逐项相等。
 
-| 每次测量处理三组候选 | 预填充次数 | 总耗时中位数（秒） | 累计分配中位数（字节） |
-|---|---:|---:|---:|
-| 每组单独打分 | 3 | 10.851 | 581,422,152 |
-| 准备一次后复用 | 1 | 3.753 | 194,455,304 |
+计时包括创建打分对象、提示词编码、缓存分配、预填充和候选打分。加载模型和生成聊天模板在计时前完成。每个进程先预热，再交替顺序测三轮，取各项中位数。每轮独立打分需要预填充三次，复用时只需一次。
 
-计时包括创建打分对象、提示词编码、缓存分配、预填充和候选打分。模型加载和生成聊天模板在计时前完成。预热后交替顺序测三轮，这次约加速 2.89 倍，累计分配量减少 66.6%。累计分配量不反映峰值内存。共享主机同时运行其他测试，耗时只用于说明该输入下的差异。
+| 测量 | 独立打分（秒） | 复用（秒） | 加速倍数 | 独立打分分配（字节） | 复用分配（字节） |
+|---|---:|---:|---:|---:|---:|
+| 初次测量 | 10.851 | 3.753 | 2.89 | 581,422,152 | 194,455,304 |
+| 最终脚本新进程复测 | 5.630 | 1.887 | 2.98 | 581,420,880 | 194,455,464 |
+
+两次测量的累计分配量都减少了 66.6%。累计分配量不反映峰值内存。共享主机同时运行其他测试，绝对耗时波动明显，不能用两次的时间差判断版本间的速度变化。
 
 计时中设 `max_candidate_tokens=1`。随后将上限改为 2，重新准备对象，给带标点的四个双词元候选按均值排序。复用与独立打分结果相等，均只解码两步，重新查询第一组也得到原结果。
 
@@ -75,6 +77,8 @@ Julia 1.12.6、Zen 4 CPU、单线程 OpenBLAS、`-O0`。Qwen3-0.6B 修订版 `c1
 
 通用文本模型的 `StaticGPTKVCache` 在普通解码时能从主机读取当前位置，只把有效的 K/V 送去做类型转换、维度重排和矩阵乘法。满容量的 Float32 输入可直接使用原数组。`XLAKVDecoder` 编译时位置是跟踪标量，因此保留固定形状，在矩阵乘法前把参与计算的无效 K/V 替换为零，同时在 softmax 前把无效位置的分数设为负无穷。这不会清空原缓存里的尾部数据。
 
+[Qwen3 BF16 XLA](../../../src/models/bf16_xla.jl) 有独立的注意力实现，单步解码和分块预填充共用它。一个块里最后一个词元能看到截至本块末尾的所有有效位置。用这一行的可见范围排除左填充和未写入的尾部，先在重排后的 K/V 中把这两部分替换为零。计算 softmax 时仍分别使用每一行的因果掩码，避免前面的词元看见后面的词元。屏蔽只作用于计算用的临时数组。
+
 [单步注意力基准](../../../benchmarks/static_kv_prefix.jl)用相同输入对照第 200 章的实现。Float32、头维度 64、8 个查询头、2 个 K/V 头、批量大小 1、物理容量 4,096。采用 Julia 默认优化等级，预热后交替测量 31 轮。每种长度均先核对截断后的独立参考结果。
 
 | 有效长度 | 原实现分配（字节） | 本章分配（字节） | 减少比例 |
@@ -87,11 +91,12 @@ Julia 1.12.6、Zen 4 CPU、单线程 OpenBLAS、`-O0`。Qwen3-0.6B 修订版 `c1
 
 ## 验证范围
 
-CPU 回归共通过 17,111 项。其中，文本、静态缓存、BF16 部署、MoE 和任务评估的 11 个文件通过 3,177 项，Episode 09 与 10 通过 13,934 项。另有 1 项 Qwen3-VL-2B 真实权重检查因未配置模型目录跳过。重复运行只计一次。单独执行的共享前缀压力测试、真实权重检查和 XLA 编译检查未计入该总数。
+CPU 回归共通过 17,144 项。其中，文本、静态缓存、BF16 部署、MoE 和任务评估的 12 个文件通过 3,210 项，Episode 09 与 10 通过 13,934 项。另有 1 项 Qwen3-VL-2B 真实权重检查因未配置模型目录跳过。重复运行只计一次。另有 10,860 项共享前缀压力测试、17 项 BF16 真实权重检查和 51 项 XLA 编译检查通过。加上这些独立检查，共通过 28,072 项。
 
 - [文本复用](../../../test/episodes/episode02_qwen3_end_to_end_parity/chapter09_qwen3_sampling_performance/test_reusable_scoring.jl)覆盖容量边界、重复项、修改输入和历史结果、解码抛错后的恢复、BF16 输出缓冲区覆盖，以及四线程下八个任务共用一个打分对象。GPT-2 另用字节级 BPE 检查空格和分词边界。
 - [视觉复用](../../../test/episodes/episode10_qwen3_vl_efficient_generation/chapter201_qwen3_reusable_scoring/test_qwen3_vl_reusable_scoring.jl)用微型解码器和测试视觉塔覆盖图像与视频混合输入、mRoPE 边界、动态和静态缓存、Float32 与 BF16。准备成功后即使清空原消息和帧列表，多轮打分仍能复现原结果，视觉塔调用计数保持为一次。
 - [静态注意力](../../../test/episodes/episode01_transformer_and_training_foundations/chapter02_gpt_xla_kv_cache/test_static_prefix.jl)把无效槽位填成 NaN 和正负无穷，比较不同头数、批量和长度的输出与手工截断的参考实现。另以双样本 GQA 模型按位置解码至满容量，逐步对照无缓存结果。实际在 CPU 上编译运行 Reactant，4 步解码复用同一个编译结果，额外 16 项检查全部通过。
+- [BF16 XLA 静态缓存](../../../test/episodes/episode05_deployment_memory_and_sampling/chapter20_qwen3_8b_xla_deployment/test_bf16_static_prefix.jl)通过 33 项普通 CPU 检查和 30 项额外的 Reactant CPU 编译检查。单步解码和三词元分块分别在三个不同的写入位置复用编译结果。每行对照单独截取有效位置的参考输出，同时验证左填充、无效尾部和原缓存内容。[分块预填充集成测试](../../../test/episodes/episode05_deployment_memory_and_sampling/chapter20_qwen3_8b_xla_deployment/test_qwen3_xla_deployment_xla.jl)在 CPU 编译后再通过 5 项检查。连续两个四词元块把位置推进至 4 和 8，第二块末位的首选词元与整段前向结果一致。这里没有测量 BF16 XLA 的吞吐量。
 - [共享前缀压力测试](../../../test/episodes/episode10_qwen3_vl_efficient_generation/chapter199_qwen3_continuation_scoring/stress_shared_prefixes.jl)通过 10,860 项，包括深度 100,000 的路径和 1,000 个不同的首词元。MoE 专家卸载会话原有的 328 项检查全部通过。
 
 未运行全仓测试，也未验证实际 GPU 或大型 MoE 权重。Qwen3、GPT-2 的外部参考数据未配置。视觉测试保留 Julia 1.12 下来自图片依赖的 `PNGFiles.save` 兼容性警告。
@@ -114,6 +119,12 @@ rm -f "$previous"
 julia -O0 --project=. test/runtests_qwen3_vl.jl
 julia -O0 --project=. test/episodes/episode10*/chapter199*/stress_shared_prefixes.jl
 LIFEAI_TEST_XLA=true julia -O0 --project=. test/episodes/episode01*/chapter02*/test_static_prefix.jl
+LIFEAI_TEST_XLA=true julia -O0 -Cnative,-avx512bf16 --project=. test/episodes/episode05*/chapter20*/test_bf16_static_prefix.jl
+julia -O0 -Cnative,-avx512bf16 --project=. -e '
+    using Test, Random, Lux
+    import LifeAI
+    include(abspath(only(ARGS)))
+' test/episodes/episode05*/chapter20*/test_qwen3_xla_deployment_xla.jl
 julia -O0 -t4 --project=. -e '
     using Test, Random, Lux
     import LifeAI
