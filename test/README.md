@@ -47,8 +47,11 @@ test/
     │   ├── chapter46_qwen3_vl_static_cache/
     │   └── ...
     ├── episode11_embodied_multimodal_agent/
-    └── episode12_vision_transformers/
-        └── chapter171_vision_transformer/
+    ├── episode12_vision_transformers/
+    │   └── chapter171_vision_transformer/
+    └── episode13_latent_models/
+        ├── chapter172_autoencoders/
+        └── chapter173_vector_quantization/
 ```
 
 ## Chapter 索引
@@ -109,6 +112,8 @@ test/
 | 10 | 149 | 多图顺序/geometry、Float32/BF16 raw 生成、dynamic/static/reuse、精确上下文预算、坏图保留旧 cache，以及 BF16 context GEMM 步长/动态形状 GPU 回归 |
 | 10 | 151–152、157–170 | 视频容器与抽帧、批量缓存、逐会话生成上限和停止词元、采样回放、视觉特征复用、定位与逐帧跟踪 |
 | 12 | 171 | ViT 分块、逐头注意力数值对照、位置插值、分类与反向传播 |
+| 13 | 172 | AE 和 VAE 的向量及空间表示、高斯重参数化、KL、随机状态、重建项与训练梯度 |
+| 13 | 173 | 码本最近邻分块、重复编号梯度、直通估计、VQ-VAE 离散编解码与训练 |
 
 `fixtures/` 只存在于拥有该证据的 Chapter 目录中。跨 Chapter 复用 fixture 时，
 测试显式引用其原始 Chapter，不复制第二份数据。`support/` 只存放无独立产品能力
@@ -120,6 +125,13 @@ test/
 
 ```bash
 julia --project=. test/runtests.jl
+```
+
+可单独运行第 172–173 章的连续和离散潜变量测试，使用 CPU 和合成输入。
+
+```bash
+julia --project=. test/episodes/episode13_latent_models/chapter172_autoencoders/test_autoencoders.jl
+julia --project=. test/episodes/episode13_latent_models/chapter173_vector_quantization/test_vector_quantization.jl
 ```
 
 可单独运行第 171 章的通用 Vision Transformer 测试，无需权重或外部图片。
