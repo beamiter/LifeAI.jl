@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[扩散模型](notes/episodes/episode14_diffusion_models/README.md) 支持训练时间条件 U-Net 和类别条件 DiT，可选择噪声、干净样本或速度作为预测目标。[CPU 示例](examples/diffusion.jl)演示像素空间的完整 DDPM 采样，以及 VAE 潜空间中带无分类器引导的 DDIM 跳步采样。
+
 [潜变量模型](notes/episodes/episode13_latent_models/README.md) 支持普通自编码器、VAE 和 VQ-VAE。全连接模型处理特征向量，卷积模型保留图像的二维空间结构。[CPU 训练示例](examples/autoencoders.jl) 展示连续潜变量采样、扩散加噪和离散码本编号的编码与解码。
 
 [Vision Transformer（ViT）](notes/episodes/episode12_vision_transformers/chapter171_vision_transformer.md) 支持从像素训练图像分类器，也可以输出整图和逐块特征。[CPU 示例](examples/vision_transformer.jl) 使用合成条纹图片，无需下载数据或预训练权重。
@@ -57,7 +59,7 @@ DLC 单节点 8 卡 BF16 TP8 的历史短请求基准为 **2.48 → 6.15 token/s
 
 **阶段判断：Qwen3 dense family 真实权重 parity 与 BF16 GPU 推理全闭环，Qwen3-Embedding-0.6B 与最小 dense exact semantic memory 也已完成真实 BF16 parity；RTX 4090 D 上的 dense 容量上限仍是已实证生成的 14B mixed RTN，日常部署选择 Qwen3-8B BF16。原始 Qwen3-30B-A3B 现已具备 40K-capacity BF16 GPU resident/offload session、global/layer-balanced device expert cache、scalar 与 grouped WMMA 直接消费分散 BF16 cache matrices 的 generation-safe CUDA dispatch，以及经过 storage I/O 验证的当前层 bounded parallel miss reads。grouped-scattered 对相同 grouped 数值契约逐位一致，2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。Qwen3-VL-2B-Instruct 已从双 registry 资产契约、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE 和完整 decoder prefill，继续闭合到 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 上 static/dynamic 的四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。智能体侧已具备工具、跨请求持久记忆、由环境终态评分并可联合 replay 的 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索和无反馈后续执行。**
 
-Chapter 01—167 均已 Closed，第 168–173 章通过 CPU 验证。Episode 06/07/08/09/11 已 Closed，Episode 10、12 和 13 保持 Open。截至第 167 章，DSW 全仓通过 42,444 项，2 项按配置跳过。真实权重与 CUDA 的 Episode 09/10 专项通过 8,445 项。
+Chapter 01—167 均已 Closed，第 168–177 章通过 CPU 验证。Episode 06/07/08/09/11 已 Closed，Episode 10、12、13 和 14 保持 Open。截至第 167 章，DSW 全仓通过 42,444 项，2 项按配置跳过。真实权重与 CUDA 的 Episode 09/10 专项通过 8,445 项。
 - [`Chapter 150 — Adapter-Agnostic 动作安全契约`](notes/episodes/episode08_environment_action_loop/chapter150_adapter_action_safety.md)（Closed，2026-11-25）：为任意 `AbstractAgentEnvironment` 提供超时控制、执行失败确定性分类、手动/外部联锁 e-stop、有界幂等执行与离线可验证审计日志，Episode 08 回归 `379/379` 通过，Episode 08 正式 Closed。
 - [`Chapter 151 — Qwen3-VL 多帧视频理解与图文混合生成`](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter151_qwen3_vl_video.md)（Closed，2026-11-25）：补齐 Qwen3-VL 多帧视频预处理、时间戳占位符展开、视频/图文混合 3D mRoPE 与 cache/复用生成；真实 `Qwen3-VL-2B-Instruct` 在 Blackwell GPU 上对照 Transformers 4.57.6 实现像素误差 `0.0`、Float32 8/8 greedy token exact（最大 logits 误差 `3.7670e-5`）与 BF16 dynamic/static/reuse 逐位一致。
 - [`Chapter 152 — Qwen3-VL 视频容器解码、采样生成与图文混合 Static Cache 复用`](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter152_qwen3_vl_video_container.md)（Closed，2026-11-25）：新增本地视频容器解复用与官方均匀帧采样（`ffmpeg`/`ffprobe` + `FFMPEG_jll` 自动回退与字节预算门禁）；真实 `Qwen3-VL-2B-Instruct` Blackwell GPU 在 Float32/BF16 下各以单块 `capacity=256` 静态缓存连续完成单图 / 8 帧 MP4 greedy / 8 帧 MP4 可重放采样 / 图文混合 / 16 帧 MP4 五轮请求，56 块 K/V 指针身份不变且与 dynamic 逐位一致。
@@ -457,6 +459,12 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 
 ```bash
 LIFEAI_TEST_XLA=true julia --project=. -e 'using Pkg; Pkg.test()'
+```
+
+运行[扩散训练示例](examples/diffusion.jl)，无需外部数据或预训练权重。脚本打印固定留出集的训练前后误差和两组采样结果的形状。[第 177 章](notes/episodes/episode14_diffusion_models/chapter177_diffusion_pipeline.md)说明如何取得生成的灰度图数组。
+
+```bash
+OPENBLAS_NUM_THREADS=1 julia --project=. examples/diffusion.jl
 ```
 
 运行[自编码器训练示例](examples/autoencoders.jl)，使用合成图像比较 AE、VAE 和 VQ-VAE 的重建结果。使用细节见[连续潜变量](notes/episodes/episode13_latent_models/chapter172_autoencoders.md)和[离散潜变量](notes/episodes/episode13_latent_models/chapter173_vector_quantization.md)。

@@ -20,6 +20,7 @@
 - [`Episode 11 — 具身多模态视觉-语言-行动安全闭环`](episodes/episode11_embodied_multimodal_agent/README.md) 覆盖 Chapter 153–156，已 Closed。
 - [`Episode 12 — Vision Transformers`](episodes/episode12_vision_transformers/README.md) 收录 Chapter 171（Open）。
 - [`Episode 13 — 潜变量模型`](episodes/episode13_latent_models/README.md) 收录 Chapter 172–173（Open）。
+- [`Episode 14 — 扩散模型`](episodes/episode14_diffusion_models/README.md) 收录 Chapter 174–177（Open）。
 
 ## Episode 与 Chapter
 

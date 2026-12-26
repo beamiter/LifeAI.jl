@@ -49,9 +49,14 @@ test/
     ├── episode11_embodied_multimodal_agent/
     ├── episode12_vision_transformers/
     │   └── chapter171_vision_transformer/
-    └── episode13_latent_models/
-        ├── chapter172_autoencoders/
-        └── chapter173_vector_quantization/
+    ├── episode13_latent_models/
+    │   ├── chapter172_autoencoders/
+    │   └── chapter173_vector_quantization/
+    └── episode14_diffusion_models/
+        ├── chapter174_ddpm/
+        ├── chapter175_unet/
+        ├── chapter176_dit/
+        └── chapter177_diffusion_pipeline/
 ```
 
 ## Chapter 索引
@@ -114,6 +119,10 @@ test/
 | 12 | 171 | ViT 分块、逐头注意力数值对照、位置插值、分类与反向传播 |
 | 13 | 172 | AE 和 VAE 的向量及空间表示、高斯重参数化、KL、随机状态、重建项与训练梯度 |
 | 13 | 173 | 码本最近邻分块、重复编号梯度、直通估计、VQ-VAE 离散编解码与训练 |
+| 14 | 174 | 逐样本加噪、三种预测目标、加权损失、DDPM 后验与 DDIM 跳步采样 |
+| 14 | 175 | U-Net 多级分辨率、时间调制、跳跃连接、梯度和参数更新 |
+| 14 | 176 | DiT 的双向图块注意力、adaLN-Zero、类别及空条件、参考矩阵和梯度 |
+| 14 | 177 | 时间编码、图块还原、Lux 状态、无分类器引导、像素与 VAE 潜空间采样 |
 
 `fixtures/` 只存在于拥有该证据的 Chapter 目录中。跨 Chapter 复用 fixture 时，
 测试显式引用其原始 Chapter，不复制第二份数据。`support/` 只存放无独立产品能力
@@ -125,6 +134,12 @@ test/
 
 ```bash
 julia --project=. test/runtests.jl
+```
+
+在同一个 Julia 进程中运行第 174–177 章的扩散模型测试。
+
+```bash
+OPENBLAS_NUM_THREADS=1 julia --project=. -e 'foreach(include, ARGS)' test/episodes/episode14_diffusion_models/chapter*/test_*.jl
 ```
 
 可单独运行第 172–173 章的连续和离散潜变量测试，使用 CPU 和合成输入。

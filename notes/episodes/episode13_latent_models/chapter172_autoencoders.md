@@ -49,6 +49,6 @@ fixed, replay_state = model(images, ps, inference; noise)
 - `likelihood=:bernoulli` 接受 [0, 1] 内的目标和原始 logits。损失内部使用稳定的 softplus 计算。展示像素概率时再对输出应用 sigmoid。
 - 先对每个样本内的所有坐标求和。`reduction=:mean` 在样本间取平均，`:sum` 求和，`:none` 返回逐样本向量。
 
-测试对照了高斯分布的解析公式与梯度，检查训练和推理时的随机数行为，并确认一次小步更新能降低固定噪声下的目标。[训练示例](../../../examples/autoencoders.jl)也将后验均值送入扩散过程，再用已知噪声还原，验证接口与形状。这个步骤没有训练去噪网络。
+测试对照了高斯分布的解析公式与梯度，检查训练和推理时的随机数行为，并确认一次小步更新能降低固定噪声下的目标。[训练示例](../../../examples/autoencoders.jl)也将后验均值送入扩散过程，再用已知噪声还原，验证接口与形状。[第 177 章](../episode14_diffusion_models/chapter177_diffusion_pipeline.md)在这个接口上训练 DiT，并用 DDIM 采样和 VAE 解码。
 
 参考 [Auto-Encoding Variational Bayes](https://arxiv.org/abs/1312.6114)。
