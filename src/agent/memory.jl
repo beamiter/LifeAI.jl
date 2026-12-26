@@ -984,18 +984,21 @@ function _agent_memory_hits(index::AgentMemoryIndex, retrieved)
 end
 
 """
-    retrieve_agent_memory(index, query_embedding; top_k=5)
-    retrieve_agent_memory(index, query_embeddings::AbstractMatrix; top_k=5)
+    retrieve_agent_memory(index, query_embedding; top_k=5, min_score=nothing)
+    retrieve_agent_memory(index, query_embeddings::AbstractMatrix; top_k=5, min_score=nothing)
 
 Return ranked hits for one vector or a list of hit vectors, one per query
 column. Hits carry independent metadata snapshots and persistent IDs.
+With a finite `min_score` in `[-1, 1]`, each list includes only hits with
+`score >= min_score` and can be empty.
 """
 function retrieve_agent_memory(
     index::AgentMemoryIndex,
     query_embedding::AbstractVector;
     top_k::Integer=5,
+    min_score=nothing,
 )
-    retrieved = retrieve_qwen3_semantic_memory(index.semantic, query_embedding; top_k)
+    retrieved = retrieve_qwen3_semantic_memory(index.semantic, query_embedding; top_k, min_score)
     return _agent_memory_hits(index, retrieved)
 end
 
@@ -1003,17 +1006,19 @@ function retrieve_agent_memory(
     index::AgentMemoryIndex,
     query_embeddings::AbstractMatrix;
     top_k::Integer=5,
+    min_score=nothing,
 )
-    retrieved = retrieve_qwen3_semantic_memory(index.semantic, query_embeddings; top_k)
+    retrieved = retrieve_qwen3_semantic_memory(index.semantic, query_embeddings; top_k, min_score)
     return [_agent_memory_hits(index, results) for results in retrieved]
 end
 
 """
-    search_agent_memory(bundle, index, query; instruction, top_k=5, max_length)
+    search_agent_memory(bundle, index, query; instruction, top_k=5, min_score=nothing, max_length)
     search_agent_memory(bundle, index, queries; batch_size=nothing, kwargs...)
 
 Search by text. A vector of strings returns one ranked hit list per query,
 in input order. `batch_size` controls the query embedding batch size.
+`min_score` applies the same inclusive cutoff as [`retrieve_agent_memory`](@ref).
 """
 function search_agent_memory(
     bundle,
@@ -1021,10 +1026,11 @@ function search_agent_memory(
     query::AbstractString;
     instruction::AbstractString=QWEN3_EMBEDDING_RETRIEVAL_INSTRUCTION,
     top_k::Integer=5,
+    min_score=nothing,
     max_length::Integer=bundle.model.max_seq_len,
 )
     retrieved = search_qwen3_semantic_memory(
-        bundle, index.semantic, query; instruction, top_k, max_length,
+        bundle, index.semantic, query; instruction, top_k, min_score, max_length,
     )
     return _agent_memory_hits(index, retrieved)
 end
@@ -1035,11 +1041,12 @@ function search_agent_memory(
     queries::AbstractVector{<:AbstractString};
     instruction::AbstractString=QWEN3_EMBEDDING_RETRIEVAL_INSTRUCTION,
     top_k::Integer=5,
+    min_score=nothing,
     max_length::Integer=bundle.model.max_seq_len,
     batch_size=nothing,
 )
     retrieved = search_qwen3_semantic_memory(
-        bundle, index.semantic, queries; instruction, top_k, max_length, batch_size,
+        bundle, index.semantic, queries; instruction, top_k, min_score, max_length, batch_size,
     )
     return [_agent_memory_hits(index, results) for results in retrieved]
 end
@@ -1208,14 +1215,29 @@ function agent_memory_context(
     return validate_agent_memory_context(context)
 end
 
+function _retrieved_agent_memory_context(index, query, hits)
+    if isempty(hits)
+        isempty(strip(query)) && throw(ArgumentError("memory query must not be empty"))
+        return nothing
+    end
+    return agent_memory_context(query, hits; store_sha256=index.store_sha256)
+end
+
+"""
+    retrieve_agent_memory_context(index, query, query_embedding; top_k=5, min_score=nothing)
+
+Build a context from the qualifying hits. If none meet `min_score`, return
+`nothing` so the caller can skip memory injection.
+"""
 function retrieve_agent_memory_context(
     index::AgentMemoryIndex,
     query::AbstractString,
     query_embedding::AbstractVector;
     top_k::Integer=5,
+    min_score=nothing,
 )
-    hits = retrieve_agent_memory(index, query_embedding; top_k)
-    return agent_memory_context(query, hits; store_sha256=index.store_sha256)
+    hits = retrieve_agent_memory(index, query_embedding; top_k, min_score)
+    return _retrieved_agent_memory_context(index, query, hits)
 end
 
 """
@@ -1279,12 +1301,18 @@ function _select_agent_memory_context(
     return agent_memory_context(query, hits; store_sha256)
 end
 
+"""
+    search_agent_memory_context(bundle, index, query; top_k=5, min_score=nothing, kwargs...)
+
+Embed the query and build a context. Return `nothing` if no hit meets `min_score`.
+"""
 function search_agent_memory_context(
     bundle,
     index::AgentMemoryIndex,
     query::AbstractString;
     instruction::AbstractString=QWEN3_EMBEDDING_RETRIEVAL_INSTRUCTION,
     top_k::Integer=5,
+    min_score=nothing,
     max_length::Integer=bundle.model.max_seq_len,
 )
     hits = search_agent_memory(
@@ -1293,7 +1321,8 @@ function search_agent_memory_context(
         query;
         instruction,
         top_k,
+        min_score,
         max_length,
     )
-    return agent_memory_context(query, hits; store_sha256=index.store_sha256)
+    return _retrieved_agent_memory_context(index, query, hits)
 end

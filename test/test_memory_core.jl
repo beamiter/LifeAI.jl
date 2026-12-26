@@ -124,6 +124,61 @@ if isdefined(@__MODULE__, :LifeAI)
             @test index.records[2].metadata["source"] == "beta"
         end
     end
+
+    @testset "agent memory minimum score and optional context" begin
+        mktempdir() do directory
+            store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
+            for text in ("alpha", "beta")
+                append_agent_memory!(store, text; id="id-$text", metadata=(; source=text))
+            end
+            index = LifeAI.build_agent_memory_index(store, Float32[1 0; 0 1])
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            texts = ["alpha", "ambiguous", "beta", "alpha"]
+            vectors = Float32[1 1 0 1; 0 1 1 0]
+            for invalid in (true, -Inf, NaN, nextfloat(1.0), "1")
+                @test_throws ArgumentError LifeAI.search_agent_memory(
+                    fixture, index, "alpha"; top_k=2, min_score=invalid, max_length=32,
+                )
+                @test_throws ArgumentError LifeAI.search_agent_memory(
+                    fixture, index, texts; top_k=2, min_score=invalid, max_length=32,
+                )
+            end
+            @test isempty(fixture.batches)
+            options = (; top_k=2, min_score=1)
+            hits = LifeAI.search_agent_memory(
+                fixture, index, texts; options..., max_length=32, batch_size=2,
+            )
+            @test length.(fixture.batches) == [2, 2]
+            ids(group) = [hit.id for hit in group]
+            @test ids.(hits) == [["id-alpha"], [], ["id-beta"], ["id-alpha"]]
+            @test ids.(LifeAI.retrieve_agent_memory(index, vectors; options...)) == ids.(hits)
+            @test isempty(LifeAI.search_agent_memory(
+                fixture, index, "ambiguous"; options..., max_length=32,
+            ))
+            @test isempty(LifeAI.retrieve_agent_memory(index, vectors[:, 2]; options...))
+            hits[1][1].metadata["source"] = "edited"
+            @test hits[4][1].metadata["source"] == "alpha"
+            @test index.records[1].metadata["source"] == "alpha"
+
+            @test LifeAI.retrieve_agent_memory_context(
+                index, "ambiguous", vectors[:, 2]; options...,
+            ) === nothing
+            @test LifeAI.search_agent_memory_context(
+                fixture, index, "ambiguous"; options..., max_length=32,
+            ) === nothing
+            @test_throws ArgumentError LifeAI.retrieve_agent_memory_context(
+                index, "   ", vectors[:, 2]; options...,
+            )
+            context = LifeAI.search_agent_memory_context(
+                fixture, index, "alpha"; options..., max_length=32,
+            )
+            @test only(context.hits).id == "id-alpha"
+            @test LifeAI.validate_agent_memory_context(context; store) === context
+            @test LifeAI.retrieve_agent_memory_context(
+                index, "alpha", vectors[:, 1]; options...,
+            ).rendered == context.rendered
+        end
+    end
 end
 
 @testset "memory resource and persistence contracts" begin

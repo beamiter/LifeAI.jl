@@ -64,6 +64,46 @@ end
     end
 end
 
+@testset "Semantic retrieval filters before copying hit metadata" begin
+    # The two (3,4) documents tie at a nontrivial Float32 boundary.
+    memory = Qwen3SemanticMemory(
+        ["unit", "second", "third", "opposite"],
+        Float32[1 3 3 -1; 0 4 4 0],
+        [Dict("id" => i) for i in 1:4],
+    )
+    query = Float32[1, 0]
+    unfiltered = retrieve_qwen3_semantic_memory(memory, query; top_k=4)
+    hits(cutoff) = retrieve_qwen3_semantic_memory(memory, query; top_k=4, min_score=cutoff)
+    @test hits(nothing) == hits(-1) == unfiltered
+    @test hits(1) == unfiltered[1:1]
+    cutoff = unfiltered[2].score
+    @test hits(cutoff) == unfiltered[1:3]
+    @test hits(nextfloat(Float64(cutoff))) == unfiltered[1:1]
+    @test [h.index for h in hits(0)] == [1, 2, 3]
+    @test [h.rank for h in hits(0)] == [1, 2, 3]
+    @test retrieve_qwen3_semantic_memory(memory, query; top_k=2, min_score=cutoff) ==
+        unfiltered[1:2]
+    for invalid in (true, false, missing, "0.5", 1im, NaN, Inf, -Inf,
+                    prevfloat(-1.0), nextfloat(1.0))
+        @test_throws ArgumentError hits(invalid)
+    end
+
+    # Exercise the larger ranking buffer, including an empty middle column.
+    many = Qwen3SemanticMemory(string.(1:40), repeat(Float32[1 0; 0 1], 1, 20))
+    columns = Float32[1 -1 0; 0 -1 1]
+    groups = retrieve_qwen3_semantic_memory(many, columns; top_k=24, min_score=1)
+    @test length(groups) == 3
+    @test [h.index for h in groups[1]] == collect(1:2:39)
+    @test isempty(groups[2])
+    @test [h.index for h in groups[3]] == collect(2:2:40)
+
+    payload = zeros(UInt8, 1 << 20)
+    large = Qwen3SemanticMemory(["yes", "no"], Float32[1 0; 0 1], Any[nothing, payload])
+    filtered() = retrieve_qwen3_semantic_memory(large, query; top_k=2, min_score=1)
+    @test only(filtered()).text == "yes"
+    @test (@allocated filtered()) < sizeof(payload) ÷ 2
+end
+
 @testset "Semantic ranking preserves ties and signed-zero order" begin
     rng = Xoshiro(41)
     for n in (1, 8, 16, 17, 33, 34, 35, 257)

@@ -443,10 +443,16 @@ function build_qwen3_semantic_memory(
     return Qwen3SemanticMemory(texts, embeddings, metadata)
 end
 
-function _qwen3_semantic_top_k(memory, top_k)
+function _qwen3_semantic_limits(memory, top_k, min_score)
     k = _strict_host_int(top_k, "top_k")
     n = length(getfield(memory, :texts))
     1 <= k <= n || throw(ArgumentError("top_k must be in 1:$n"))
+    if min_score !== nothing
+        min_score isa Real && !(min_score isa Bool) && isfinite(min_score) &&
+            -1 <= min_score <= 1 || throw(ArgumentError(
+                "min_score must be nothing or a finite real number in [-1, 1]",
+            ))
+    end
     return k
 end
 
@@ -503,11 +509,17 @@ end
 _qwen3_semantic_order(scores, k) =
     _qwen3_semantic_order!(_qwen3_semantic_workspace(scores, k), scores, k)
 
-function _qwen3_semantic_hits(memory, scores, k, workspace)
+function _qwen3_semantic_hits(memory, scores, k, workspace, min_score)
     all(isfinite, scores) || throw(ArgumentError(
         "semantic memory similarity scores must be finite",
     ))
     order = _qwen3_semantic_order!(workspace, scores, k)
+    if min_score !== nothing
+        # The qualifying hits form a prefix. Trim before copying metadata,
+        # comparing against the caller's threshold without rounding it to Float32.
+        rejected = findfirst(i -> scores[i] < min_score, order)
+        rejected === nothing || (order = view(order, 1:(rejected - 1)))
+    end
     texts = getfield(memory, :texts)
     metadata = getfield(memory, :metadata)
     return [
@@ -523,21 +535,26 @@ function _qwen3_semantic_hits(memory, scores, k, workspace)
 end
 
 """
-    retrieve_qwen3_semantic_memory(memory, query_embedding; top_k=5)
-    retrieve_qwen3_semantic_memory(memory, query_embeddings::AbstractMatrix; top_k=5)
+    retrieve_qwen3_semantic_memory(memory, query_embedding; top_k=5, min_score=nothing)
+    retrieve_qwen3_semantic_memory(memory, query_embeddings::AbstractMatrix; top_k=5, min_score=nothing)
 
 Return ranked cosine hits for a vector, or one hit list per column for a
 nonempty query matrix. Ties retain document order. Matrix retrieval reuses
 one score row and at most `2 * top_k` document indices. Each query uses the
 same Float32 product as single-query retrieval.
+
+Set `min_score` to a finite real number in `[-1, 1]` to keep only hits with
+`score >= min_score`. Each list can then have zero to `top_k` hits. The
+default `nothing` returns all `top_k` hits without filtering.
 """
 function retrieve_qwen3_semantic_memory(
     memory::Qwen3SemanticMemory,
     query_embedding::AbstractVector;
     top_k::Integer=5,
+    min_score=nothing,
 )
     return only(retrieve_qwen3_semantic_memory(
-        memory, reshape(query_embedding, :, 1); top_k,
+        memory, reshape(query_embedding, :, 1); top_k, min_score,
     ))
 end
 
@@ -545,6 +562,7 @@ function retrieve_qwen3_semantic_memory(
     memory::Qwen3SemanticMemory,
     query_embeddings::AbstractMatrix;
     top_k::Integer=5,
+    min_score=nothing,
 )
     embeddings = getfield(memory, :embeddings)
     size(query_embeddings, 1) == size(embeddings, 1) || throw(DimensionMismatch(
@@ -553,23 +571,25 @@ function retrieve_qwen3_semantic_memory(
     size(query_embeddings, 2) > 0 || throw(ArgumentError(
         "query embeddings must contain at least one column",
     ))
-    k = _qwen3_semantic_top_k(memory, top_k)
+    k = _qwen3_semantic_limits(memory, top_k, min_score)
     queries = _qwen3_normalized_columns(query_embeddings)
     scores = Matrix{Float32}(undef, 1, size(embeddings, 2))
     row = vec(scores)
     workspace = _qwen3_semantic_workspace(row, k)
     return map(axes(queries, 2)) do column
         mul!(scores, transpose(view(queries, :, column:column)), embeddings)
-        _qwen3_semantic_hits(memory, row, k, workspace)
+        _qwen3_semantic_hits(memory, row, k, workspace, min_score)
     end
 end
 
 """
-    search_qwen3_semantic_memory(bundle, memory, query; instruction, top_k=5, max_length)
+    search_qwen3_semantic_memory(bundle, memory, query; instruction, top_k=5, min_score=nothing, max_length)
     search_qwen3_semantic_memory(bundle, memory, queries::AbstractVector; batch_size=nothing, ...)
 
 Embed a string and return its hits, or search a list of strings and return
 one hit list per query in input order. `batch_size` limits texts per forward.
+The inclusive `min_score` filter follows [`retrieve_qwen3_semantic_memory`](@ref)
+and can produce an empty list for any query.
 """
 function search_qwen3_semantic_memory(
     bundle,
@@ -577,10 +597,11 @@ function search_qwen3_semantic_memory(
     query::AbstractString;
     instruction::AbstractString=QWEN3_EMBEDDING_RETRIEVAL_INSTRUCTION,
     top_k::Integer=5,
+    min_score=nothing,
     max_length::Integer=bundle.model.max_seq_len,
 )
     return only(search_qwen3_semantic_memory(
-        bundle, memory, [query]; instruction, top_k, max_length,
+        bundle, memory, [query]; instruction, top_k, min_score, max_length,
     ))
 end
 
@@ -590,10 +611,11 @@ function search_qwen3_semantic_memory(
     queries::AbstractVector{<:AbstractString};
     instruction::AbstractString=QWEN3_EMBEDDING_RETRIEVAL_INSTRUCTION,
     top_k::Integer=5,
+    min_score=nothing,
     max_length::Integer=bundle.model.max_seq_len,
     batch_size=nothing,
 )
-    k = _qwen3_semantic_top_k(memory, top_k)
+    k = _qwen3_semantic_limits(memory, top_k, min_score)
     isempty(queries) && throw(ArgumentError("queries must not be empty"))
     formatted = [qwen3_embedding_query(query; instruction) for query in queries]
     embeddings = _qwen3_embed_documents(
@@ -602,5 +624,5 @@ function search_qwen3_semantic_memory(
         max_length,
         batch_size,
     )
-    return retrieve_qwen3_semantic_memory(memory, embeddings; top_k=k)
+    return retrieve_qwen3_semantic_memory(memory, embeddings; top_k=k, min_score)
 end

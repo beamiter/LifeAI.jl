@@ -48,6 +48,26 @@
 | 加载 4,000 条 JSONL 日志 | 319,588,632 | 44,478,976 | 86.08% |
 | 计算上述日志的规范 SHA-256 指纹 | 14,670,296 | 8,304,688 | 43.39% |
 
+## 只返回达到最低相似度的记忆
+
+`retrieve_qwen3_semantic_memory` 和 `search_qwen3_semantic_memory` 接受可选的 `min_score`，向量和文本查询共用同一规则。默认值 `nothing` 保留原有的前 `top_k` 条。设置阈值后，每组只返回分数大于或等于阈值的条目。阈值必须是 `[-1, 1]` 内的有限实数，不接受布尔值。`top_k` 仍须介于 1 和文档总数之间。
+
+下面三个查询依次命中两条、零条和一条。空结果保留原来的查询位置，同分按文档原序排列。
+
+```julia
+using LifeAI
+
+memory = Qwen3SemanticMemory(["东门", "东站", "北门"], Float32[1 1 0; 0 0 1])
+queries = Float32[1 -1 0; 0 0 1]
+groups = retrieve_qwen3_semantic_memory(memory, queries; top_k=3, min_score=0.8)
+@assert [[hit.text for hit in group] for group in groups] ==
+    [["东门", "东站"], String[], ["北门"]]
+```
+
+持久记忆的 `retrieve_agent_memory` 与 `search_agent_memory` 也支持该参数。若没有命中，`retrieve_agent_memory_context` 和 `search_agent_memory_context` 返回 `nothing`，可以直接传给智能体的 `memory_context` 参数。显式构造的 `AgentMemoryContext` 仍要求至少一条命中。
+
+阈值比较发生在排名后、复制元数据前，使用返回的 Float32 分数直接与给定阈值比较。它能减少低分条目的元数据复制，计算相似度时仍需遍历全部文档。
+
 ## 复现
 
 在本轮代码的仓库根目录运行。要对照基线，保留当前脚本路径，将 `--project` 指向已安装锁定依赖的基线检出目录。脚本自动识别是否支持矩阵检索。两次运行须使用相同的 Julia、编译选项和线程数。

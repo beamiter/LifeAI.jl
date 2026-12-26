@@ -1391,8 +1391,25 @@ end
         @test LifeAI.search_qwen3_semantic_memory(
             bundle, memory, queries; options..., batch_size=typemax(Int),
         ) == LifeAI.search_qwen3_semantic_memory(bundle, memory, queries; options...)
+        # Use this exact BF16 query twice and its opposite once. This makes
+        # a tie and a rejection independent of the tiny model's learned scores.
+        probe = embed_texts(
+            bundle, qwen3_embedding_query(first(queries); instruction=options.instruction),
+        ).embeddings
+        tied = Qwen3SemanticMemory(["first", "second", "opposite"], hcat(probe, probe, -probe))
+        filtered = LifeAI.search_qwen3_semantic_memory(
+            bundle, tied, queries; options..., min_score=0, batch_size=1,
+        )
+        @test [hit.text for hit in first(filtered)] == ["first", "second"]
+        @test filtered == [
+            LifeAI.search_qwen3_semantic_memory(bundle, tied, q; options..., min_score=0)
+            for q in queries
+        ]
         # A call into tokenization would raise MethodError on this fixture.
         invalid_bundle = (; model=bundle.model, parameters=nothing, tokenizer=nothing)
+        @test_throws ArgumentError LifeAI.search_qwen3_semantic_memory(
+            invalid_bundle, memory, queries; min_score=NaN,
+        )
         for batch_size in (0, -1, true, 1.5, big(typemax(Int)) + 1)
             @test_throws ArgumentError LifeAI.build_qwen3_semantic_memory(
                 invalid_bundle, texts; batch_size,

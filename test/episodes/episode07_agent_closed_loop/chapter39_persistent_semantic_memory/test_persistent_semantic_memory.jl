@@ -664,6 +664,12 @@ end
     @test validate_agent_memory_context(built) === built
 end
 
+# Unknown queries score equally below zero against all three basis documents.
+struct _Chapter39UnknownQuery end
+function LifeAI.embed_texts(::_Chapter39UnknownQuery, texts; dimension, max_length, padding_side)
+    return (; embeddings=fill(-1.0f0, dimension, length(texts)))
+end
+
 @testset "Chapter 39 — exact index and frozen retrieval context" begin
     mktempdir() do directory
         store = load_agent_memory_store(joinpath(directory, "memory.jsonl"); create=true)
@@ -682,6 +688,17 @@ end
         @test [hit.rank for hit in hits] == [1, 2]
         @test hits[1].score > hits[2].score
         @test index.store_sha256 == agent_memory_fingerprint(store)
+
+        unknown = "What is the weather forecast?"
+        fixture = _Chapter39UnknownQuery()
+        candidates = search_agent_memory(fixture, index, unknown; top_k=3, max_length=32)
+        @test [hit.id for hit in candidates] == ["fact-aster", "fact-boreal", "fact-cygnus"]
+        absent = search_agent_memory_context(
+            fixture, index, unknown; top_k=3, min_score=0, max_length=32,
+        )
+        @test absent === nothing
+        @test _agent_initial_messages(unknown; memory_context=absent) ==
+            _agent_initial_messages(unknown)
 
         context = retrieve_agent_memory_context(
             index,
