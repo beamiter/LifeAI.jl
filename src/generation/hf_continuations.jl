@@ -171,7 +171,7 @@ and a new candidate list to `score_hf_continuations`. Use
 function score_hf_continuations(bundle, prompt, candidates;
                                 cache=:dynamic, ranking=:sum, device=get_device(bundle.parameters))
     prompt_ids, prepared = _hf_text_scoring_inputs(bundle, prompt, candidates, cache, ranking)
-    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, cache, device)
+    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, prepared.longest, cache, device)
     return _hf_score_continuations(advance, prompt_ids, prepared, logits, root)
 end
 
@@ -190,13 +190,15 @@ function _hf_scoring_prompt_ids(bundle, prompt)
     return _hf_continuation_ids(prompt, bundle.model.vocab_size, bundle.tokenizer)
 end
 
-function _hf_text_scoring_root(bundle, prompt_ids, cache, device)
+function _hf_text_scoring_root(bundle, prompt_ids, limit, cache, device)
     (; model, parameters, states) = bundle
     initial = if cache === :dynamic
         init_kv_cache(model; batch_size=1)
     else
-        init_static_kv_cache(model; batch_size=1, dtype=eltype(parameters.token_embedding.weight),
-                             device)
+        # The last candidate token is scored without writing it to K/V.
+        capacity = length(prompt_ids) + (limit - 1)
+        init_static_kv_cache(model; batch_size=1, capacity,
+                             dtype=eltype(parameters.token_embedding.weight), device)
     end
     logits, kv, st = prefill(model, parameters, states, prompt_ids, initial; device, logits_to_keep=1)
     function advance(id, parent)

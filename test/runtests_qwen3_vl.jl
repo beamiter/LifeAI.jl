@@ -358,4 +358,9 @@ end
         "chapter202_qwen3_top_continuations",
         "test_qwen3_vl_top_continuations.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter203_qwen3_continuation_decisions",
+        "test_qwen3_vl_continuation_decisions.jl",
+    ))
 end

@@ -1,3 +1,9 @@
+function _hf_check_min_margin(min_margin)
+    min_margin isa Real && !(min_margin isa Bool) && isfinite(min_margin) && min_margin >= 0 ||
+        throw(ArgumentError("min_margin must be a nonnegative finite number"))
+    return nothing
+end
+
 # Compare only within a prompt. Offsets in the raw scores of different
 # prompts are arbitrary, and repeated labels must not count as alternatives.
 function _continuation_winner(report, candidates, ranking)
@@ -46,7 +52,8 @@ each report. Supply a nonempty vector or tuple of results from
 Use the same tokenizer, candidate IDs in the same order, and ranking in
 every report. At least two distinct candidates are required. Supply complete
 input-order reports. Ranked subsets from [`top_hf_continuations`](@ref) can
-omit the next distinct answer and are rejected.
+omit the next distinct answer and are rejected. To compute agreement from
+prepared prompts directly, use [`decide_hf_continuation`](@ref).
 
 Return `best_index` (or `nothing` on abstention), `reason` (`:accepted`,
 `:tie`, `:disagreement` or `:low_margin`), and the per-report `winners` and
@@ -58,8 +65,7 @@ Agreement measures sensitivity to the supplied prompts, not factual accuracy.
 function continuation_consensus(reports; min_margin=0)
     reports isa Union{AbstractVector,Tuple} && !isempty(reports) ||
         throw(ArgumentError("reports must be a nonempty vector or tuple"))
-    min_margin isa Real && !(min_margin isa Bool) && isfinite(min_margin) && min_margin >= 0 ||
-        throw(ArgumentError("min_margin must be a nonnegative finite number"))
+    _hf_check_min_margin(min_margin)
     all(report -> report isa NamedTuple && haskey(report, :ranking) &&
         haskey(report, :results) && report.results isa AbstractVector, reports) ||
         throw(ArgumentError("expected continuation scoring reports"))
@@ -77,6 +83,10 @@ function continuation_consensus(reports; min_margin=0)
         push!(winners, best)
         push!(margins, margin)
     end
+    return _hf_consensus_summary(winners, margins, min_margin)
+end
+
+function _hf_consensus_summary(winners, margins, min_margin)
     reason = if any(iszero, margins)
         :tie
     elseif !allequal(winners)

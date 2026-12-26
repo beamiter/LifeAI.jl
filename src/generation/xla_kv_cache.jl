@@ -4,19 +4,19 @@ using NNlib: batched_mul, softmax
 using Random: AbstractRNG, default_rng
 import Reactant
 
+struct _StaticLayerKVCacheValidated end
+const _STATIC_LAYER_KV_CACHE_VALIDATED = _StaticLayerKVCacheValidated()
+
 """
     StaticLayerKVCache(keys, values)
 
-Preallocated key/value storage for one Transformer layer. Both tensors keep a
-fixed physical shape:
+Preallocated key/value storage for one Transformer layer. Both tensors have
+the following fixed shape.
 
     (head_dim, num_kv_heads, max_seq_len, batch)
 
 Only the prefix selected by `StaticGPTKVCache.position` is logically valid.
 """
-struct _StaticLayerKVCacheValidated end
-const _STATIC_LAYER_KV_CACHE_VALIDATED = _StaticLayerKVCacheValidated()
-
 struct StaticLayerKVCache{K,V}
     keys::K
     values::V
@@ -45,24 +45,29 @@ function StaticLayerKVCache(keys::AbstractArray, values::AbstractArray)
     )
 end
 
-"""
-    StaticGPTKVCache(layers, position, batch_size, max_seq_len)
-
-Fixed-shape per-request KV cache. Unlike `GPTKVCache`, decoding never grows the
-underlying arrays, so one XLA executable can be reused for every token position.
-
-`position` stores the number of processed tokens. On ordinary CPU/GPU paths it
-is an `Int32`; XLA uses a tracked `Reactant.ConcreteRNumber{Int32}` so the value
-can change without changing the compiled program.
-"""
 struct _StaticGPTKVCacheValidated end
 const _STATIC_GPT_KV_CACHE_VALIDATED = _StaticGPTKVCacheValidated()
 
+"""
+    StaticGPTKVCache(layers, position, batch_size, max_seq_len)
+
+Fixed-shape per-request KV cache. The arrays retain their size during decoding,
+so one XLA executable can be reused for every token position.
+The four-argument constructor expects the full model window. Use
+`init_static_kv_cache(model; capacity=...)` to reserve a shorter window.
+
+`position` stores the number of processed tokens. On ordinary CPU/GPU paths it
+is an `Int32`. XLA uses a tracked `Reactant.ConcreteRNumber{Int32}` so the value
+can change without changing the compiled program.
+"""
 struct StaticGPTKVCache{C,P}
     layers::C
     position::P
     batch_size::Int
+    # Keep physical capacity separate from the model window. Manually
+    # constructed caches retain the original full-window contract.
     max_seq_len::Int
+    model_max_seq_len::Int
 
     function StaticGPTKVCache(
         ::_StaticGPTKVCacheValidated,
@@ -70,8 +75,9 @@ struct StaticGPTKVCache{C,P}
         position::P,
         batch_size::Int,
         max_seq_len::Int,
+        model_max_seq_len::Int=max_seq_len,
     ) where {C,P}
-        return new{C,P}(layers, position, batch_size, max_seq_len)
+        return new{C,P}(layers, position, batch_size, max_seq_len, model_max_seq_len)
     end
 end
 
@@ -216,29 +222,39 @@ function _parameter_cache_eltype(ps)
     return eltype(first_block.attn.k_proj.weight)
 end
 
+function _static_cache_capacity(model::GPTModel, capacity)
+    resolved = _strict_host_int(capacity, "`capacity`")
+    1 <= resolved <= model.max_seq_len || throw(ArgumentError(
+        "`capacity` must be in 1:model.max_seq_len"))
+    return _static_gpt_kv_cache_max_seq_len(resolved)
+end
+
 """
-    init_static_kv_cache(model; batch_size=1, dtype=Float32,
+    init_static_kv_cache(model; batch_size=1, capacity=model.max_seq_len, dtype=Float32,
                          device=Lux.cpu_device())
 
 Allocate fixed-capacity K/V buffers for every Transformer layer. This cache can
 be used eagerly through the normal `prefill` and `decode_step` functions, or as
-the backing storage for `XLAKVDecoder`.
+the backing storage for `XLAKVDecoder`. Set `capacity` to a positive integer
+up to the model's window to allocate only that many slots per layer. The
+returned cache's `max_seq_len` is this physical limit.
 """
 function init_static_kv_cache(
     model::GPTModel;
     batch_size::Integer=1,
+    capacity=model.max_seq_len,
     dtype::Type{<:AbstractFloat}=Float32,
     device=Lux.cpu_device(),
 )
     resolved_batch = _strict_host_int(batch_size, "`batch_size`")
     resolved_batch > 0 || throw(ArgumentError("`batch_size` must be positive"))
-    _static_gpt_kv_cache_max_seq_len(model.max_seq_len)
+    slots = _static_cache_capacity(model, capacity)
 
     layers = map(_model_blocks(model)) do block
         shape = (
             block.attn.head_dim,
             block.attn.num_kv_heads,
-            model.max_seq_len,
+            slots,
             resolved_batch,
         )
         return StaticLayerKVCache(
@@ -252,6 +268,7 @@ function init_static_kv_cache(
         layers,
         Int32(0),
         resolved_batch,
+        slots,
         model.max_seq_len,
     )
 end
@@ -268,7 +285,7 @@ function _validate_static_kv_cache(
     )
     length(cache.layers) == model.num_layers ||
         throw(DimensionMismatch("cache layer count does not match model.num_layers"))
-    cache.max_seq_len == model.max_seq_len ||
+    1 <= cache.max_seq_len <= cache.model_max_seq_len == model.max_seq_len ||
         throw(DimensionMismatch("cache capacity does not match model.max_seq_len"))
     cache.batch_size > 0 || throw(ArgumentError("cache batch size must be positive"))
 
@@ -743,6 +760,7 @@ function _static_gpt_prefill_kernel!(
         cache.position + Int32(seq_len),
         cache.batch_size,
         cache.max_seq_len,
+        cache.model_max_seq_len,
     )
 
     return logits, new_cache, new_state
@@ -792,6 +810,7 @@ function _static_gpt_decode_kernel!(
         cache.position + one(cache.position),
         cache.batch_size,
         cache.max_seq_len,
+        cache.model_max_seq_len,
     )
 
     return logits, new_cache, new_state
@@ -838,7 +857,7 @@ function decode_step(
     position = _validate_static_kv_cache(model, cache)
     position == 0 && throw(ArgumentError("call `prefill` before `decode_step`"))
     position < cache.max_seq_len ||
-        throw(ArgumentError("KV cache has reached model.max_seq_len"))
+        throw(ArgumentError("KV cache has reached cache.max_seq_len"))
 
     tokens = _decode_token_matrix(token, cache.batch_size)
     _validate_generation_ids(tokens, model.vocab_size)
@@ -853,7 +872,7 @@ function decode_step(
 end
 
 """
-    XLAKVDecoder(model, ps, st; batch_size=1, xla_backend="gpu",
+    XLAKVDecoder(model, ps, st; batch_size=1, capacity=model.max_seq_len, xla_backend="gpu",
                  cache_eltype=nothing)
 
 Stateful Reactant/XLA decoder with:
@@ -863,7 +882,8 @@ Stateful Reactant/XLA decoder with:
 - preallocated K/V buffers with no per-token `cat` or shape change.
 
 The first call for a new prompt shape compiles prefill. The first decode call
-compiles the single-token step. Later calls reuse those executables.
+compiles the single-token step. Later calls reuse those executables. The
+optional `capacity` fixes the number of KV slots for the decoder's lifetime.
 """
 mutable struct XLAKVDecoder{M,P,S,C,D}
     model::M
@@ -873,6 +893,7 @@ mutable struct XLAKVDecoder{M,P,S,C,D}
     device::D
     xla_backend::String
     cache_eltype::DataType
+    const capacity::Int
     prefill_thunks::Dict{Tuple{Int,Int},Any}
     decode_thunk::Any
     host_position::Int
@@ -887,10 +908,12 @@ function _xla_static_cache(
     batch_size::Int,
     dtype::Type{<:AbstractFloat},
     device,
+    capacity::Int=model.max_seq_len,
 )
     cache = init_static_kv_cache(
         model;
         batch_size,
+        capacity,
         dtype,
         device,
     )
@@ -900,6 +923,7 @@ function _xla_static_cache(
         _tracked_zero_position(),
         cache.batch_size,
         cache.max_seq_len,
+        cache.model_max_seq_len,
     )
 end
 
@@ -908,12 +932,14 @@ function XLAKVDecoder(
     ps,
     st::NamedTuple;
     batch_size::Int=1,
+    capacity=model.max_seq_len,
     xla_backend::AbstractString="gpu",
     cache_eltype=nothing,
 )
     xla_backend in ("cpu", "gpu", "tpu") ||
         throw(ArgumentError("`xla_backend` must be \"cpu\", \"gpu\", or \"tpu\""))
     batch_size > 0 || throw(ArgumentError("`batch_size` must be positive"))
+    slots = _static_cache_capacity(model, capacity)
 
     Reactant.set_default_backend(String(xla_backend))
     device = Lux.reactant_device(; force=true)
@@ -923,7 +949,7 @@ function XLAKVDecoder(
     (dtype isa DataType && dtype <: AbstractFloat) ||
         throw(ArgumentError("`cache_eltype` must be an AbstractFloat type"))
 
-    cache = _xla_static_cache(model, batch_size, dtype, device)
+    cache = _xla_static_cache(model, batch_size, dtype, device, slots)
     _validate_static_kv_cache(model, cache; host_position=0)
 
     return XLAKVDecoder(
@@ -934,10 +960,20 @@ function XLAKVDecoder(
         device,
         String(xla_backend),
         dtype,
+        slots,
         Dict{Tuple{Int,Int},Any}(),
         nothing,
         0,
     )
+end
+
+function _validate_xla_cache(decoder::XLAKVDecoder)
+    # Thunks specialize on the original storage shape. A different valid
+    # capacity for the same model cannot reuse this decoder's executables.
+    decoder.cache.max_seq_len == decoder.capacity || throw(DimensionMismatch(
+        "cache capacity does not match the XLA decoder"))
+    return _validate_static_kv_cache(
+        decoder.model, decoder.cache; host_position=decoder.host_position)
 end
 
 function _reset_xla_cache!(decoder::XLAKVDecoder)
@@ -948,6 +984,7 @@ function _reset_xla_cache!(decoder::XLAKVDecoder)
         _tracked_zero_position(),
         decoder.cache.batch_size,
         decoder.cache.max_seq_len,
+        decoder.cache.model_max_seq_len,
     )
     decoder.host_position = 0
     return decoder
@@ -960,11 +997,7 @@ Compile or reuse a prompt-shape-specific XLA prefill executable, reset the
 logical cache, and process the complete prompt.
 """
 function xla_prefill!(decoder::XLAKVDecoder, prompt_tokens)
-    _validate_static_kv_cache(
-        decoder.model,
-        decoder.cache;
-        host_position=decoder.host_position,
-    )
+    _validate_xla_cache(decoder)
     tokens = _prefill_token_matrix(prompt_tokens)
     size(tokens, 2) == decoder.cache.batch_size ||
         throw(DimensionMismatch("prompt batch size does not match decoder batch size"))
@@ -1009,15 +1042,11 @@ Append one token per batch item. The first invocation compiles the fixed-shape
 decode step; every later position reuses the same executable.
 """
 function xla_decode_step!(decoder::XLAKVDecoder, token)
-    _validate_static_kv_cache(
-        decoder.model,
-        decoder.cache;
-        host_position=decoder.host_position,
-    )
+    _validate_xla_cache(decoder)
     decoder.host_position > 0 ||
         throw(ArgumentError("call `xla_prefill!` before `xla_decode_step!`"))
     decoder.host_position < decoder.cache.max_seq_len ||
-        throw(ArgumentError("KV cache has reached model.max_seq_len"))
+        throw(ArgumentError("KV cache has reached cache.max_seq_len"))
 
     tokens = _decode_token_matrix(token, decoder.cache.batch_size)
     _validate_generation_ids(tokens, decoder.model.vocab_size)
@@ -1074,9 +1103,8 @@ function generate_xla_cached!(
 
     max_new_tokens == 0 && return generated, decoder.state
 
-    processed_tokens = length(generated) + max_new_tokens - 1
-    processed_tokens <= decoder.cache.max_seq_len || throw(ArgumentError(
-        "prompt plus generated context exceeds model.max_seq_len",
+    length(generated) <= decoder.cache.max_seq_len - (max_new_tokens - 1) || throw(ArgumentError(
+        "prompt plus generated context exceeds cache.max_seq_len",
     ))
 
     logits, _, _ = xla_prefill!(decoder, generated)

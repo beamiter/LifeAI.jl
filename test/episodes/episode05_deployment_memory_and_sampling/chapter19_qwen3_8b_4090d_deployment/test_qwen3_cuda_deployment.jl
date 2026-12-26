@@ -1200,6 +1200,12 @@ end
         @test top.indices == sortperm([row.logprob for row in expected.results]; rev=true)[1:3]
         @test top.results == expected.results[top.indices]
         @test top.decode_steps <= expected.decode_steps
+        decision = LifeAI.decide_hf_continuation(prepared, paths)
+        order = sortperm(expected.results; by=row -> row.logprob, rev=true)
+        distinct = unique(i -> paths[i], order)[1:2]
+        @test decision.indices == distinct
+        @test decision.results == expected.results[distinct]
+        @test decision.margin == only(LifeAI.continuation_consensus([expected]).margins)
         fill!(first_batch.prompt_ids, 2)
         fill!(first(first_batch.results).token_logprobs, NaN)
         @test score_hf_continuations(prepared, other; ranking=:mean) == alternate
@@ -1230,6 +1236,8 @@ end
         text = prepare_hf_qwen3_bf16_scoring(bundle, "h"; max_candidate_tokens=2)
         labels = ["i", "i!", "i"]
         @test score_hf_continuations(text, labels) == score_hf_qwen3_bf16!(reference, "h", labels)
+        @test LifeAI.decide_hf_continuation(text, ["i", "i", "i!"]).indices == [1, 3]
+        @test_throws ArgumentError LifeAI.decide_hf_continuation(text, ["i", "i"])
         full = prepare_hf_qwen3_bf16_scoring(bundle, fill(2, 12); max_candidate_tokens=1)
         @test score_hf_continuations(full, [[1], [2]]).decode_steps == 0
         @test_throws ArgumentError score_hf_continuations(full, [[1, 2]])

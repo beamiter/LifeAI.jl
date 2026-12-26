@@ -21,12 +21,17 @@ end
 # Keep the worst retained key at the root. Negated input indices break score
 # ties even when sibling branches finish out of input order.
 function _hf_offer_top!(heap, key, k)
+    score, index, scratch = key
     if length(heap) < k
-        push!(heap, key)
+        push!(heap, (score, index, copy(scratch)))
         length(heap) == k && sort!(heap)
         return
     end
     isless(first(heap), key) || return
+    # Each slot owns its scores, even for duplicates. Reuse the evicted
+    # vector and never allocate a score vector for a rejected candidate.
+    scores = resize!(first(heap)[3], length(scratch))
+    key = (score, index, copyto!(scores, scratch))
     i = 1
     while 2i <= k
         child = 2i
@@ -42,6 +47,10 @@ end
 function _hf_top_children!(pending, heap, scratch, prepared, order,
                            lo, hi, depth, partial, context, k, defer_largest)
     (; paths, ranking) = prepared
+    # Match exhaustive scoring's sum(::Vector{Float64}) exactly. The first
+    # depth - 1 scores belong to this parent. Every pending sibling resumes
+    # at this depth or earlier, and overwrites its own edge before descent.
+    resize!(scratch, depth)
     base = length(pending)
     while lo <= hi
         id = paths[order[lo]][depth]
@@ -55,12 +64,11 @@ function _hf_top_children!(pending, heap, scratch, prepared, order,
         # and admit its duplicates separately, preserving their input indices.
         if length(paths[order[lo]]) == depth
             scratch[depth] = value
-            token_scores = scratch[1:depth]
-            row = _hf_scored_continuation(paths[order[lo]], token_scores)
+            row = _hf_scored_continuation(paths[order[lo]], scratch)
             score = ranking === :sum ? row.logprob : row.mean_logprob
             while lo < stop && length(paths[order[lo]]) == depth
                 index = order[lo]
-                _hf_offer_top!(heap, (score, -index, token_scores), k)
+                _hf_offer_top!(heap, (score, -index, scratch), k)
                 lo += 1
             end
         end
@@ -100,7 +108,7 @@ function _hf_top_from_context(advance, prompt_ids, prepared, context, state, k)
     pending = _HFContinuationBranch[]
     parents = Tuple{Int,Int,Any}[]
     parent_limit = ndigits(length(paths); base=2)
-    scratch = Vector{Float64}(undef, longest)
+    scratch = sizehint!(Float64[], longest)
     # Only retained winners keep their per-token scores alive. Every index
     # occurs once, so tuple comparisons never need the score vector.
     heap = sizehint!(Tuple{Float64,Int,Vector{Float64}}[], k)
@@ -133,7 +141,7 @@ function _hf_top_from_context(advance, prompt_ids, prepared, context, state, k)
     end
     indices = [-entry[2] for entry in sort!(heap; rev=true)]
     results = map(indices, heap) do i, entry
-        _hf_scored_continuation(paths[i], copy(entry[3]))
+        _hf_scored_continuation(paths[i], entry[3])
     end
     return (; prompt_ids, indices, results, ranking, decode_steps)
 end
@@ -173,7 +181,7 @@ function top_hf_continuations(bundle, prompt, candidates; k=1, ranking=:sum,
                               cache=:dynamic, device=get_device(bundle.parameters))
     prompt_ids, prepared = _hf_text_scoring_inputs(bundle, prompt, candidates, cache, ranking)
     count = _hf_top_count(k, prepared)
-    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, cache, device)
+    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, prepared.longest, cache, device)
     column = _hf_scoring_column(logits, cpu_device(), prepared.vocab_size)
     return _hf_top_from_context(advance, prompt_ids, prepared, _hf_logprob_context(column),
                                 root, count)

@@ -43,7 +43,8 @@ future candidate. Its final token is predicted without appending it.
 The maximum is per candidate and must be a positive integer.
 
 Both `:dynamic` and `:static` retain the complete prompt. The static text
-cache uses the model's configured capacity. Each scoring call may change
+cache reserves the prompt length plus `max_candidate_tokens - 1` positions.
+Each scoring call may change
 the candidates and ranking. A single-token list needs no decoder step.
 """
 function prepare_hf_scoring(bundle, prompt; max_candidate_tokens, cache=:dynamic,
@@ -52,7 +53,7 @@ function prepare_hf_scoring(bundle, prompt; max_candidate_tokens, cache=:dynamic
     limit = _hf_scoring_limit(max_candidate_tokens)
     prompt_ids = _hf_scoring_prompt_ids(bundle, prompt)
     _hf_generation_limits(bundle.model, length(prompt_ids), limit)
-    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, cache, device)
+    advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, limit, cache, device)
     return _hf_scoring_prompt(advance, prompt_ids, bundle.tokenizer, bundle.model.vocab_size,
                               limit, logits, root)
 end

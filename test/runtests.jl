@@ -85,6 +85,7 @@ chapter_test(episode, chapter, filename) =
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_train_gpt.jl"))
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_kv_cache.jl"))
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_static_prefix.jl"))
+        include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_bounded_static_cache.jl"))
     end
 
     @testset "Chapter 03 — Reproducible training" begin
@@ -121,6 +122,7 @@ end
         include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_prefill_tail.jl"))
         include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_reusable_scoring.jl"))
         include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_top_continuations.jl"))
+        include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_continuation_decisions.jl"))
     end
 end
 

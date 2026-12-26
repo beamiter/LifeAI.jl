@@ -939,6 +939,11 @@ end
             @test best.results == expected.results[order[1:k]]
             @test best.decode_steps <= expected.decode_steps
         end
+        decision = decide_hf_continuation(prepared, paths; ranking)
+        distinct = unique(i -> paths[i], order)[1:2]
+        @test decision.indices == distinct
+        @test decision.results == expected.results[distinct]
+        @test decision.decode_steps <= expected.decode_steps
     end
     # Interrupt a branch after its first KV write, then reuse the saved root.
     fail[] = true
@@ -966,6 +971,8 @@ end
     @test score_hf_continuations(short, [[1], [2]]).decode_steps == 0
     full = prepare(source, fill(2, 8); max_candidate_tokens=1)
     @test top_hf_continuations(full, [[4], [4]]; k=2).indices == [1, 2]
+    @test_throws ArgumentError decide_hf_continuation(full, [[4], [4]])
+    @test decide_hf_continuation(full, [[4], [6], [4]]).decode_steps == 0
     @test source.expert_bytes_read == 0 && source.position == 0
 end
 
