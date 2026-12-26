@@ -311,6 +311,43 @@ end
     @test trace.logits == vec(logits) == values
 end
 
+@testset "Qwen3 raw model log probabilities" begin
+    greedy(values, n) = last(LifeAI._hf_greedy_choice(
+        reshape(values, :, 1, 1), identity, false; top_logprobs=n))
+    # Normalization must retain the mass of both huge maxima, and avoid
+    # taking log(0) or overflowing the subtraction at the opposite extreme.
+    m = floatmax(Float32)
+    tied = greedy(Float32[m, -m, m], 3)
+    @test tied.model_logprob ≈ -log(2)
+    @test [x.token_id for x in tied.top_logprobs] == [1, 3, 2]
+    @test [x.hf_token_id for x in tied.top_logprobs] == [0, 2, 1]
+    @test tied.top_logprobs[3].logprob == -2 * Float64(m)
+    @test greedy(Float32[0, -50], 0).model_logprob ≈ -exp(-50)
+    @test greedy(Float32[17], 1).model_logprob == 0.0
+    @test [x.token_id for x in greedy(Float32[-0.0, 0.0, 0.0], 2).top_logprobs] == [2, 3]
+
+    # A penalty can make top-k=1 select a token outside the raw top 1.
+    logits = reshape(Float32[4, 3, 0], :, 1, 1)
+    state = LifeAI._hf_repetition_history(LifeAI._hf_repetition_policy(2, nothing, true), [1])
+    id, sampled = LifeAI._hf_sample_choice(logits, identity, Xoshiro(194);
+        repetition=state, temperature=0.25f0, top_k=1, top_p=0.5f0,
+        top_logprobs=1, sample_uniform=0.5)
+    @test id == 2
+    @test sampled.sampled_probability == 1
+    @test only(sampled.top_logprobs).token_id == 1
+    @test sampled.model_logprob ≈ 3 - log(exp(4) + exp(3) + 1)
+    @test only(sampled.top_logprobs).logprob ≈ sampled.model_logprob + 1
+    @test vec(logits) == Float32[4, 3, 0]
+
+    # The ranking workspace scales with the number of requested candidates.
+    values = randn(Xoshiro(194), Float32, 32_768)
+    reference = sortperm(values; rev=true)
+    for n in (3, 17)
+        @test [x.token_id for x in greedy(values, n).top_logprobs] == reference[1:n]
+        @test (@allocated greedy(values, n)) < sizeof(values)
+    end
+end
+
 @testset "Qwen3 greedy logits fail closed" begin
     logits = reshape(Float32[1, 4, 2], 3, 1, 1)
     token, trace = LifeAI._hf_greedy_choice(logits, identity, true)

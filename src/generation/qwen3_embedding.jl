@@ -456,64 +456,11 @@ function _qwen3_semantic_limits(memory, top_k, min_score)
     return k
 end
 
-function _qwen3_semantic_workspace(scores, k)
-    return Vector{Int}(undef, k <= 16 ? k : min(2k, length(scores)))
-end
-
-function _qwen3_semantic_order!(order, scores, k)
-    if k <= 16
-        # Insertion in document order preserves ties without index comparisons.
-        @inbounds for i in eachindex(scores)
-            i > k && !isless(scores[order[k]], scores[i]) && continue
-            pos = min(i, k)
-            while pos > 1 && isless(scores[order[pos - 1]], scores[i])
-                order[pos] = order[pos - 1]
-                pos -= 1
-            end
-            order[pos] = i
-        end
-        return view(order, 1:k)
-    end
-
-    # Keep k candidates and at most k challengers in the same buffer.
-    # Break ties by document index since PartialQuickSort is unstable.
-    key(i) = (-scores[i], i)
-    @inbounds for i in 1:k
-        order[i] = i
-    end
-    worst = minimum(view(scores, 1:k))
-    count = k
-    @inbounds for i in (k + 1):length(scores)
-        # Later documents never displace an equal score.
-        isless(worst, scores[i]) || continue
-        count += 1
-        order[count] = i
-        if count == length(order) && i < length(scores)
-            # Select only the cutoff. PartialQuickSort(k) specifies the
-            # kth entry, so retain its peers explicitly in the same buffer.
-            sort!(order; alg=PartialQuickSort(k), by=key)
-            cutoff = key(order[k])
-            worst = scores[order[k]]
-            count = 0
-            for index in order
-                isless(cutoff, key(index)) && continue
-                count += 1
-                order[count] = index
-            end
-        end
-    end
-    sort!(view(order, 1:count); alg=PartialQuickSort(1:k), by=key)
-    return view(order, 1:k)
-end
-
-_qwen3_semantic_order(scores, k) =
-    _qwen3_semantic_order!(_qwen3_semantic_workspace(scores, k), scores, k)
-
 function _qwen3_semantic_hits(memory, scores, k, workspace, min_score)
     all(isfinite, scores) || throw(ArgumentError(
         "semantic memory similarity scores must be finite",
     ))
-    order = _qwen3_semantic_order!(workspace, scores, k)
+    order = _stable_topk_order!(workspace, scores, k)
     if min_score !== nothing
         # The qualifying hits form a prefix. Trim before copying metadata,
         # comparing against the caller's threshold without rounding it to Float32.
@@ -575,7 +522,7 @@ function retrieve_qwen3_semantic_memory(
     queries = _qwen3_normalized_columns(query_embeddings)
     scores = Matrix{Float32}(undef, 1, size(embeddings, 2))
     row = vec(scores)
-    workspace = _qwen3_semantic_workspace(row, k)
+    workspace = _stable_topk_workspace(row, k)
     return map(axes(queries, 2)) do column
         mul!(scores, transpose(view(queries, :, column:column)), embeddings)
         _qwen3_semantic_hits(memory, row, k, workspace, min_score)

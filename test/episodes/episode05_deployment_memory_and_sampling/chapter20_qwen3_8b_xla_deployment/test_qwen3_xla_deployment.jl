@@ -1315,11 +1315,26 @@ end
     @test run(; repetition_penalty=2).generated_ids == [1, 3, 2]
     @test run(; repetition_penalty=2, repetition_window=1).generated_ids == [1, 2, 1]
     @test run(; repetition_penalty=2, penalize_prompt=false).generated_ids == [2, 1, 3]
+    @test !hasproperty(run(), :trace)
+    scored = run(; repetition_penalty=2, top_logprobs=2)
+    @test scored.generated_ids == [1, 3, 2]
+    @test [t.step for t in scored.trace] == [1, 2, 3]
+    for (t, id) in zip(scored.trace, scored.generated_ids)
+        @test t.token_id == id
+        @test t.model_logprob ≈ logits[id] - log(sum(exp, Float64.(logits)))
+        @test [x.token_id for x in t.top_logprobs] == [2, 1]
+        @test t.sampled_probability == 1
+    end
+    position = session.position
+    @test_throws ArgumentError run(; top_logprobs=-1)
+    @test session.position == position
     @test logits[1:3] == Float32[3, 4, 2.25]
     for strategy in (:greedy, :device_sample)
         other = _qwen3_xla_session_double(forward, forward; strategy)
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
             max_new_tokens=1, repetition_penalty=1.25)
+        @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
+            max_new_tokens=1, top_logprobs=0)
         @test other.position == fields.position
     end
 end

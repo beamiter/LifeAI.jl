@@ -313,4 +313,9 @@ end
         "chapter193_qwen3_repetition",
         "test_qwen3_repetition.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter194_qwen3_logprobs",
+        "test_qwen3_logprobs.jl",
+    ))
 end

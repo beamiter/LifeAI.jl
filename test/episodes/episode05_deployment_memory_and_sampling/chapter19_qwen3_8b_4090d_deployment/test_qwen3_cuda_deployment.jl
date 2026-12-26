@@ -734,10 +734,13 @@ end
         marker = string(first(first_run.completion))
         filtered = generate_hf_qwen3_bf16!(session, tokens; max_new_tokens=4,
             strategy=:greedy, stop_token_ids=Int[], stop_strings=marker,
+            top_logprobs=1,
             on_text=piece -> error("leaked stop string"))
         @test filtered.stop_reason === :stop_string
         @test isempty(filtered.completion)
         @test filtered.generated_ids == first_run.generated_ids[1:length(filtered.generated_ids)]
+        @test [only(t.top_logprobs).token_id for t in filtered.trace] == filtered.generated_ids
+        @test all(t -> t.model_logprob == only(t.top_logprobs).logprob, filtered.trace)
         @test session.position == length(tokens) + length(filtered.generated_ids) - 1
         @test length(first_run.trace) == 4
         @test first_run.stop_reason === :length
@@ -746,7 +749,9 @@ end
         for strategy in (:greedy, :sample)
             penalized = generate_hf_qwen3_bf16!(session, tokens; strategy,
                 max_new_tokens=4, stop_token_ids=Int[], top_k=1, top_p=1.0,
-                repetition_penalty=1.25, repetition_window=1, penalize_prompt=false)
+                repetition_penalty=1.25, repetition_window=1, penalize_prompt=false,
+                top_logprobs=2)
+            @test all(t -> length(t.top_logprobs) == 2 && isfinite(t.model_logprob), penalized.trace)
             @test penalized.generated_ids[1] == first_run.generated_ids[1]
             @test [t.penalized_count for t in penalized.trace] == [0, 1, 1, 1]
             @test all(t -> t.repetition_penalty === 1.25f0, penalized.trace)
@@ -766,6 +771,9 @@ end
         @test generation_prefill_positions == [3, 5]
 
         callback_preflight_state = _qwen3_dense_session_state(session)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, top_logprobs=false)
+        @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
             session, tokens; max_new_tokens=0, repetition_window=-1)
         @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)

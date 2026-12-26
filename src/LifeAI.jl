@@ -29,6 +29,7 @@ include("models/autoencoder.jl")
 include("models/vector_quantizer.jl")
 
 # Shared inference policies and host-side input boundaries.
+include("generation/stable_topk.jl")
 include("generation/sampling.jl")
 include("generation/ddpm.jl")
 include("generation/diffusion_models.jl")

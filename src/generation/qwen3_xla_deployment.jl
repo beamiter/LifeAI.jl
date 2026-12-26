@@ -1125,6 +1125,8 @@ and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
 Only `:sample` sessions return logits to the host and support a non-unit
 `repetition_penalty`. The history excludes XLA padding and accepts
 `repetition_window` and `penalize_prompt` as in [`generate_hf_text`](@ref).
+In this mode, setting `top_logprobs` also returns a per-step `trace` with
+raw model log probabilities. Device-only strategies reject this option.
 """
 function generate_hf_qwen3_bf16_xla!(
     session::HFQwen3BF16XLASession,
@@ -1136,6 +1138,7 @@ function generate_hf_qwen3_bf16_xla!(
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
+    top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
     stop_strings=nothing,
@@ -1149,6 +1152,10 @@ function generate_hf_qwen3_bf16_xla!(
     policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
     session.strategy === :sample || policy.penalty == 1f0 || throw(ArgumentError(
         "a non-unit repetition_penalty requires an XLA session compiled with strategy=:sample"))
+    top_logprobs = _hf_logprob_count(top_logprobs, session.model.vocab_size)
+    session.strategy === :sample || top_logprobs === nothing || throw(ArgumentError(
+        "top_logprobs requires an XLA session compiled with strategy=:sample"))
+    trace = top_logprobs === nothing ? nothing : NamedTuple[]
     stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     prompt_ids = vec(_strict_host_int_array(
         prompt_tokens,
@@ -1276,10 +1283,9 @@ function generate_hf_qwen3_bf16_xla!(
         end
         session.position = last_index
     end
-    first_output = if session.strategy === :sample
-        logits = Array(output_state)
-        choice, _ = _qwen3_session_choice(
-            logits,
+    function host_sample(output, step)
+        choice, token_trace = _qwen3_session_choice(
+            Array(output),
             identity,
             :sample,
             rng;
@@ -1287,9 +1293,14 @@ function generate_hf_qwen3_bf16_xla!(
             top_k=resolved_top_k,
             top_p=resolved_top_p,
             repetition,
-            sample_uniform=uniforms === nothing ? nothing : uniforms[1],
+            top_logprobs,
+            sample_uniform=uniforms === nothing ? nothing : uniforms[step],
         )
-        _qwen3_xla_generated_token(choice, session.model.vocab_size)
+        trace === nothing || push!(trace, merge((; step), token_trace))
+        return _qwen3_xla_generated_token(choice, session.model.vocab_size)
+    end
+    first_output = if session.strategy === :sample
+        host_sample(output_state, 1)
     else
         _qwen3_xla_host_token(output_state, session.model.vocab_size)
     end
@@ -1334,19 +1345,7 @@ function generate_hf_qwen3_bf16_xla!(
         end
         session.position += 1
         next_token = if session.strategy === :sample
-            logits = Array(output_state)
-            choice, _ = _qwen3_session_choice(
-                logits,
-                identity,
-                :sample,
-                rng;
-                temperature=resolved_temperature,
-                top_k=resolved_top_k,
-                top_p=resolved_top_p,
-                repetition,
-                sample_uniform=uniforms === nothing ? nothing : uniforms[step],
-            )
-            _qwen3_xla_generated_token(choice, session.model.vocab_size)
+            host_sample(output_state, step)
         else
             _qwen3_xla_host_token(output_state, session.model.vocab_size)
         end
@@ -1362,6 +1361,7 @@ function generate_hf_qwen3_bf16_xla!(
     )
     allocator_after = _qwen3_xla_allocator_snapshot()
     completion = _qwen3_completion(session.tokenizer, generated_ids, stream)
+    extra = trace === nothing ? (;) : (; trace=Tuple(trace))
     return (;
         prompt_ids,
         generated_ids,
@@ -1376,5 +1376,6 @@ function generate_hf_qwen3_bf16_xla!(
             0.0 : (length(generated_ids) - 1) / decode_seconds,
         allocator_before,
         allocator_after,
+        extra...,
     )
 end

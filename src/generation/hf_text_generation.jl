@@ -36,7 +36,35 @@ function _hf_top_two(values)
     return best, runner_up
 end
 
-function _hf_greedy_choice(logits, host, capture_logits::Bool; repetition=nothing)
+function _hf_logprob_count(value, vocab_size)
+    value === nothing && return nothing
+    count = _strict_host_int(value, "top_logprobs")
+    0 <= count <= vocab_size || throw(ArgumentError(
+        "top_logprobs must be between 0 and the vocabulary size ($vocab_size)"))
+    return count
+end
+
+_hf_logprob_trace(trace, raw, ::Nothing) = trace
+
+function _hf_logprob_trace(trace, raw, count::Int)
+    # Score the original model distribution, even if the chosen token was
+    # promoted by a penalty or removed from the raw top N by a tie.
+    values = eltype(raw) === BFloat16 ? _sampling_float32(raw) : raw
+    Base.require_one_based_indexing(values)
+    0 <= count <= length(values) || throw(ArgumentError("top_logprobs exceeds the logits length"))
+    peak, best = findmax(values)
+    delta(i) = Float64(values[i]) - Float64(peak)
+    # Keep the leading unit mass separate for nearly certain tokens. Adding
+    # the peak back to the normalizer would also lose precision for huge ties.
+    tail = sum(i -> i == best ? 0.0 : exp(delta(i)), eachindex(values))
+    logmass = log1p(tail)
+    score(i) = delta(i) - logmass
+    ids = count == 0 ? Int[] : _stable_topk_order(values, count)
+    top_logprobs = [(; token_id=i, hf_token_id=i - 1, logprob=score(i)) for i in ids]
+    return merge(trace, (; model_logprob=score(trace.token_id), top_logprobs))
+end
+
+function _hf_greedy_choice(logits, host, capture_logits::Bool; repetition=nothing, top_logprobs=nothing)
     raw = _hf_generation_last_logits(logits, host)
     values = _hf_repetition_scores(raw, repetition)
     all(isfinite, values) || throw(ArgumentError(
@@ -60,7 +88,7 @@ function _hf_greedy_choice(logits, host, capture_logits::Bool; repetition=nothin
         margin=top_logit - second_logit,
         logits=capture_logits ? _sampling_float32(raw) : nothing,
     )
-    return _hf_record_choice!(repetition, token_id, trace)
+    return _hf_record_choice!(repetition, token_id, _hf_logprob_trace(trace, raw, top_logprobs))
 end
 
 function _hf_sample_choice(
@@ -71,6 +99,7 @@ function _hf_sample_choice(
     top_k,
     top_p,
     repetition=nothing,
+    top_logprobs=nothing,
     sample_uniform=nothing,
     capture_logits::Bool=false,
     capture_distribution::Bool=false,
@@ -122,7 +151,7 @@ function _hf_sample_choice(
         top_p=Float32(top_p),
         distribution,
     )
-    return _hf_record_choice!(repetition, token_id, trace)
+    return _hf_record_choice!(repetition, token_id, _hf_logprob_trace(trace, raw, top_logprobs))
 end
 
 function _hf_generation_limits(model::GPTModel, prompt_length::Int, max_new_tokens::Int)
@@ -167,6 +196,13 @@ scores are multiplied by the penalty, other scores divided by it. Set
 `penalize_prompt=false` to count generated IDs only. `repetition_window=N`
 limits history to the last N IDs (default all). Captured logits remain raw.
 Ranks, margins and sampling probabilities use adjusted scores.
+
+Set `top_logprobs=N` (0 through the vocabulary size) to add `model_logprob`
+for the chosen token and `top_logprobs` for the N highest-scoring tokens to
+each trace step. These are natural log probabilities over the original model
+logits, before penalties, temperature or filtering. Entries contain `token_id`,
+`hf_token_id` and `logprob`. The selected ID may lie outside the list.
+Zero scores only the chosen ID. The default `nothing` skips scoring entirely.
 """
 function generate_hf_text(
     bundle,
@@ -180,6 +216,7 @@ function generate_hf_text(
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
+    top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
     stop_token_ids=nothing,
@@ -251,6 +288,7 @@ function generate_hf_text(
     _qwen3_session_callback_preflight(on_token, "on_token")
     stream = _qwen3_text_stream(tokenizer, on_text; stop_strings, errors=decode_errors, skip_special_tokens)
     policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
+    top_logprobs = _hf_logprob_count(top_logprobs, model.vocab_size)
 
     generated = copy(prompt_ids)
     new_ids = Int[]
@@ -307,7 +345,7 @@ function generate_hf_text(
             logits, state = model(input, bundle.parameters, state)
         end
         token_id, token_trace = if resolved_strategy === :greedy
-            _hf_greedy_choice(logits, host, capture_logits; repetition)
+            _hf_greedy_choice(logits, host, capture_logits; repetition, top_logprobs)
         else
             _hf_sample_choice(
                 logits,
@@ -317,6 +355,7 @@ function generate_hf_text(
                 top_k=resolved_top_k,
                 top_p=resolved_top_p,
                 repetition,
+                top_logprobs,
                 sample_uniform=uniforms === nothing ? nothing : uniforms[step],
                 capture_logits,
                 capture_distribution,

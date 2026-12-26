@@ -1132,10 +1132,11 @@ function _qwen3_session_choice(
     top_k,
     top_p,
     repetition=nothing,
+    top_logprobs=nothing,
     sample_uniform=nothing,
 )
     return strategy === :greedy ?
-        _hf_greedy_choice(logits, host, false; repetition) :
+        _hf_greedy_choice(logits, host, false; repetition, top_logprobs) :
         _hf_sample_choice(
             logits,
             host,
@@ -1144,6 +1145,7 @@ function _qwen3_session_choice(
             top_k,
             top_p,
             repetition,
+            top_logprobs,
             sample_uniform,
         )
 end
@@ -1160,6 +1162,7 @@ An EOS token takes priority. The return value of `on_token` is ignored.
 and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
 Both strategies support `repetition_penalty`, `repetition_window` and
 `penalize_prompt`. History starts fresh for every request.
+Use `top_logprobs` for raw model log probabilities as in [`generate_hf_text`](@ref).
 """
 function generate_hf_qwen3_bf16!(
     session::HFQwen3BF16Session,
@@ -1172,6 +1175,7 @@ function generate_hf_qwen3_bf16!(
     repetition_penalty=1f0,
     repetition_window=nothing,
     penalize_prompt=true,
+    top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
     stop_strings=nothing,
@@ -1212,6 +1216,7 @@ function generate_hf_qwen3_bf16!(
     )
 
     policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt)
+    top_logprobs = _hf_logprob_count(top_logprobs, session.model.vocab_size)
     stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     if requested == 0
         reset_hf_qwen3_bf16_session!(session)
@@ -1254,6 +1259,7 @@ function generate_hf_qwen3_bf16!(
         top_k=resolved_top_k,
         top_p=resolved_top_p,
         repetition,
+        top_logprobs,
     )
     prefill_seconds = (time_ns() - prefill_started) / 1.0e9
     push!(generated_ids, token_id)
@@ -1273,6 +1279,7 @@ function generate_hf_qwen3_bf16!(
                 top_k=resolved_top_k,
                 top_p=resolved_top_p,
                 repetition,
+                top_logprobs,
             )
             push!(generated_ids, token_id)
             push!(trace, merge((; step), token_trace))

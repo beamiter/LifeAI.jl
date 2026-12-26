@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[Qwen3 逐词元对数概率](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter194_qwen3_logprobs.md)支持用 `top_logprobs=3` 查看选中词元和模型原始分数最高的三个候选。用 `exp(step.model_logprob)` 读取模型在完整词表上给出的概率，与筛选后的 `step.sampled_probability` 对照。Qwen3-VL 批量请求可逐列设置候选数。
+
 [Qwen3 重复惩罚](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter193_qwen3_repetition.md)让贪心解码和采样都能降低近期词元的分数。用 `repetition_penalty=1.1, repetition_window=64, penalize_prompt=false` 可只考虑回答的最近 64 个词元。Qwen3-VL 批量聊天支持每列独立设置，默认保持原有行为。
 
 [Qwen3 停止词](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter192_qwen3_stop_strings.md)支持用 `stop_strings` 在指定文字出现时结束生成。停止词可以跨多个词元，流式输出和最终回答都隐藏命中的文字。Qwen3-VL 批量聊天可为每列单独设置，XLA HTTP 服务支持 `options.stop`。

@@ -1051,6 +1051,16 @@ end
                 stop_token_ids=Int[], repetition_window=2)
             plain = generate_hf_text(bundle, "hi"; common...)
             adjusted = generate_hf_text(bundle, "hi"; common..., repetition_penalty=1.5)
+            scored = generate_hf_text(bundle, "hi"; common..., repetition_penalty=1.5,
+                capture_logits=false, top_logprobs=Int32(3))
+            @test scored.generated_ids == adjusted.generated_ids
+            @test !hasproperty(plain.trace[1], :model_logprob)
+            for (step, ref) in zip(scored.trace, adjusted.trace)
+                logits = Float64.(ref.logits)
+                @test step.logits === nothing
+                @test step.model_logprob ≈ logits[step.token_id] - log(sum(exp, logits))
+                @test [t.token_id for t in step.top_logprobs] == sortperm(logits; rev=true)[1:3]
+            end
             @test plain.trace[1].logits == adjusted.trace[1].logits
             @test !hasproperty(plain.trace[1], :penalized_count)
             history = copy(adjusted.prompt_ids)
@@ -1068,7 +1078,9 @@ end
             end
             sampled = generate_hf_text(bundle, "hi"; common..., strategy=:sample,
                 repetition_penalty=1.5, penalize_prompt=false, top_k=1,
-                sample_uniforms=fill(0.5, 4))
+                sample_uniforms=fill(0.5, 4), top_logprobs=0)
+            @test all(t -> t.model_logprob < 0 && isempty(t.top_logprobs), sampled.trace)
+            @test all(t -> t.sampled_probability == 1, sampled.trace)
             @test sampled.trace[1].penalized_count == 0
             @test sampled.trace[2].penalized_count == 1
             @test sampled.generated_ids[1] == plain.generated_ids[1]
@@ -1078,7 +1090,9 @@ end
                     (; repetition_penalty=Inf), (; repetition_penalty=NaN),
                     (; repetition_window=0), (; repetition_window=false),
                     (; repetition_window=1.5), (; repetition_window=big(typemax(Int)) + 1),
-                    (; penalize_prompt=1))
+                    (; penalize_prompt=1), (; top_logprobs=true), (; top_logprobs=1.0),
+                    (; top_logprobs=-1), (; top_logprobs=model.vocab_size + 1),
+                    (; top_logprobs=big(typemax(Int)) + 1))
             @test_throws ArgumentError generate_hf_text(bundle, "hi"; max_new_tokens=0, bad...)
         end
         @test_throws ArgumentError generate_hf_text(bundle, ""; max_new_tokens=1)

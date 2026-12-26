@@ -118,16 +118,16 @@ function _qwen3_vl_batch_stop_ids(parameters, batch, stop_token_ids, overrides)
 end
 
 function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temperature, top_k,
-    top_p, repetition_penalty, repetition_window, penalize_prompt)
+    top_p, repetition_penalty, repetition_window, penalize_prompt, top_logprobs)
     shared = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p,
-        repetition_penalty, repetition_window, penalize_prompt)
+        repetition_penalty, repetition_window, penalize_prompt, top_logprobs)
     overrides === nothing && return fill(shared, batch)
     overrides isa AbstractVector && length(overrides) == batch || throw(ArgumentError(
         "sampling_by_request must be a vector with one entry per batch column"))
     return map(enumerate(overrides)) do (b, entry)
         entry === nothing && return shared
         allowed = (:strategy, :temperature, :top_k, :top_p, :repetition_penalty,
-                   :repetition_window, :penalize_prompt)
+                   :repetition_window, :penalize_prompt, :top_logprobs)
         entry isa NamedTuple && all(k -> k in allowed, keys(entry)) || throw(ArgumentError(
             "sampling_by_request[$b] must be nothing or a named tuple with keys in $allowed"))
         # Switching to greedy drops inherited filters, but never silently
@@ -138,6 +138,7 @@ function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temper
             temperature=get(entry, :temperature, inherit ? shared.temperature : nothing),
             top_k=get(entry, :top_k, inherit ? shared.top_k : nothing),
             top_p=get(entry, :top_p, inherit ? shared.top_p : nothing),
+            top_logprobs=get(entry, :top_logprobs, shared.top_logprobs),
             repetition_penalty=get(entry, :repetition_penalty, shared.repetition.penalty),
             repetition_window=get(entry, :repetition_window, shared.repetition.window),
             penalize_prompt=get(entry, :penalize_prompt, shared.repetition.penalize_prompt))
@@ -147,7 +148,7 @@ end
 function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_tokens,
     pad_token_id, stop_token_ids, cache, static_capacity, strategy, temperature, top_k,
     top_p, sample_uniforms, capture_distribution;
-    repetition_penalty, repetition_window, penalize_prompt,
+    repetition_penalty, repetition_window, penalize_prompt, top_logprobs,
     stop_token_ids_by_request=nothing, sampling_by_request=nothing, on_token=nothing)
     on_token === nothing || applicable(on_token, 1, 1) || throw(ArgumentError(
         "on_token must accept two integers: column and token_id"))
@@ -175,7 +176,7 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
             throw(ArgumentError("sample_uniforms must have shape (largest token budget, batch_size)"))
     end
     policies = _qwen3_vl_batch_policies(spec.vocab_size, batch, sampling_by_request;
-        strategy, temperature, top_k, top_p, repetition_penalty, repetition_window, penalize_prompt)
+        strategy, temperature, top_k, top_p, repetition_penalty, repetition_window, penalize_prompt, top_logprobs)
     has_sampling = any(p -> p.strategy === :sample, policies)
     uniforms = _qwen3_vl_generation_draws(requested,
         sample_uniforms === nothing ? nothing : vec(sample_uniforms),
@@ -205,7 +206,7 @@ end
 """
     generate_hf_qwen3_vl_batch_tokens(parameters, requests; max_new_tokens=32,
         stop_token_ids=nothing, stop_token_ids_by_request=nothing,
-        capture_logits=false, pad_token_id=1,
+        capture_logits=false, top_logprobs=nothing, pad_token_id=1,
         max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
         strategy=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
         repetition_penalty=1, repetition_window=nothing, penalize_prompt=true,
@@ -235,6 +236,8 @@ tuple inherits omitted settings. Switching to greedy drops inherited temperature
 top-k and top-p but retains repetition settings. Set `repetition_penalty=1`
 in an override to disable the penalty. Histories exclude batch padding.
 Only sampled columns record a distribution when `capture_distribution=true`.
+Both strategies accept `top_logprobs` as in [`generate_hf_text`](@ref). An explicit
+`(; top_logprobs=nothing)` disables the shared setting for one column.
 
 If any column uses sampling, supply a (largest budget, batch) matrix of draws
 in [0,1) for replay. Otherwise the RNG supplies one draw per column at each
@@ -250,7 +253,7 @@ cache logically empty. Do not reuse the cache in the callback.
 """
 function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
     max_new_tokens=32, stop_token_ids=nothing, stop_token_ids_by_request=nothing,
-    capture_logits::Bool=false,
+    capture_logits::Bool=false, top_logprobs=nothing,
     pad_token_id=1, max_prefill_tokens=2048, cache=:dynamic, static_capacity=nothing,
     strategy::Symbol=:greedy, temperature=nothing, top_k=nothing, top_p=nothing,
     repetition_penalty=1f0, repetition_window=nothing, penalize_prompt=true,
@@ -262,7 +265,7 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
         max_prefill_tokens, pad_token_id, stop_token_ids, cache, static_capacity, strategy,
         temperature, top_k, top_p, sample_uniforms, capture_distribution;
         stop_token_ids_by_request, sampling_by_request, on_token,
-        repetition_penalty, repetition_window, penalize_prompt)
+        repetition_penalty, repetition_window, penalize_prompt, top_logprobs)
     return _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
 end
 
@@ -362,12 +365,13 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
             sampling = policies[b]
             column = view(logits, :, :, b:b)
             token, trace = if sampling.strategy === :greedy
-                _hf_greedy_choice(column, identity, capture_logits; repetition=histories[b])
+                _hf_greedy_choice(column, identity, capture_logits;
+                    repetition=histories[b], top_logprobs=sampling.top_logprobs)
             else
                 _hf_sample_choice(column, identity, rng;
                     temperature=sampling.temperature, top_k=sampling.top_k,
                     top_p=sampling.top_p, sample_uniform=uniform,
-                    repetition=histories[b],
+                    repetition=histories[b], top_logprobs=sampling.top_logprobs,
                     capture_logits, capture_distribution)
             end
             push!(generated[b], token)
