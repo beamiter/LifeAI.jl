@@ -52,11 +52,16 @@ test/
     ├── episode13_latent_models/
     │   ├── chapter172_autoencoders/
     │   └── chapter173_vector_quantization/
-    └── episode14_diffusion_models/
-        ├── chapter174_ddpm/
-        ├── chapter175_unet/
-        ├── chapter176_dit/
-        └── chapter177_diffusion_pipeline/
+    ├── episode14_diffusion_models/
+    │   ├── chapter174_ddpm/
+    │   ├── chapter175_unet/
+    │   ├── chapter176_dit/
+    │   └── chapter177_diffusion_pipeline/
+    └── episode15_text_to_image/
+        ├── chapter178_cross_attention/
+        ├── chapter179_clip/
+        ├── chapter180_text_dit/
+        └── chapter181_text_to_image/
 ```
 
 ## Chapter 索引
@@ -123,6 +128,10 @@ test/
 | 14 | 175 | U-Net 多级分辨率、时间调制、跳跃连接、梯度和参数更新 |
 | 14 | 176 | DiT 的双向图块注意力、adaLN-Zero、类别及空条件、参考矩阵和梯度 |
 | 14 | 177 | 时间编码、图块还原、Lux 状态、无分类器引导、像素与 VAE 潜空间采样 |
+| 15 | 178 | 不同序列长度与宽度的多头交叉注意力、填充掩码、数值对照和梯度 |
+| 15 | 179 | CLIP 双塔、归一化、双向检索、因果遮罩、对比损失与参数更新 |
+| 15 | 180 | TextDiT 的图块与文本交互、批次隔离、手算注意力和梯度 |
+| 15 | 181 | 分词、联合梯度、正负提示词引导、采样重放、VAE 潜变量反标准化和解码 |
 
 `fixtures/` 只存在于拥有该证据的 Chapter 目录中。跨 Chapter 复用 fixture 时，
 测试显式引用其原始 Chapter，不复制第二份数据。`support/` 只存放无独立产品能力
@@ -134,6 +143,12 @@ test/
 
 ```bash
 julia --project=. test/runtests.jl
+```
+
+第 178–181 章的文生图组件测试全部使用合成数据，可在 CPU 上运行。
+
+```bash
+OPENBLAS_NUM_THREADS=1 julia --project=. -e 'foreach(include, ARGS)' test/episodes/episode15_text_to_image/chapter*/test_*.jl
 ```
 
 在同一个 Julia 进程中运行第 174–177 章的扩散模型测试。
