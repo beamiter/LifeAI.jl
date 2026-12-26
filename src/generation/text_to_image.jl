@@ -4,12 +4,14 @@ using MLDataDevices: cpu_device, get_device
 using NNlib: sigmoid
 using Random: AbstractRNG, randn
 
+abstract type _AbstractTextToImagePipeline end
+
 """
     TextToImagePipeline(tokenizer, clip, denoiser, schedule; prediction_type=:epsilon,
                         vae=nothing, latent_mean=0, latent_std=1)
 
 Configure inference with a byte or byte-BPE tokenizer, [`CLIP`](@ref) and
-[`TextDiT`](@ref). Pass Lux parameters and states separately to
+[`TextDiT`](@ref) or [`TextUNet`](@ref). Pass Lux parameters and states separately to
 [`text_to_image`](@ref). Use the tokenizer, schedule and prediction type
 used in training.
 
@@ -18,7 +20,7 @@ pass a spatial VAE trained with Bernoulli reconstruction. The sampler then
 works on standardized latents. Supply the training mean and standard
 deviation as scalars, channel vectors or (1, 1, channels, 1) arrays.
 """
-@concrete struct TextToImagePipeline
+@concrete struct TextToImagePipeline <: _AbstractTextToImagePipeline
     tokenizer
     clip
     denoiser
@@ -44,12 +46,18 @@ function _text_latent_stat(value, channels, positive)
 end
 
 function TextToImagePipeline(tokenizer::Union{ByteTokenizer,ByteBPETokenizer}, clip::CLIP,
-                             denoiser::TextDiT, schedule::DiffusionSchedule;
+                             denoiser::Union{TextDiT,TextUNet}, schedule::DiffusionSchedule;
                              prediction_type=:epsilon, vae=nothing, latent_mean=0, latent_std=1)
+    return _build_text_pipeline(TextToImagePipeline, tokenizer, clip, denoiser, schedule,
+                                prediction_type, vae, latent_mean, latent_std)
+end
+
+function _build_text_pipeline(P, tokenizer, clip, denoiser, schedule,
+                              prediction_type, vae, latent_mean, latent_std)
     _ddpm_prediction_type(prediction_type)
     validate_diffusion_schedule(schedule)
     clip.d_model == denoiser.context_dim ||
-        throw(DimensionMismatch("CLIP token width must equal the TextDiT context width"))
+        throw(DimensionMismatch("CLIP token width must equal the denoiser context width"))
     vocab_size(tokenizer) == clip.vocab_size ||
         throw(DimensionMismatch("tokenizer and CLIP vocabulary sizes differ"))
     clip_tokenize(tokenizer, ""; max_length=clip.max_length)
@@ -60,12 +68,21 @@ function TextToImagePipeline(tokenizer::Union{ByteTokenizer,ByteBPETokenizer}, c
     else
         vae isa VariationalAutoencoder || throw(ArgumentError("expected a spatial VAE"))
         vae.latent_shape == (denoiser.image_size..., channels) ||
-            throw(DimensionMismatch("TextDiT output must match the VAE latent shape"))
+            throw(DimensionMismatch("denoiser output must match the VAE latent shape"))
     end
     center = _text_latent_stat(latent_mean, channels, false)
     scale = _text_latent_stat(latent_std, channels, true)
-    return TextToImagePipeline(tokenizer, clip, denoiser, schedule, prediction_type,
-                               vae, center, scale)
+    return P(tokenizer, clip, denoiser, schedule, prediction_type, vae, center, scale)
+end
+
+function _text_latent_transform(pipe, x)
+    T = eltype(x)
+    device = get_device(x)
+    cast(v) = v isa Real ? T(v) : device(T.(v))
+    center, scale = cast(pipe.latent_mean), cast(pipe.latent_std)
+    all(isfinite, center) && all(s -> isfinite(s) && s > 0, scale) ||
+        throw(ArgumentError("latent statistics cannot be represented in the sample precision"))
+    return center, scale
 end
 
 function _text_image_pixels(pipe, x, ps, st)
@@ -73,11 +90,7 @@ function _text_image_pixels(pipe, x, ps, st)
     if isnothing(pipe.vae)
         return (x .+ one(T)) ./ T(2)
     end
-    device = get_device(x)
-    cast(v) = v isa Real ? T(v) : device(T.(v))
-    center, scale = cast(pipe.latent_mean), cast(pipe.latent_std)
-    all(isfinite, center) && all(s -> isfinite(s) && s > 0, scale) ||
-        throw(ArgumentError("latent statistics cannot be represented in the sample precision"))
+    center, scale = _text_latent_transform(pipe, x)
     logits, _ = decode(pipe.vae, x .* scale .+ center, ps.vae, testmode(st.vae))
     return sigmoid.(logits)
 end
@@ -97,7 +110,7 @@ DDIM accepts a strictly decreasing vector of timesteps. DDPM always uses
 the complete reverse schedule. Explicit initial noise makes DDIM independent
 of the RNG and lets several prompts share the same starting point.
 """
-function text_to_image(rng::AbstractRNG, pipe::TextToImagePipeline, prompts, ps, st;
+function text_to_image(rng::AbstractRNG, pipe::_AbstractTextToImagePipeline, prompts, ps, st;
                        sampler=:ddim, timesteps=nothing, guidance_scale=1,
                        negative_prompts=nothing, initial_noise=nothing)
     sampler === :ddim || sampler === :ddpm || throw(ArgumentError("sampler must be :ddim or :ddpm"))

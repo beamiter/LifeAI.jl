@@ -48,16 +48,16 @@ end
     decoder
 end
 
-function _unet_level(widths, time_dim, groups)
+function _unet_level(widths, block)
     w = first(widths)
-    length(widths) == 1 && return _unet_residual(w, w, time_dim, groups)
+    length(widths) == 1 && return block(w, w, true)
     deeper = widths[2]
     return _UNetLevel(
-        _unet_residual(w, w, time_dim, groups),
+        block(w, w, false),
         Conv((4, 4), w => deeper; stride=2, pad=1),
-        _unet_level(Base.tail(widths), time_dim, groups),
+        _unet_level(Base.tail(widths), block),
         ConvTranspose((4, 4), deeper => w; stride=2, pad=1),
-        _unet_residual(2 * w, w, time_dim, groups),
+        block(2 * w, w, false),
     )
 end
 
@@ -99,8 +99,7 @@ Encoder features rejoin the decoder by channel concatenation.
     groups::Int
 end
 
-function UNet(; in_channels=1, base_channels=32, channel_mults=(1, 2),
-              time_dim=nothing, groups=1)
+function _unet_dimensions(in_channels, base_channels, channel_mults, time_dim, groups)
     channels = _transformer_positive_host_int(in_channels, "in_channels")
     base = _transformer_positive_host_int(base_channels, "base_channels")
     d = _transformer_positive_host_int(
@@ -128,11 +127,19 @@ function UNet(; in_channels=1, base_channels=32, channel_mults=(1, 2),
     end
     count <= typemax(Int) || throw(ArgumentError("U-Net parameter count exceeds host range"))
 
+    return (; channels, base, mults, d, g, widths, count)
+end
+
+function UNet(; in_channels=1, base_channels=32, channel_mults=(1, 2),
+              time_dim=nothing, groups=1)
+    (; channels, base, mults, d, g, widths) =
+        _unet_dimensions(in_channels, base_channels, channel_mults, time_dim, groups)
     width = first(widths)
+    block(i, o, _) = _unet_residual(i, o, d, g)
     return UNet(
         Chain(Dense(d => d, swish), Dense(d => d, swish)),
         Conv((3, 3), channels => width; pad=1),
-        _unet_level(widths, d, g),
+        _unet_level(widths, block),
         Chain(GroupNorm(width, g, swish), Conv((3, 3), width => channels; pad=1)),
         channels, base, mults, d, g,
     )
@@ -149,10 +156,15 @@ function (model::UNet)(input, ps, st::NamedTuple)
     factor = 1 << (length(model.channel_mults) - 1)
     size(x, 1) % factor == 0 && size(x, 2) % factor == 0 ||
         throw(DimensionMismatch("both spatial dimensions must be divisible by $factor"))
+    return _unet_forward(model, x, t, nothing, ps, st)
+end
+
+function _unet_forward(model, x, t, text, ps, st)
     embedding = diffusion_timestep_embedding(t, model.time_dim, x)
     time_features, time = model.time(embedding, ps.time, st.time)
     h, input_state = model.input(x, ps.input, st.input)
-    h, core = model.core((h, time_features), ps.core, st.core)
+    condition = isnothing(text) ? time_features : (time_features, text)
+    h, core = model.core((h, condition), ps.core, st.core)
     y, output = model.output(h, ps.output, st.output)
     return y, (; time, input=input_state, core, output)
 end

@@ -20,6 +20,8 @@ export VisionTransformer, vit_patchify, vit_unpatchify, vit_features
 export CLIP, clip_encode_image, clip_encode_text, clip_loss, clip_tokenize, clip_text_condition
 export UNet, DiT, TextDiT, diffusion_timestep_embedding
 export TextToImagePipeline, text_to_image
+export TextUNet, StableDiffusion, latent_diffusion_cache, latent_diffusion_stats
+export latent_diffusion_batch, train_stable_diffusion
 export Autoencoder, VariationalAutoencoder, VAE, GaussianSampler
 export reparameterize, gaussian_kl, reconstruction_loss, vae_loss, sample_vae
 export VectorQuantizer, VQAutoencoder, VQVAE, vqvae_loss
@@ -50,6 +52,7 @@ export diffusion_velocity, diffusion_sample_from_velocity, diffusion_epsilon_fro
 export ddpm_training_batch, ddpm_loss, ddpm_step, ddpm_sample, ddim_sample, diffusion_denoiser
 export TOKENIZER_ARTIFACT_VERSION, save_tokenizer, load_tokenizer
 export DatasetLoader, DocumentDatasetLoader, num_samples, num_batches, target_byte_count
+export ImageCaptionDataset, image_caption_batch, image_caption_indices
 export split_token_stream, split_text_stream, train_validation_loaders
 export TextDocument, load_text_documents, split_documents, build_document_dataset
 export DATASET_ARTIFACT_VERSION, save_dataset_artifact, load_dataset_artifact

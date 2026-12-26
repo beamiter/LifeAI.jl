@@ -424,6 +424,13 @@ end
     include(chapter_test("episode15_text_to_image", "chapter181_text_to_image", "test_text_to_image.jl"))
 end
 
+@testset "Episode 16 — Stable Diffusion" begin
+    include(chapter_test("episode16_stable_diffusion", "chapter182_image_caption", "test_image_caption.jl"))
+    include(chapter_test("episode16_stable_diffusion", "chapter183_text_unet", "test_text_unet.jl"))
+    include(chapter_test("episode16_stable_diffusion", "chapter184_latent_diffusion", "test_latent_diffusion.jl"))
+    include(chapter_test("episode16_stable_diffusion", "chapter185_training", "test_training.jl"))
+end
+
 if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
     @testset "Reactant/XLA episode extensions" begin
         include(chapter_test("episode01_transformer_and_training_foundations", "chapter02_gpt_xla_kv_cache", "test_xla_kv_cache.jl"))
