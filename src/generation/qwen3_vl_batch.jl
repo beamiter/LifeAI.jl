@@ -119,10 +119,11 @@ end
 
 function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temperature, top_k,
     top_p, min_p, repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
-    penalize_prompt, top_logprobs)
+    penalize_prompt, top_logprobs, allowed_token_ids, logit_bias)
+    shared_tokens = _hf_token_policy(vocab_size; allowed_token_ids, logit_bias)
     shared = _qwen3_vl_sampling_policy(vocab_size; strategy, temperature, top_k, top_p, min_p,
         repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
-        penalize_prompt, top_logprobs)
+        penalize_prompt, top_logprobs, token_policy=shared_tokens)
     overrides === nothing && return fill(shared, batch)
     overrides isa AbstractVector && length(overrides) == batch || throw(ArgumentError(
         "sampling_by_request must be a vector with one entry per batch column"))
@@ -130,14 +131,22 @@ function _qwen3_vl_batch_policies(vocab_size, batch, overrides; strategy, temper
         entry === nothing && return shared
         allowed = (:strategy, :temperature, :top_k, :top_p, :min_p, :repetition_penalty,
                    :presence_penalty, :frequency_penalty, :repetition_window, :penalize_prompt,
-                   :top_logprobs)
+                   :top_logprobs, :allowed_token_ids, :logit_bias)
         entry isa NamedTuple && all(k -> k in allowed, keys(entry)) || throw(ArgumentError(
             "sampling_by_request[$b] must be nothing or a named tuple with keys in $allowed"))
-        # Switching to greedy drops inherited filters, but never silently
+        # Reuse the owned snapshot when only unrelated settings change.
+        token_policy = if haskey(entry, :allowed_token_ids) || haskey(entry, :logit_bias)
+            _hf_token_policy(vocab_size;
+                allowed_token_ids=get(entry, :allowed_token_ids, shared_tokens.allowed_token_ids),
+                logit_bias=get(entry, :logit_bias, shared_tokens.logit_bias))
+        else
+            shared_tokens
+        end
+        # Switching to greedy drops inherited sampling filters, but never silently
         # discards a sampling option explicitly supplied for a greedy column.
         mode = get(entry, :strategy, strategy)
         inherit = mode === :sample
-        _qwen3_vl_sampling_policy(vocab_size; strategy=mode,
+        _qwen3_vl_sampling_policy(vocab_size; strategy=mode, token_policy,
             temperature=get(entry, :temperature, inherit ? shared.temperature : nothing),
             top_k=get(entry, :top_k, inherit ? shared.top_k : nothing),
             top_p=get(entry, :top_p, inherit ? shared.top_p : nothing),
@@ -155,7 +164,7 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
     pad_token_id, stop_token_ids, cache, static_capacity, strategy, temperature, top_k,
     top_p, sample_uniforms, capture_distribution;
     min_p, repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
-    penalize_prompt, top_logprobs,
+    penalize_prompt, top_logprobs, allowed_token_ids, logit_bias,
     stop_token_ids_by_request=nothing, sampling_by_request=nothing, on_token=nothing)
     on_token === nothing || applicable(on_token, 1, 1) || throw(ArgumentError(
         "on_token must accept two integers: column and token_id"))
@@ -184,7 +193,8 @@ function _qwen3_vl_batch_options(parameters, batch, max_new_tokens, max_prefill_
     end
     policies = _qwen3_vl_batch_policies(spec.vocab_size, batch, sampling_by_request;
         strategy, temperature, top_k, top_p, min_p, repetition_penalty, presence_penalty,
-        frequency_penalty, repetition_window, penalize_prompt, top_logprobs)
+        frequency_penalty, repetition_window, penalize_prompt, top_logprobs,
+        allowed_token_ids, logit_bias)
     has_sampling = any(p -> p.strategy === :sample, policies)
     uniforms = _qwen3_vl_generation_draws(requested,
         sample_uniforms === nothing ? nothing : vec(sample_uniforms),
@@ -219,6 +229,7 @@ end
         strategy=:greedy, temperature=nothing, top_k=nothing, top_p=nothing, min_p=nothing,
         repetition_penalty=1, presence_penalty=0, frequency_penalty=0,
         repetition_window=nothing, penalize_prompt=true,
+        allowed_token_ids=nothing, logit_bias=nothing,
         sampling_by_request=nothing, rng=default_rng(), sample_uniforms=nothing,
         capture_distribution=false, on_token=nothing)
 
@@ -246,7 +257,12 @@ top-k, top-p and min-p but retains repetition settings. Use `(; min_p=nothing)`
 to disable a shared minimum probability ratio. To disable all penalties
 for one column, pass `(; repetition_penalty=1, presence_penalty=0,
 frequency_penalty=0)`. The three penalties share that column's history,
-excluding batch padding. See [`generate_hf_qwen3_vl_tokens`](@ref).
+excluding batch padding.
+
+Both strategies inherit `allowed_token_ids` and `logit_bias` independently.
+For example, `(; strategy=:greedy, logit_bias=nothing)` keeps the shared
+allowlist and disables the bias. All controls use one-based vocabulary IDs
+as in [`generate_hf_qwen3_vl_tokens`](@ref).
 Only sampled columns record a distribution when `capture_distribution=true`.
 Both strategies accept `top_logprobs` as in [`generate_hf_text`](@ref). An explicit
 `(; top_logprobs=nothing)` disables the shared setting for one column.
@@ -270,6 +286,7 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
     strategy::Symbol=:greedy, temperature=nothing, top_k=nothing, top_p=nothing, min_p=nothing,
     repetition_penalty=1f0, presence_penalty=0f0, frequency_penalty=0f0,
     repetition_window=nothing, penalize_prompt=true,
+    allowed_token_ids=nothing, logit_bias=nothing,
     sampling_by_request=nothing, on_token=nothing,
     rng::AbstractRNG=default_rng(), sample_uniforms=nothing, capture_distribution::Bool=false)
     isempty(requests) && throw(ArgumentError("batch must contain at least one request"))
@@ -279,7 +296,7 @@ function generate_hf_qwen3_vl_batch_tokens(parameters, requests::AbstractVector;
         temperature, top_k, top_p, sample_uniforms, capture_distribution;
         min_p, stop_token_ids_by_request, sampling_by_request, on_token,
         repetition_penalty, presence_penalty, frequency_penalty, repetition_window,
-        penalize_prompt, top_logprobs)
+        penalize_prompt, top_logprobs, allowed_token_ids, logit_bias)
     return _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits)
 end
 
@@ -382,13 +399,15 @@ function _qwen3_vl_run_batch(parameters, requests, options, rng, capture_logits;
             column = view(logits, :, :, b:b)
             token, trace = if sampling.strategy === :greedy
                 _hf_greedy_choice(column, identity, capture_logits;
-                    repetition=histories[b], top_logprobs=sampling.top_logprobs)
+                    repetition=histories[b], top_logprobs=sampling.top_logprobs,
+                    token_policy=sampling.token_policy)
             else
                 _hf_sample_choice(column, identity, rng;
                     temperature=sampling.temperature, top_k=sampling.top_k,
                     top_p=sampling.top_p, min_p=sampling.min_p, sample_uniform=uniform,
                     repetition=histories[b], top_logprobs=sampling.top_logprobs,
-                    workspace, capture_logits, capture_distribution)
+                    token_policy=sampling.token_policy, workspace,
+                    capture_logits, capture_distribution)
             end
             push!(generated[b], token)
             push!(traces[b], merge((; step), trace))

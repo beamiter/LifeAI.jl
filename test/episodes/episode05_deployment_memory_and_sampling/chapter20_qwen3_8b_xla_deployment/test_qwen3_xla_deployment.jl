@@ -1121,6 +1121,8 @@ end
         strategy=:sample,
     )
     invalid_sampling_options = (
+        (; allowed_token_ids=(1, 17)),
+        (; logit_bias=Dict(2 => -101)),
         (; presence_penalty=Inf),
         (; frequency_penalty=-2.1),
         (; sample_uniforms=[false]),
@@ -1340,6 +1342,21 @@ end
     @test replay.generated_ids == [2, 1, 3]
     @test [t.sample_uniform for t in replay.trace] == draws
     @test all(t -> only(t.top_logprobs).token_id == 2, replay.trace)
+
+    # The two allowed IDs have equal raw scores. A bias of one before
+    # temperature moves the CDF boundary for ID 43 to 1 / (1 + exp(0.5)).
+    restricted = run(; allowed_token_ids=(97, 43, 97), logit_bias=Dict(97 => 1),
+        temperature=2, top_k=10, top_logprobs=1, sample_uniforms=[0.35, 0.39, 0.92])
+    @test restricted.generated_ids == [43, 97, 97]
+    for t in restricted.trace
+        @test t.hf_token_id == t.token_id - 1
+        @test t.second_token_id == 43 && t.second_hf_token_id == 42
+        @test t.candidate_count == 2 && t.margin == 1
+        @test only(t.top_logprobs).token_id == 2
+        @test t.model_logprob ≈ -1 - log(sum(exp, Float64.(logits)))
+    end
+    # ID 2 wins with 4 / 2 + 1.25, but would lose if the bias came first.
+    @test run(; repetition_penalty=2, logit_bias=Dict(2 => 1.25)).generated_ids == [2, 2, 2]
     @test !hasproperty(run(), :trace)
     # A zero draw selects the lowest eligible ID. Token 1 has only exp(-1)
     # times the mass of token 2, so min_p=0.5 removes it on every step.
@@ -1363,6 +1380,10 @@ end
     @test logits[1:3] == Float32[3, 4, 2.25]
     for strategy in (:greedy, :device_sample)
         other = _qwen3_xla_session_double(forward, forward; strategy)
+        @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
+            max_new_tokens=1, allowed_token_ids=[1])
+        @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
+            max_new_tokens=1, logit_bias=Dict(7 => 1))
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];
             max_new_tokens=1, min_p=0)
         @test_throws ArgumentError generate_hf_qwen3_bf16_xla!(other, [2];

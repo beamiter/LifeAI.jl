@@ -223,6 +223,52 @@ end
     end
 end
 
+function _sampling_reference_probabilities(scores)
+    raw = softmax(scores)
+    total = sum(Float64, raw)
+    return isapprox(total, 1.0; atol=32eps(Float32), rtol=32eps(Float32)) ?
+        raw : Float32.(raw ./ total)
+end
+
+@testset "softmax rounding on long equal tails" begin
+    # Julia 1.12.6 at -O0 accumulates 1.000003927 and 0.999995975 for
+    # these two inputs. Some optimized reductions already meet tolerance.
+    workspace = _SamplingWorkspace()
+    for logits in (vcat(1f0, fill(-10f0, 175), -10.5f0),
+                   vcat(1f0, Float32(nextfloat(Float16(1))), fill(-10f0, 254), -10.5f0))
+        expected = _sampling_reference_probabilities(logits ./ 2f0)
+        for work in (nothing, workspace)
+            scores, probs = _sampling_distribution(logits; temperature=2,
+                top_k=257, top_p=1, min_p=0, workspace=work)
+            @test scores == logits ./ 2f0
+            @test probs == expected
+            @test _sample_categorical(probs, 0.0) == 1
+            @test _sample_categorical(probs, prevfloat(1.0)) == length(logits)
+        end
+    end
+    @test_throws ArgumentError _sample_categorical([0.5, 0.50001], 0.5)
+    @test_throws ArgumentError _sample_categorical([0.5, 0.49999], 0.5)
+end
+
+@testset "top-p resolves signed-zero ties in vocabulary order" begin
+    # Equal probabilities make both nucleus boundaries exactly representable.
+    # Top-k retains the first k entries. Top-p ranks +0 ahead of -0.
+    logits = repeat(Float32[-0.0, 0.0], 16_384)
+    workspace = _SamplingWorkspace()
+    draw(k, p) = _sampling_distribution(logits; top_k=k, top_p=p, workspace)
+    for k in (length(logits), 128, length(logits)), p in (0.375f0, 0.625f0)
+        scores, probabilities = draw(k, p)
+        keep = Int(k * p)
+        ids = sort(vcat(2:2:k, 1:2:k)[1:keep])
+        @test findall(isfinite, scores) == ids
+        @test isequal(scores[ids], logits[ids])
+        @test _sample_categorical(probabilities, 0.0) == first(ids)
+        @test _sample_categorical(probabilities, prevfloat(1.0)) == last(ids)
+    end
+    # A warmed dense draw should not allocate a vocabulary-sized sort buffer.
+    @test (@allocated draw(length(logits), 0.625f0)) < sizeof(logits)
+end
+
 @testset "sampling buffers preserve token replay and prior distributions" begin
     left, right = Xoshiro(318), Xoshiro(318)
     logits = randn(Xoshiro(52), Float32, 4096)
@@ -249,7 +295,7 @@ end
     expected = reinterpret(Float32, UInt32.(patterns) .<< 16)
     scores, probabilities = _sampling_distribution(view(raw, :))
     @test isequal(scores, expected)
-    @test probabilities == softmax(collect(expected))
+    @test probabilities == _sampling_reference_probabilities(collect(expected))
     work = _SamplingWorkspace()
     @test isequal(_sampling_distribution(view(raw, :); workspace=work), (scores, probabilities))
     if isdefined(@__MODULE__, :LifeAI)

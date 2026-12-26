@@ -18,16 +18,28 @@ end
 
 # The caller guarantees nonempty, finite host logits. Rank in the input
 # precision with the same signed-zero ordering and stable ties as sortperm.
-function _hf_top_two(values)
+_hf_top_two(values) = _hf_top_two(values, getindex)
+_hf_top_two(values::StridedVector{BFloat16}) =
+    _hf_top_two(reinterpret(UInt16, values), _hf_bf16_order)
+
+# For finite BF16 values, invert every bit of a negative value and flip
+# just the sign of a nonnegative one. The unsigned keys order subnormals
+# and -0 < +0 correctly without widening the full vocabulary.
+@inline function _hf_bf16_order(bits, i)
+    x = @inbounds bits[i]
+    return x ⊻ ifelse(x >= 0x8000, 0xffff, 0x8000)
+end
+
+function _hf_top_two(values, read_at)
     best = firstindex(values)
     length(values) == 1 && return best, best
     runner_up = best + 1
-    if isless(values[best], values[runner_up])
+    if isless(read_at(values, best), read_at(values, runner_up))
         best, runner_up = runner_up, best
     end
     @inbounds for i in (firstindex(values) + 2):lastindex(values)
-        isless(values[runner_up], values[i]) || continue
-        if isless(values[best], values[i])
+        isless(read_at(values, runner_up), read_at(values, i)) || continue
+        if isless(read_at(values, best), read_at(values, i))
             best, runner_up = i, best
         else
             runner_up = i
@@ -64,20 +76,16 @@ function _hf_logprob_trace(trace, raw, count::Int)
     return merge(trace, (; model_logprob=score(trace.token_id), top_logprobs))
 end
 
-function _hf_greedy_choice(logits, host, capture_logits::Bool; repetition=nothing, top_logprobs=nothing)
+function _hf_greedy_choice(logits, host, capture_logits::Bool;
+                           repetition=nothing, token_policy=nothing, top_logprobs=nothing)
     raw = _hf_generation_last_logits(logits, host)
-    values = _hf_repetition_scores(raw, repetition)
-    all(isfinite, values) || throw(ArgumentError(
-        "`logits` contains non-finite values",
-    ))
-    if !(eltype(values) <: Union{Float16,BFloat16,Float32})
-        all(x -> isfinite(Float32(x)), values) || throw(ArgumentError(
-            "`logits` must remain finite at Float32 generation precision",
-        ))
-    end
-    token_id, second_id = _hf_top_two(values)
-    top_logit = Float32(values[token_id])
-    second_logit = Float32(values[second_id])
+    values, vocab_ids = _hf_choice_scores(raw, repetition, token_policy)
+    _hf_validate_choice_scores(values)
+    top, second = _hf_top_two(values)
+    token_id = _hf_vocab_id(vocab_ids, top)
+    second_id = _hf_vocab_id(vocab_ids, second)
+    top_logit = Float32(_hf_score_at(values, top))
+    second_logit = Float32(_hf_score_at(values, second))
     trace = (;
         token_id,
         hf_token_id=token_id - 1,
@@ -136,13 +144,14 @@ function _hf_sample_choice(
     min_p=nothing,
     workspace=nothing,
     repetition=nothing,
+    token_policy=nothing,
     top_logprobs=nothing,
     sample_uniform=nothing,
     capture_logits::Bool=false,
     capture_distribution::Bool=false,
 )
     raw = _hf_generation_last_logits(logits, host)
-    values = _hf_repetition_scores(raw, repetition)
+    values, vocab_ids = _hf_choice_scores(raw, repetition, token_policy)
     filtered_logits, probabilities = _sampling_distribution(
         values;
         temperature,
@@ -156,34 +165,39 @@ function _hf_sample_choice(
     # would turn `Bool` into an accepted 0/1 value and could move a Float64 CDF
     # boundary before the sampler sees it.
     uniform = sample_uniform === nothing ? rand(rng, Float32) : sample_uniform
-    token_id = _sample_categorical(probabilities, uniform)
-    top_id, second_id = _hf_top_two(values)
+    selected = _sample_categorical(probabilities, uniform)
+    token_id = _hf_vocab_id(vocab_ids, selected)
+    top, second = _hf_top_two(values)
+    second_id = _hf_vocab_id(vocab_ids, second)
     # Most decode steps only need the count. Materialize the candidate list
     # exclusively for a requested trace, keeping fallback Float64 precision.
     distribution = if capture_distribution
-        ids = findall(isfinite, filtered_logits)
+        kept = findall(isfinite, filtered_logits)
+        ids = _hf_vocab_id(vocab_ids, kept)
         (;
             token_ids=ids,
             hf_token_ids=ids .- 1,
-            logits=filtered_logits[ids],
-            probabilities=probabilities[ids],
+            logits=filtered_logits[kept],
+            probabilities=probabilities[kept],
         )
     else
         nothing
     end
     candidate_count = isnothing(distribution) ?
         count(isfinite, filtered_logits) : length(distribution.token_ids)
+    best_score = _hf_score_at(values, top)
+    runner_up = _hf_score_at(values, second)
     trace = (;
         token_id,
         hf_token_id=token_id - 1,
-        top_logit=Float32(values[top_id]),
+        top_logit=Float32(best_score),
         second_token_id=second_id,
         second_hf_token_id=second_id - 1,
-        second_logit=Float32(values[second_id]),
-        margin=Float32(values[top_id] - values[second_id]),
+        second_logit=Float32(runner_up),
+        margin=Float32(best_score - runner_up),
         logits=capture_logits ? _sampling_float32(raw) : nothing,
         sample_uniform=uniform,
-        sampled_probability=probabilities[token_id],
+        sampled_probability=probabilities[selected],
         candidate_count,
         temperature=Float32(temperature),
         top_k=Int(top_k),
@@ -248,6 +262,15 @@ For sampling, `min_p` in [0, 1] keeps candidates with probability at least
 Zero disables filtering, one keeps all remaining maxima. Supplying a value
 adds `min_p` to the trace. The default `nothing` leaves the trace unchanged.
 
+Use `allowed_token_ids` to restrict every step to a nonempty vector or tuple
+of one-based token IDs. Duplicates count once. Include EOS explicitly to
+allow EOS stopping. `logit_bias` maps one-based IDs to adjustments in
+[-100, 100], added after history penalties and before temperature. Both
+options apply to greedy and sampled generation. A bias cannot reintroduce
+an excluded ID. Sampling normalizes over retained candidates and draws in
+vocabulary order. Raw logits and model log probabilities continue to refer
+to the full vocabulary.
+
 Set `top_logprobs=N` (0 through the vocabulary size) to add `model_logprob`
 for the chosen token and `top_logprobs` for the N highest-scoring tokens to
 each trace step. These are natural log probabilities over the original model
@@ -270,6 +293,8 @@ function generate_hf_text(
     frequency_penalty=0f0,
     repetition_window=nothing,
     penalize_prompt=true,
+    allowed_token_ids=nothing,
+    logit_bias=nothing,
     top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
     sample_uniforms=nothing,
@@ -333,6 +358,7 @@ function generate_hf_text(
     stream = _qwen3_text_stream(tokenizer, on_text; stop_strings, errors=decode_errors, skip_special_tokens)
     policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
         presence_penalty, frequency_penalty)
+    token_policy = _hf_token_policy(model.vocab_size; allowed_token_ids, logit_bias)
     top_logprobs = _hf_logprob_count(top_logprobs, model.vocab_size)
 
     generated = copy(prompt_ids)
@@ -391,7 +417,7 @@ function generate_hf_text(
             logits, state = model(input, bundle.parameters, state)
         end
         token_id, token_trace = if resolved_strategy === :greedy
-            _hf_greedy_choice(logits, host, capture_logits; repetition, top_logprobs)
+            _hf_greedy_choice(logits, host, capture_logits; repetition, token_policy, top_logprobs)
         else
             _hf_sample_choice(
                 logits,
@@ -400,6 +426,7 @@ function generate_hf_text(
                 sampling...,
                 workspace,
                 repetition,
+                token_policy,
                 top_logprobs,
                 sample_uniform=uniforms === nothing ? nothing : uniforms[step],
                 capture_logits,

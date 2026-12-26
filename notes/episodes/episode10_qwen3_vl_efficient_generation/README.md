@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录 Chapter 46–149、151–152、157–170、190–196
+> 收录 Chapter 46–149、151–152、157–170、190–197
 
 ## 本卷主题
 
@@ -145,6 +145,7 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 125. [Chapter 194 — Qwen3 逐词元对数概率与候选排名](chapter194_qwen3_logprobs.md)（CPU 真实权重验证通过）
 126. [Chapter 195 — Qwen3 相对概率采样与 CPU top-k 优化](chapter195_qwen3_min_p.md)（CPU 真实权重验证通过）
 127. [Chapter 196 — Qwen3 频次与出现惩罚、采样内存复用](chapter196_qwen3_penalties.md)（CPU 真实权重验证通过）
+128. [Chapter 197 — Qwen3 词元限制、分数偏置与 CPU top-p 优化](chapter197_qwen3_token_controls.md)（CPU 真实权重核对）
 
 ## 预期能力变化
 

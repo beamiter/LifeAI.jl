@@ -1099,12 +1099,13 @@ function _qwen3_session_choice(
     top_p,
     min_p=nothing,
     repetition=nothing,
+    token_policy=nothing,
     top_logprobs=nothing,
     sample_uniform=nothing,
     workspace=nothing,
 )
     return strategy === :greedy ?
-        _hf_greedy_choice(logits, host, false; repetition, top_logprobs) :
+        _hf_greedy_choice(logits, host, false; repetition, token_policy, top_logprobs) :
         _hf_sample_choice(
             logits,
             host,
@@ -1114,6 +1115,7 @@ function _qwen3_session_choice(
             top_p,
             min_p,
             repetition,
+            token_policy,
             top_logprobs,
             sample_uniform,
             workspace,
@@ -1135,6 +1137,9 @@ and stops with `:stop_string`, as in [`generate_hf_text`](@ref).
 Both strategies support `repetition_penalty`, `presence_penalty` and
 `frequency_penalty`. All three use the same `repetition_window` and
 `penalize_prompt` settings. History starts fresh for every request.
+Use `allowed_token_ids` to restrict either strategy to a nonempty vector
+or tuple of one-based IDs. `logit_bias` maps one-based IDs to score offsets
+in [-100, 100] applied after history penalties and before temperature scaling.
 Use `top_logprobs` for raw model log probabilities as in [`generate_hf_text`](@ref).
 """
 function generate_hf_qwen3_bf16!(
@@ -1151,6 +1156,8 @@ function generate_hf_qwen3_bf16!(
     frequency_penalty=0f0,
     repetition_window=nothing,
     penalize_prompt=true,
+    allowed_token_ids=nothing,
+    logit_bias=nothing,
     top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
@@ -1197,6 +1204,7 @@ function generate_hf_qwen3_bf16!(
 
     policy = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
         presence_penalty, frequency_penalty)
+    token_policy = _hf_token_policy(session.model.vocab_size; allowed_token_ids, logit_bias)
     top_logprobs = _hf_logprob_count(top_logprobs, session.model.vocab_size)
     stream = _qwen3_text_stream(session.tokenizer, on_text; stop_strings)
     if requested == 0
@@ -1242,6 +1250,7 @@ function generate_hf_qwen3_bf16!(
         top_p=resolved_top_p,
         min_p,
         repetition,
+        token_policy,
         top_logprobs,
         workspace,
     )
@@ -1264,6 +1273,7 @@ function generate_hf_qwen3_bf16!(
                 top_p=resolved_top_p,
                 min_p,
                 repetition,
+                token_policy,
                 top_logprobs,
                 workspace,
             )

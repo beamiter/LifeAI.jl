@@ -328,4 +328,9 @@ end
         "chapter196_qwen3_penalties",
         "test_qwen3_penalties.jl",
     ))
+    include(chapter_test(
+        "episode10_qwen3_vl_efficient_generation",
+        "chapter197_qwen3_token_controls",
+        "test_qwen3_token_controls.jl",
+    ))
 end

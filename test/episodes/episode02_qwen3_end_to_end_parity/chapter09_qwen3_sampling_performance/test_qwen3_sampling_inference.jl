@@ -582,6 +582,31 @@ end
         @test_throws ArgumentError generate_hf_text(bundle, "hi"; max_new_tokens=0,
             frequency_penalty=true)
 
+        for mode in (:full, :dynamic, :static)
+            seen = Int[]
+            allowed = [2]
+            function observe(id)
+                push!(seen, id)
+                allowed[1] = 3
+                return nothing
+            end
+            forced = generate_hf_text(bundle, "hi"; cache=mode, max_new_tokens=3,
+                strategy=:config, sample_uniforms=uniforms, allowed_token_ids=allowed,
+                stop_token_ids=Int[], capture_distribution=true, on_token=observe)
+            @test seen == forced.generated_ids == fill(2, 3)
+            @test all(t -> t.distribution.token_ids == [2] && t.sampled_probability == 1,
+                      forced.trace)
+            eos = first(tokenizer.eos_ids)
+            stopped = generate_hf_text(bundle, "hi"; cache=mode, max_new_tokens=3,
+                strategy=:greedy, allowed_token_ids=(eos,))
+            @test stopped.generated_ids == [eos]
+            @test only(stopped.trace).second_token_id == eos
+        end
+        @test_throws ArgumentError generate_hf_text(bundle, "hi"; max_new_tokens=0,
+                                                     allowed_token_ids=Int[])
+        @test_throws ArgumentError generate_hf_text(bundle, "hi"; max_new_tokens=0,
+                                                     logit_bias=Dict(0 => 1))
+
         @test results[:full].strategy === :sample
         @test results[:full].generated_ids == results[:dynamic].generated_ids ==
               results[:static].generated_ids
@@ -692,4 +717,95 @@ end
         temperature=0.8f0, top_k=40, top_p=0.9f0, min_p=0.1f0, sample_uniform=0.25)
     draw()
     @test (@allocated draw()) < sizeof(logits)
+end
+
+@testset "Qwen3 constrained selection and score adjustments" begin
+    raw = Float32[8, 4, 0, 2, 0, 4]
+    logits = reshape(raw, :, 1, 1)
+    allowed = [6, 2, 4, 2]
+    bias = Dict(4 => 2, 1 => 100)
+    token_policy = LifeAI._hf_token_policy(6; allowed_token_ids=allowed, logit_bias=bias)
+    empty!(allowed)
+    empty!(bias)
+    token, greedy = LifeAI._hf_greedy_choice(logits, identity, true; token_policy,
+                                              top_logprobs=1)
+    @test token == 2
+    @test greedy.second_token_id == 4
+    @test greedy.margin == 0
+    @test only(greedy.top_logprobs).token_id == 1
+    @test greedy.logits == raw
+    token, step = LifeAI._hf_sample_choice(logits, identity, Xoshiro(197); token_policy,
+        temperature=1, top_k=2, top_p=1, sample_uniform=0.5, top_logprobs=1,
+        capture_distribution=true)
+    @test token == 4
+    @test step.hf_token_id == 3
+    @test step.distribution.token_ids == [2, 4]
+    @test step.distribution.hf_token_ids == [1, 3]
+    @test step.sampled_probability == 0.5
+    @test step.model_logprob ≈ greedy.model_logprob - 2
+    policy = LifeAI._hf_repetition_policy(2, nothing, true)
+    history = LifeAI._hf_repetition_history(policy, [2, 4, 6])
+    # Divide scores by two before adding bias. Repetition acts on original IDs.
+    token, adjusted = LifeAI._hf_greedy_choice(logits, identity, false;
+                                                token_policy, repetition=history)
+    @test token == 4
+    @test adjusted.top_logit == 3
+    boost = LifeAI._hf_token_policy(6; logit_bias=Dict(6 => 5))
+    @test first(LifeAI._hf_greedy_choice(logits, identity, false; token_policy=boost)) == 6
+    @test raw == Float32[8, 4, 0, 2, 0, 4]
+    @test !LifeAI._hf_token_controls_enabled(LifeAI._hf_token_policy(6; logit_bias=Dict(2 => 0)))
+    for ids in (Int[], [0], [7], [true], [2.0], (big(2)^65,), "2", Set([2]))
+        @test_throws ArgumentError LifeAI._hf_token_policy(6; allowed_token_ids=ids)
+    end
+    for b in (Dict(1 => Inf), Dict(0 => 0), Dict(true => 1), Dict(2 => true),
+              Dict(1 => NaN), Dict(1 => -101), Dict(2 => 1e-60), [1 => 3])
+        @test_throws ArgumentError LifeAI._hf_token_policy(6; logit_bias=b)
+    end
+    @test history.counts == Dict(2 => 1, 4 => 2, 6 => 1)
+    close = reshape([1.0, nextfloat(1.0), -10.0], :, 1, 1)
+    for ids in (nothing, [1, 2], [1, 2, 3])
+        adjusted = LifeAI._hf_token_policy(3; allowed_token_ids=ids, logit_bias=Dict(3 => 1))
+        @test first(LifeAI._hf_greedy_choice(close, identity, false; token_policy=adjusted)) == 2
+    end
+    raw[1] = NaN
+    @test_throws ArgumentError LifeAI._hf_greedy_choice(logits, identity, false; token_policy)
+end
+
+@testset "BF16 ranking and trace preserve small score differences" begin
+    # Every finite bit pattern, ordered from the most negative to +floatmax.
+    patterns = [0xff7f:-1:0x8000; 0x0000:0x7f7f]
+    bits_in_order = UInt16.(patterns)
+    keys = [LifeAI._hf_bf16_order(bits_in_order, i) for i in eachindex(bits_in_order)]
+    @test length(keys) == 65_280 && all(i -> keys[i - 1] < keys[i], 2:length(keys))
+    # Construct from storage so reading the fixture cannot flush subnormals.
+    for bits in (UInt16[0, 0, 1], UInt16[0x3f80, 0x3b00, 0xbf80], UInt16[0x8001, 0x8000, 0])
+        raw = reinterpret(Float32, UInt32.(bits) .<< 16)
+        logits = reshape(reinterpret(LifeAI.BFloat16, bits), :, 1, 1)
+        order = sortperm(raw; rev=true)
+        first_id, second = order[1:2]
+        for ids in (nothing, (3, 1, 2))
+            token_policy = LifeAI._hf_token_policy(3; allowed_token_ids=ids)
+            token, greedy = LifeAI._hf_greedy_choice(logits, identity, true; token_policy)
+            @test token == first_id
+            _, sampled = LifeAI._hf_sample_choice(logits, identity, Xoshiro(197);
+                token_policy, temperature=1, top_k=3, top_p=1, capture_logits=true)
+            for t in (greedy, sampled)
+                @test isequal(t.logits, raw)
+                @test t.second_token_id == second
+                @test isequal(t.top_logit, raw[first_id])
+                @test isequal(t.second_logit, raw[second])
+                @test t.margin == raw[first_id] - raw[second]
+            end
+        end
+    end
+end
+
+@testset "Float16 sampling widens before measuring margins" begin
+    logits = reshape(Float16[60000, -60000], :, 1, 1)
+    for ids in (nothing, [2, 1])
+        token_policy = LifeAI._hf_token_policy(2; allowed_token_ids=ids)
+        _, step = LifeAI._hf_sample_choice(logits, identity, Xoshiro(197);
+            token_policy, temperature=1, top_k=2, top_p=1)
+        @test step.margin == step.top_logit - step.second_logit == 120000f0
+    end
 end

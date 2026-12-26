@@ -1127,8 +1127,10 @@ Only `:sample` sessions return logits to the host and support
 `repetition_penalty`, `presence_penalty` and `frequency_penalty`.
 The history excludes XLA padding and accepts
 `repetition_window` and `penalize_prompt` as in [`generate_hf_text`](@ref).
-In this mode, setting `top_logprobs` also returns a per-step `trace` with
-raw model log probabilities. Device-only strategies reject this option.
+In this mode, `allowed_token_ids` and `logit_bias` accept one-based token
+IDs as in [`generate_hf_text`](@ref). Setting `top_logprobs` also returns a
+per-step `trace` with raw model log probabilities over the full vocabulary.
+Device-only strategies reject these options.
 """
 function generate_hf_qwen3_bf16_xla!(
     session::HFQwen3BF16XLASession,
@@ -1143,6 +1145,8 @@ function generate_hf_qwen3_bf16_xla!(
     frequency_penalty=0f0,
     repetition_window=nothing,
     penalize_prompt=true,
+    allowed_token_ids=nothing,
+    logit_bias=nothing,
     top_logprobs=nothing,
     rng::AbstractRNG=default_rng(),
     stop_token_ids=nothing,
@@ -1160,6 +1164,9 @@ function generate_hf_qwen3_bf16_xla!(
         presence_penalty, frequency_penalty)
     session.strategy === :sample || !_hf_repetition_enabled(policy) || throw(ArgumentError(
         "token history penalties require an XLA session compiled with strategy=:sample"))
+    token_policy = _hf_token_policy(session.model.vocab_size; allowed_token_ids, logit_bias)
+    session.strategy === :sample || !_hf_token_controls_enabled(token_policy) || throw(ArgumentError(
+        "allowed_token_ids and logit_bias require an XLA session compiled with strategy=:sample"))
     top_logprobs = _hf_logprob_count(top_logprobs, session.model.vocab_size)
     session.strategy === :sample || top_logprobs === nothing || throw(ArgumentError(
         "top_logprobs requires an XLA session compiled with strategy=:sample"))
@@ -1311,6 +1318,7 @@ function generate_hf_qwen3_bf16_xla!(
             top_p=resolved_top_p,
             min_p,
             repetition,
+            token_policy,
             top_logprobs,
             workspace,
             sample_uniform=uniforms === nothing ? nothing : uniforms[step],

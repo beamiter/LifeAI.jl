@@ -16,6 +16,8 @@ function _sample_categorical(rng::AbstractRNG, probabilities)
     return _sample_categorical(probabilities, rand(rng, Float32))
 end
 
+_sampling_unit_mass(total) = isapprox(total, 1.0; atol=32eps(Float32), rtol=32eps(Float32))
+
 function _sample_categorical(probabilities, uniform::Real)
     uniform isa Bool && throw(ArgumentError("`uniform` must not be Bool"))
     isfinite(uniform) && 0 <= uniform < 1 || throw(ArgumentError(
@@ -25,7 +27,7 @@ function _sample_categorical(probabilities, uniform::Real)
     all(probability -> isfinite(probability) && probability >= 0, probabilities) ||
         throw(ArgumentError("`probabilities` must be finite and non-negative"))
     total = sum(Float64, probabilities)
-    isapprox(total, 1.0; atol=32eps(Float32), rtol=32eps(Float32)) ||
+    _sampling_unit_mass(total) ||
         throw(ArgumentError("`probabilities` must sum to one"))
 
     # Keep the explicit-uniform path at Float64 precision. Converting a caller's
@@ -144,52 +146,69 @@ end
 struct _SamplingWorkspace
     scores::Vector{Float32}
     probabilities::Vector{Float32}
-    ids::Vector{Int}
+    ids::Vector{Int32} # One-based host IDs fit under MAX_SAMPLING_VOCAB_SIZE.
     ranked::Vector{Float32}
+    scratch::Vector{Float32}
 end
 
-_SamplingWorkspace() = _SamplingWorkspace(Float32[], Float32[], Int[], Float32[])
+_SamplingWorkspace() = _SamplingWorkspace(Float32[], Float32[], Int32[], Float32[], Float32[])
+
+function _sampling_nucleus!(values, ranked, probabilities, cumulative, p, min_p)
+    # Only the ordered scores affect the nucleus boundary. Equal scores can
+    # trade places in this copy because IDs are resolved on the original values.
+    sort!(copyto!(ranked, values); rev=true, alg=Base.Sort.QuickSort)
+    k = length(ranked)
+    if k == length(probabilities)
+        softmax!(probabilities, ranked)
+    else
+        # Preserve the full zero-mass tail. Shorter softmax and cumsum
+        # reductions can move a Float32 cutoff by a token.
+        fill!(cumulative, -Inf)
+        copyto!(cumulative, ranked)
+        softmax!(probabilities, cumulative)
+    end
+    cumsum!(cumulative, probabilities)
+    cutoff = min(k, something(findfirst(>=(p), cumulative), k))
+    # Match descending sortperm: +0 precedes -0, and exact ties keep the
+    # earliest vocabulary IDs. Top-k deliberately uses numeric ties instead.
+    threshold = ranked[cutoff]
+    remaining = cutoff - searchsortedfirst(ranked, threshold; rev=true) + 1
+    @inbounds for i in eachindex(values)
+        if isless(values[i], threshold)
+            values[i] = -Inf
+        elseif isequal(values[i], threshold)
+            remaining -= 1
+            remaining < 0 && (values[i] = -Inf)
+        end
+    end
+    if min_p !== nothing && min_p > 0
+        _sampling_min_p!(values, min_p)
+    end
+    return
+end
 
 function _sampling_top_p!(scores, probabilities, k::Int, p::Float32, min_p, workspace)
-    # Rank only survivors, preserving vocabulary order on exact score ties.
-    if k < length(scores)
-        if workspace === nothing
-            ids = findall(isfinite, scores)
-        else
-            ids = empty!(workspace.ids)
-            sizehint!(ids, k; shrink=false)
-            for i in eachindex(scores)
-                isfinite(scores[i]) && push!(ids, i)
-            end
+    ranked = workspace === nothing ? similar(scores, k) : resize!(workspace.ranked, k)
+    scratch = workspace === nothing ? similar(scores, k) : resize!(workspace.scratch, k)
+    if k == length(scores)
+        # The original scores are already in vocabulary order. No IDs needed.
+        return _sampling_nucleus!(scores, ranked, probabilities, scratch, p, min_p)
+    end
+    # Keep just k IDs and values so the full score buffer can hold the CDF.
+    ids = workspace === nothing ? Vector{Int}(undef, k) : resize!(workspace.ids, k)
+    count = 0
+    for i in eachindex(scores)
+        if isfinite(scores[i])
+            count += 1
+            ids[count] = i
+            scratch[count] = scores[i]
         end
-        sort!(ids; by=i -> scores[i], rev=true, alg=Base.Sort.MergeSort)
-    elseif workspace === nothing
-        ids = sortperm(scores; rev=true, alg=Base.Sort.MergeSort)
-    else
-        ids = sortperm!(resize!(workspace.ids, k), scores; rev=true, alg=Base.Sort.MergeSort)
     end
-
-    # Retain the zero-mass tail. Shortening these arrays changes the reduction
-    # trees of softmax and cumsum, which can move a Float32 nucleus boundary.
-    # Save just k values so both dense output buffers can double as scratch.
-    values = if workspace === nothing
-        scores[ids]
-    else
-        map!(i -> scores[i], resize!(workspace.ranked, k), ids)
-    end
-    k < length(scores) && fill!(scores, -Inf)
-    copyto!(scores, values)
-    softmax!(probabilities, scores)
-    cumsum!(scores, probabilities)
-    cutoff = min(k, something(findfirst(>=(p), scores), k))
-    # The nucleus is fixed. Apply min-p to this sorted prefix before
-    # scattering, avoiding two more passes over the full vocabulary.
-    if min_p !== nothing && min_p > 0
-        _sampling_min_p!(view(values, 1:cutoff), min_p)
-    end
+    @assert count == k
+    _sampling_nucleus!(scratch, ranked, probabilities, scores, p, min_p)
     fill!(scores, -Inf)
-    for rank in 1:cutoff
-        scores[ids[rank]] = values[rank]
+    for i in eachindex(ids)
+        scores[ids[i]] = scratch[i]
     end
     return
 end
@@ -318,9 +337,16 @@ function _sampling_distribution(
         _sampling_min_p!(scores, min_p)
     end
     softmax!(probabilities, scores)
-    all(isfinite, probabilities) || throw(ArgumentError(
+    total = sum(Float64, probabilities)
+    isfinite(total) && total > 0 || throw(ArgumentError(
         "sampling filters removed every candidate token",
     ))
+    # A long tail of near-equal small masses can accumulate enough Float32
+    # rounding error to fail the categorical check. Correct only those draws
+    # so ordinary probabilities and explicit-uniform replay stay unchanged.
+    if !_sampling_unit_mass(total)
+        probabilities ./= total
+    end
     return scores, probabilities
 end
 

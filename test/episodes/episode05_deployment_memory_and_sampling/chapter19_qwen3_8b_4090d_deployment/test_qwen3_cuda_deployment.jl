@@ -756,6 +756,22 @@ end
             @test [t.penalized_count for t in penalized.trace] == [0, 1, 1, 1]
             @test all(t -> t.repetition_penalty === 1.25f0, penalized.trace)
             @test all(t -> !hasproperty(t, :frequency_penalty), penalized.trace)
+
+            # Both controls must be owned before even the first prefill callback.
+            allowed = [83, 83]
+            bias = Dict(83 => 6f0)
+            forced = generate_hf_qwen3_bf16!(session, tokens; strategy,
+                max_new_tokens=3, stop_token_ids=Int[], top_logprobs=1,
+                allowed_token_ids=allowed, logit_bias=bias, rng=Xoshiro(197),
+                on_prefill_chunk=_ -> begin
+                    fill!(allowed, 1)
+                    bias[83] = -6f0
+                end)
+            @test allowed == [1, 1] && bias[83] == -6f0
+            @test forced.generated_ids == [83, 83, 83]
+            @test all(t -> t.second_token_id == 83 && t.margin == 0, forced.trace)
+            @test first(forced.trace).top_logit == Float32(logits[83]) + 6f0
+            @test first(forced.trace).top_logprobs == first(filtered.trace).top_logprobs
         end
         # Count both copies of ID 5 for frequency, but only one for presence.
         prompt = [5, 5]
@@ -787,6 +803,11 @@ end
         @test generation_prefill_positions == [3, 5]
 
         callback_preflight_state = _qwen3_dense_session_state(session)
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, strategy=:greedy, allowed_token_ids=Int[])
+        @test_throws ArgumentError generate_hf_qwen3_bf16!(
+            session, tokens; max_new_tokens=0, strategy=:sample, logit_bias=Dict(0 => 1))
+        @test isequal(_qwen3_dense_session_state(session), callback_preflight_state)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
             session, tokens; max_new_tokens=0, strategy=:greedy, presence_penalty=true)
         @test_throws ArgumentError generate_hf_qwen3_bf16!(
