@@ -8,7 +8,9 @@ function _continuation_target_slot(rows, indices, target)
     # A later occurrence was removed by normalization. Report indices count
     # from one even if the supplied results vector has a different first axis.
     ids = rows[begin + (index - 1)].token_ids
-    return findfirst(i -> rows[begin + (i - 1)].token_ids == ids, indices)
+    first_match = findfirst(i -> rows[begin + (i - 1)].token_ids == ids, indices)
+    isnothing(first_match) && throw(ArgumentError("target disappeared from the scored candidates"))
+    return first_match
 end
 
 # With both covered and absent labels, an untyped map widens the result
@@ -73,8 +75,8 @@ function _continuation_mean_losses(results, covered)
 end
 
 """
-    evaluate_continuations(report, target; temperature=1)
-    evaluate_continuations(reports, targets; temperature=1)
+    evaluate_continuations(report, target; temperature=1, summary_only=false)
+    evaluate_continuations(reports, targets; temperature=1, summary_only=false)
 
 Evaluate complete [`score_hf_continuations`](@ref) reports against one-based
 indices in the original candidate lists. Supply one report and its target,
@@ -95,30 +97,47 @@ Each row gives `best_index`, `target_index`, `correct`, target `probability`,
 all three scores. Probabilities are relative to each report's candidates
 under [`continuation_distribution`](@ref). To choose a temperature from
 separate calibration reports, use [`fit_continuation_temperature`](@ref).
+
+With `summary_only=true`, return the same statistics with `results=nothing`.
+Keep only the two losses per question for the original reduction order.
 """
-function evaluate_continuations(report::NamedTuple, target; temperature=1)
-    return evaluate_continuations((report,), (target,); temperature)
+function evaluate_continuations(report::NamedTuple, target; temperature=1, summary_only::Bool=false)
+    return evaluate_continuations((report,), (target,); temperature, summary_only)
 end
 
-function evaluate_continuations(reports, targets; temperature=1)
+function evaluate_continuations(reports, targets; temperature=1, summary_only::Bool=false)
     t = _continuation_temperature(temperature)
     n = _continuation_evaluation_length(reports, targets)
 
+    if summary_only
+        rows = Vector{@NamedTuple{nll::Float64, brier::Float64}}(undef, n)
+        return _continuation_quality!(rows, _continuation_summary_losses, reports, targets, t)
+    end
+    rows = Vector{Union{_ContinuationQualityRow{Int,Float64},
+                        _ContinuationQualityRow{Nothing,Nothing}}}(undef, n)
+    return _continuation_quality!(rows, identity, reports, targets, t)
+end
+
+_continuation_summary_losses(row) = (; nll=something(row.nll, 0.0), brier=something(row.brier, 0.0))
+
+function _continuation_quality!(rows, project, reports, targets, t)
     # Pair by position even when the two input vectors have different axes.
     indices, scores, probabilities = Int[], Float64[], Float64[]
-    results = Vector{Union{_ContinuationQualityRow{Int,Float64},
-                           _ContinuationQualityRow{Nothing,Nothing}}}(undef, n)
+    n = length(rows)
+    covered = correct = 0
     for i in 0:(n - 1)
-        results[i + 1] = _continuation_quality_row!(indices, scores, probabilities,
-                                                   reports[begin + i], targets[begin + i], t)
+        row = _continuation_quality_row!(indices, scores, probabilities,
+                                         reports[begin + i], targets[begin + i], t)
+        covered += !isnothing(row.target_index)
+        correct += row.correct
+        rows[i + 1] = project(row)
     end
-    covered = count(row -> !isnothing(row.target_index), results)
-    correct = count(row -> row.correct, results)
     covered_accuracy = mean_nll = mean_brier = nothing
     if covered > 0
         covered_accuracy = correct / covered
-        (; mean_nll, mean_brier) = _continuation_mean_losses(results, covered)
+        (; mean_nll, mean_brier) = _continuation_mean_losses(rows, covered)
     end
+    results = project === identity ? rows : nothing
     return (; count=n, covered, correct, coverage=covered / n, accuracy=correct / n,
             covered_accuracy, mean_nll, mean_brier, temperature=t, results)
 end

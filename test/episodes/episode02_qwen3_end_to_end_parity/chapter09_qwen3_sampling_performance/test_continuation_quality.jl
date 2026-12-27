@@ -140,3 +140,30 @@ end
         @test_throws ArgumentError evaluate_continuations(decide_hf_continuation(q, plan), nothing)
     end
 end
+
+@testset "Summary-only evaluation preserves both loss reductions and validates every report" begin
+    function question(a, b)
+        return (; ranking=:sum, results=[(; token_ids=[i], logprob=i == 1 ? a : b)
+                                         for i in (1, 2, 1)])
+    end
+    rare = question(0.0, -372.7)
+    huge = question(floatmax(Float64), -floatmax(Float64))
+    tied = question(-2.0, -2.0)
+    reports = view([question(-1.0, -log(i)) for i in 1:2050], Base.IdentityUnitRange(2:2050))
+    labels = Union{Int,Nothing}[i % 7 == 0 ? nothing : mod1(i, 3) for i in 1:2051]
+    targets = view(labels, Base.IdentityUnitRange(3:2051))
+    for (rs, ys) in ((reports, targets), (rare, 3), (huge, 2), (tied, nothing),
+                     ((huge, tied, rare), (1, 2, nothing)), ((rare, tied), (nothing, nothing)))
+        for temperature in (1.0, 2.0, 0.25)
+            full = evaluate_continuations(rs, ys; temperature)
+            @test full == evaluate_continuations(rs, ys; temperature, summary_only=false)
+            @test isequal(evaluate_continuations(rs, ys; temperature, summary_only=true),
+                          merge(full, (; results=nothing)))
+        end
+    end
+    bad = deepcopy(tied)
+    bad.results[3] = merge(bad.results[3], (; logprob=0.0))
+    @test_throws ArgumentError evaluate_continuations((rare, bad), (3, nothing); summary_only=true)
+    @test_throws ArgumentError evaluate_continuations(rare, 4; summary_only=true)
+    @test_throws ArgumentError evaluate_continuations(rare, nothing; temperature=0, summary_only=true)
+end

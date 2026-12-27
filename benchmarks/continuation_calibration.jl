@@ -3,9 +3,9 @@ import LifeAI
 using Random: Xoshiro
 using Statistics: median
 
-function calibration_benchmark()
+function calibration_benchmark(n=1024)
     rng = Xoshiro(209)
-    n, rounds = 1024, 15
+    rounds = 15
     temperatures = collect(0.5:0.5:6.0)
     labels = [1, 2, 3, 4, 5, 6, 2, 5]
     targets = Union{Nothing,Int}[i % 8 == 0 ? nothing : rand(rng, 1:8) for i in 1:n]
@@ -53,11 +53,30 @@ function calibration_benchmark()
     end
     summarize(samples) = (; median_ms=round(1000 * median(first.(samples)); digits=3),
                             bytes=Int(median(last.(samples))))
+    evaluate() = LifeAI.evaluate_continuations(reports, targets)
+    function measure(f, expected)
+        function sample_once()
+            run = @timed f()
+            @assert isequal(run.value, expected)
+            return (run.time, run.bytes)
+        end
+        sample_once()
+        GC.gc()
+        return summarize([sample_once() for _ in 1:rounds])
+    end
+    quality = evaluate()
+    detailed = measure(evaluate, quality)
+    summary = if hasmethod(LifeAI.evaluate_continuations, Tuple{typeof(reports),typeof(targets)},
+                           (:summary_only,))
+        measure(() -> LifeAI.evaluate_continuations(reports, targets; summary_only=true),
+                merge(quality, (; results=nothing)))
+    end
     println((; julia=VERSION, cpu=Sys.CPU_NAME, questions=n, covered=count(!isnothing, targets),
              temperatures=length(temperatures), rounds, expected.temperature,
-             separate=summarize(first.(pairs)), fit=summarize(last.(pairs))))
+             separate=summarize(first.(pairs)), fit=summarize(last.(pairs)), detailed, summary))
 end
 
 if abspath(PROGRAM_FILE) == @__FILE__
     calibration_benchmark()
+    calibration_benchmark(16_384)
 end

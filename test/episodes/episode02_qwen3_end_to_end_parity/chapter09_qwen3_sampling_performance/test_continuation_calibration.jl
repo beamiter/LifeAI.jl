@@ -161,3 +161,25 @@ end
     top = top_hf_continuations(prompt, labels; k=length(labels))
     @test_throws ArgumentError fit_continuation_temperature(top, 1)
 end
+
+@testset "Packed calibration keeps row boundaries and missing-label positions" begin
+    function question(n)
+        ids = [collect(1:n); 1; n]
+        return (; ranking=:sum, results=[(; token_ids=[i], logprob=-Float64(i)) for i in ids])
+    end
+    # Start with a single class so later rows exceed the initial capacity.
+    # Alternating short and long reports also forces both slot lookup paths.
+    reports = [question(n) for n in (1, 3, 17, 4, 69, 2, 1, 9)]
+    targets = Union{Int,Nothing}[3, nothing, 18, 6, 71, 1, 2, 10]
+    grid = (2.0, 0.5, 1.0, 0.01)
+    for metric in (:nll, :brier)
+        fit = fit_continuation_temperature(reports, targets; temperatures=grid, metric)
+        @test fit.covered == length(targets) - 1
+        @test Tuple(row.temperature for row in fit.trials) == grid
+        for row in fit.trials
+            result = evaluate_continuations(reports, targets; temperature=row.temperature)
+            @test row.mean_nll === result.mean_nll
+            @test row.mean_brier === result.mean_brier
+        end
+    end
+end

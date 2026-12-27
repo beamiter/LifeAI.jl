@@ -8,7 +8,13 @@ function _continuation_temperature_grid(temperatures)
 end
 
 function _continuation_calibration_items(reports, targets, n)
-    items = @NamedTuple{question::Int, scores::Vector{Float64}, winner::Int, slot::Int}[]
+    # Keep one flat score array in question order instead of retaining a
+    # separate allocation for each small multiple-choice report.
+    items = @NamedTuple{question::Int, stop::Int, winner::Int, slot::Int}[]
+    packed = Float64[]
+    # Do not read arbitrary vectors twice just for a capacity estimate.
+    expected = targets isa Vector{<:Union{Nothing,Integer}} ? count(!isnothing, targets) : 0
+    sizehint!(items, expected)
     indices, scores = Int[], Float64[]
     for i in 0:(n - 1)
         report, target = reports[begin + i], targets[begin + i]
@@ -16,10 +22,13 @@ function _continuation_calibration_items(reports, targets, n)
         (; winner) = _continuation_scores!(indices, scores, report)
         isnothing(target) && continue
         slot = _continuation_target_slot(report.results, indices, target)
-        push!(items, (; question=i + 1, scores=copy(scores), winner, slot))
+        # Bound the hint when a large first question precedes short rows.
+        isempty(items) && sizehint!(packed, expected * min(length(scores), 8))
+        append!(packed, scores)
+        push!(items, (; question=i + 1, stop=length(packed), winner, slot))
     end
     isempty(items) && throw(ArgumentError("calibration requires at least one covered target"))
-    return items
+    return items, packed
 end
 
 """
@@ -49,7 +58,7 @@ function fit_continuation_temperature(reports, targets;
     end
     n = _continuation_evaluation_length(reports, targets)
     grid = _continuation_temperature_grid(temperatures)
-    items = _continuation_calibration_items(reports, targets, n)
+    items, packed = _continuation_calibration_items(reports, targets, n)
     covered = length(items)
 
     # Keep missing questions at zero in their original positions so the
@@ -57,7 +66,10 @@ function fit_continuation_temperature(reports, targets;
     losses = fill((; nll=0.0, brier=0.0), n)
     probabilities, logprobs = Float64[], Float64[]
     trials = map(grid) do temperature
-        for (; question, scores, winner, slot) in items
+        start = 1
+        for (; question, stop, winner, slot) in items
+            scores = view(packed, start:stop)
+            start = stop + 1
             resize!(probabilities, length(scores))
             resize!(logprobs, length(scores))
             _normalize_continuations!(probabilities, logprobs, scores, winner, temperature)
