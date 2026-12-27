@@ -16,38 +16,84 @@ function _generation_forward(model::GPTModel, tokens, ps, st::NamedTuple)
     return _gpt_forward(model, tokens, ps, st, 1)
 end
 
-# Snapshot caller-owned stop IDs before the first forward. A callback may
-# modify the original collection while generation is in progress.
+function _generation_stop_id(value, vocab_size)
+    id = _strict_host_int(value, "stop token id")
+    1 <= id <= vocab_size || throw(ArgumentError("stop token id is outside 1:$vocab_size"))
+    return id
+end
+
+# Transfer device vectors once, but leave ranges lazy for validation.
+_generation_host_stops(ids) =
+    ids isa AbstractVector && !(ids isa Union{StridedVector,AbstractRange}) ? collect(ids) : ids
+
+# Snapshot caller-owned stops before the first forward. A callback may
+# modify the original collections while generation is in progress.
 function _generation_stops(stop_token_ids, vocab_size, on_token)
     on_token === nothing || applicable(on_token, 1) || throw(ArgumentError(
         "`on_token` must accept one integer argument",
     ))
     stop_token_ids === nothing && return ()
-    function checked_id(value)
-        id = _strict_host_int(value, "stop token id")
-        1 <= id <= vocab_size || throw(ArgumentError("stop token id is outside 1:$vocab_size"))
-        return id
-    end
-    stop_token_ids isa Integer && return (checked_id(stop_token_ids),)
+    stop_token_ids isa Integer && return (_generation_stop_id(stop_token_ids, vocab_size),)
     stop_token_ids isa Union{AbstractVector,Tuple,AbstractSet} || throw(ArgumentError(
         "`stop_token_ids` must be an integer, vector, tuple, set or nothing",
     ))
-    # Transfer device vectors once. Ranges can be validated lazily, even
-    # when their declared length is much larger than the vocabulary.
-    ids = stop_token_ids
-    if ids isa AbstractVector && !(ids isa Union{StridedVector,AbstractRange})
-        ids = collect(ids)
-    end
     stops = Set{Int}()
-    for id in ids
-        push!(stops, checked_id(id))
+    for id in _generation_host_stops(stop_token_ids)
+        push!(stops, _generation_stop_id(id, vocab_size))
     end
     return stops
 end
 
-@inline function _generation_should_stop(token, stops, on_token)
+# One KMP cursor per delimiter. A mismatch can leave a shorter prefix
+# active even when the original tokens have slid out of the model window.
+mutable struct _GenerationStopSequence
+    const ids::Vector{Int}
+    const fallback::Vector{Int}
+    matched::Int
+end
+
+@inline function _generation_prefix(ids, fallback, k, token)
+    while k > 0 && ids[k + 1] != token
+        k = fallback[k]
+    end
+    return k + (ids[k + 1] == token)
+end
+
+function _generation_stop_sequences(sequences, vocab_size)
+    sequences === nothing && return ()
+    sequences isa Union{AbstractVector,Tuple} || throw(ArgumentError(
+        "`stop_token_sequences` must be a vector or tuple of token sequences",
+    ))
+    isempty(sequences) && return ()
+    _sampling_length(sequences, "stop_token_sequences")
+    patterns = _GenerationStopSequence[]
+    total = 0
+    for sequence in _generation_host_stops(sequences)
+        sequence isa Union{AbstractVector,Tuple} || throw(ArgumentError(
+            "each `stop_token_sequences` entry must be a vector or tuple of token IDs",
+        ))
+        total += _sampling_length(sequence, "stop_token_sequences entry")
+        total <= MAX_SAMPLING_VOCAB_SIZE || throw(ArgumentError(
+            "`stop_token_sequences` exceeds the total limit of $MAX_SAMPLING_VOCAB_SIZE IDs",
+        ))
+        ids = Int[_generation_stop_id(id, vocab_size) for id in _generation_host_stops(sequence)]
+        fallback = zeros(Int, length(ids))
+        for i in 2:length(ids)
+            fallback[i] = _generation_prefix(ids, fallback, fallback[i - 1], ids[i])
+        end
+        push!(patterns, _GenerationStopSequence(ids, fallback, 0))
+    end
+    return patterns
+end
+
+@inline function _generation_should_stop!(token, stops, patterns, on_token)
     on_token !== nothing && on_token(token) === :stop && return true
-    return token in stops
+    token in stops && return true
+    for pattern in patterns
+        pattern.matched = _generation_prefix(pattern.ids, pattern.fallback, pattern.matched, token)
+        pattern.matched == length(pattern.ids) && return true
+    end
+    return false
 end
 
 """
@@ -64,8 +110,11 @@ At positive temperature, apply `top_k`, `top_p` and `min_p` in that order.
 Each filter defaults to `nothing`. Set `temperature=0` for greedy decoding.
 
 Set `stop_token_ids` to a single ID or a vector, tuple or set of one-based
-IDs. Only new tokens are checked. The default (`nothing`) and empty collections
-disable token stops, even with a tokenizer. The returned IDs include the stop.
+IDs. For multi-token delimiters, use e.g. `stop_token_sequences=[[2, 3], [5, 6, 7]]`.
+Use a vector or tuple of nonempty vectors or tuples, up to 1,000,000 IDs total.
+Only newly generated IDs count toward a match, even across sliding windows.
+The first completed stop wins and is included in the result. Both stop options
+default to `nothing` and accept empty outer collections to disable them.
 `on_token(id)` runs synchronously for every new ID, including the last.
 Return `:stop` to finish immediately after that ID. Other returns are ignored.
 """
@@ -80,6 +129,7 @@ function generate(
     top_p=nothing,
     min_p=nothing,
     stop_token_ids=nothing,
+    stop_token_sequences=nothing,
     on_token=nothing,
     rng::AbstractRNG=default_rng(),
     device=get_device(ps),
@@ -95,6 +145,7 @@ function generate(
     ))
 
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
+    patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
     max_new_tokens == 0 && return generated, st
     sampling = _sampling_request(temperature, top_k, top_p, min_p)
     st_current = st
@@ -111,7 +162,7 @@ function generate(
         next_id = _sample_token(last_logits, rng, sampling)
 
         push!(generated, next_id)
-        _generation_should_stop(next_id, stops, on_token) && break
+        _generation_should_stop!(next_id, stops, patterns, on_token) && break
     end
 
     return generated, st_current

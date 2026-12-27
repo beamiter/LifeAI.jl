@@ -697,23 +697,27 @@ end
     @test_throws ArgumentError generate_cached(model, ps, st, prompt; max_new_tokens=typemax(Int))
 end
 
-@testset "Token stops and callbacks finish before another forward or draw" begin
+# A stateful head emits scripted greedy IDs and counts invocations
+# independently of the returned state.
+function _ch02_scripted_model(script)
     base = GPTModel(7, 8, 2, 1; max_seq_len=6)
     ps, initial = Lux.setup(Xoshiro(812), base)
     st = merge(initial, (; lm_head=(; step=0)))
-    # A stateful head makes the successive greedy IDs 1, 2, 3, ...
-    # Count invocations independently of the returned state.
     calls = Ref(0)
     function counting_head(x, ps, state)
         calls[] += 1
         step = state.step + 1
         scores = zeros(Float32, base.vocab_size, size(x, 2), size(x, 3))
-        scores[step, :, :] .= 1
+        scores[script[step], :, :] .= 1
         return scores, (; step)
     end
     fields = map(name -> name === :lm_head ? counting_head : getfield(base, name),
                  fieldnames(typeof(base)))
-    model = GPTModel(fields...)
+    return GPTModel(fields...), ps, st, calls
+end
+
+@testset "Token stops and callbacks finish before another forward or draw" begin
+    model, ps, st, calls = _ch02_scripted_model(1:7)
     prompt = [3, 5]  # Both IDs may stop new tokens, never the prompt.
     tokenizer = fit_tokenizer("abcdefg")
     for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
@@ -782,6 +786,73 @@ end
         @test calls[] == 1
     end
     @test prompt == [3, 5]
+end
+
+@testset "Overlapping stop sequences match the generated stream only" begin
+    model, ps, st, calls = _ch02_scripted_model([1, 1, 1, 2, 3])
+    prompt = [3, 5]
+    tokenizer = fit_tokenizer("abcdefg")
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        # The first match starts at token two after a partial mismatch.
+        # The prompt ends in 5, which must not trigger the first pattern.
+        for temperature in (0, 0.8)
+            calls[] = 0
+            rng, reference = Xoshiro(94), Xoshiro(94)
+            seen = Int[]
+            patterns = [Int32[5, 1], Int32[1, 1, 2, 3], Int32[1, 1, 2]]
+            function observe(id)
+                if isempty(seen)
+                    empty!(last(patterns))
+                    empty!(patterns)
+                end
+                push!(seen, id)
+            end
+            ids, state = run(model, ps, st, prompt; opts..., max_new_tokens=5, temperature,
+                top_k=1, rng, stop_token_sequences=patterns, stop_token_ids=3, on_token=observe)
+            @test ids == [3, 5, 1, 1, 1, 2]
+            @test seen == [1, 1, 1, 2]
+            @test calls[] == state.lm_head.step == 4
+            for _ in 1:(temperature == 0 ? 0 : 4)
+                rand(reference, Float32)
+            end
+            @test rand(rng, UInt64) == rand(reference, UInt64)
+        end
+
+        greedy = (; opts..., max_new_tokens=5, temperature=0)
+        text, _ = run(model, ps, st, tokenizer, "ce"; greedy...,
+                      stop_token_sequences=((big(1), 2), _Ch02OffsetArray([2, 3], (2,))))
+        @test text == "ceaaab"
+        for (patterns, stop, n) in (((), nothing, 5), ([[2, 3, 4]], nothing, 5),
+                                    ([[1]], nothing, 1), ([[2, 3]], 2, 4))
+            calls[] = 0
+            ids, _ = run(model, ps, st, prompt; greedy..., stop_token_sequences=patterns,
+                         stop_token_ids=stop)
+            @test length(ids) == n + length(prompt)
+            @test calls[] == n
+        end
+        calls[] = 0
+        _, state = run(model, ps, st, prompt; greedy..., stop_token_sequences=[[1, 2]],
+                       on_token=_ -> :stop)
+        @test calls[] == state.lm_head.step == 1
+
+        calls[] = 0
+        fail = _ -> error("unexpected device transfer or callback")
+        @test run(model, ps, st, prompt; opts..., max_new_tokens=0, device=fail,
+                  on_token=fail, stop_token_sequences=[[1]]) == (prompt, st)
+        for invalid in (1, [1, 2], [Int[]], [1 2], ["a"], [[1 2]], [Set([1])], [[0]], [[1.0]],
+                        [(1, false)], [[1], [8]], [[big(typemax(Int)) + 1]], [1:typemax(Int)])
+            @test_throws ArgumentError run(model, ps, st, prompt; greedy..., device=fail,
+                                           stop_token_sequences=invalid)
+        end
+        @test calls[] == 0
+    end
+    # Even a delimiter longer than a sliding model window can finish.
+    wrapper = _Ch02WindowModel(model, model.vocab_size, 2)
+    ids, (_, lengths) = generate(wrapper, ps, (st, ()), prompt; max_new_tokens=5,
+                                 temperature=0, stop_token_sequences=[[1, 1, 2]])
+    @test lengths == (2, 2, 2, 2)
+    @test ids == [3, 5, 1, 1, 1, 2]
 end
 
 @testset "KV cache validation" begin

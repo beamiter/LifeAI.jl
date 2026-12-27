@@ -589,10 +589,11 @@ grows with the sequence. Set `cache=:static` to preallocate exactly
 The last generated token never needs to enter the cache.
 
 Host sampling supports the same `temperature`, `top_k`, `top_p` and `min_p`
-options as [`generate`](@ref). Set `stop_token_ids` to an ID or a collection
-of IDs, or return `:stop` from `on_token(id)`. The final ID is included in
-the output and sent to the callback, then generation ends without another
-decode. The full requested budget must fit even with early stopping.
+options as [`generate`](@ref). Set `stop_token_ids` for individual IDs,
+`stop_token_sequences` for sequences of newly generated IDs, or return
+`:stop` from `on_token(id)`. The entire match is included in the output
+and sent to the callback, then generation ends without another decode.
+The full requested budget must fit even with early stopping.
 """
 function generate_cached(
     model::GPTModel,
@@ -606,6 +607,7 @@ function generate_cached(
     top_p=nothing,
     min_p=nothing,
     stop_token_ids=nothing,
+    stop_token_sequences=nothing,
     on_token=nothing,
     rng::AbstractRNG=default_rng(),
     device=get_device(ps),
@@ -619,6 +621,7 @@ function generate_cached(
     _validate_generation_ids(generated, model.vocab_size)
 
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
+    patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
     max_new_tokens == 0 && return generated, st
 
     # The final sampled token does not need to be fed back into the model.
@@ -649,7 +652,7 @@ function generate_cached(
         last_logits = vec(host(@view(logits[:, end, 1])))
         next_id = _sample_token(last_logits, rng, sampling)
         push!(generated, next_id)
-        _generation_should_stop(next_id, stops, on_token) && break
+        _generation_should_stop!(next_id, stops, patterns, on_token) && break
 
         if step < max_new_tokens
             logits, kv, st_current = decode_step(
