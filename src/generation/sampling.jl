@@ -20,15 +20,29 @@ end
 
 _sampling_unit_mass(total) = isapprox(total, 1.0; atol=32eps(Float32), rtol=32eps(Float32))
 
-function _sample_categorical(probabilities, uniform::Real)
+function _sampling_check_uniform(uniform::Real)
     uniform isa Bool && throw(ArgumentError("`uniform` must not be Bool"))
     isfinite(uniform) && 0 <= uniform < 1 || throw(ArgumentError(
         "`uniform` must be finite and in [0, 1)",
     ))
+end
+
+function _sample_categorical(probabilities, uniform::Real)
+    _sampling_check_uniform(uniform)
     _sampling_length(probabilities, "probabilities")
     all(probability -> isfinite(probability) && probability >= 0, probabilities) ||
         throw(ArgumentError("`probabilities` must be finite and non-negative"))
-    total = sum(Float64, probabilities)
+    return _sampling_draw(probabilities, uniform, eachindex(probabilities), sum(Float64, probabilities))
+end
+
+# Only for the freshly prepared softmax. The filter already measured its
+# mass and guarantees zero outside ids. Workspace IDs can be Int32.
+@inline function _sample_prepared(prepared, uniform::Real)::Int
+    _sampling_check_uniform(uniform)
+    return Int(_sampling_draw(prepared.probabilities, uniform, prepared.ids, prepared.total))
+end
+
+function _sampling_draw(probabilities, uniform, ids, total)
     _sampling_unit_mass(total) ||
         throw(ArgumentError("`probabilities` must sum to one"))
 
@@ -40,7 +54,7 @@ function _sample_categorical(probabilities, uniform::Real)
     compensation = 0.0
     last_positive = nothing
 
-    for index in eachindex(probabilities)
+    for index in ids
         probability = Float64(probabilities[index])
         iszero(probability) && continue
         # Neumaier compensation keeps long, highly skewed distributions from
@@ -235,7 +249,7 @@ function _sampling_filtered_softmax!(scores, probabilities, k::Int, p::Float32, 
             _sampling_min_p!(scores, min_p)
         end
         softmax!(probabilities, scores)
-        return
+        return eachindex(probabilities)
     end
     nranked = p == 1f0 ? 1 : k
     ranked = workspace === nothing ? similar(scores, nranked) : resize!(workspace.ranked, nranked)
@@ -244,7 +258,7 @@ function _sampling_filtered_softmax!(scores, probabilities, k::Int, p::Float32, 
         # The original scores are already in vocabulary order. No IDs needed.
         _sampling_nucleus!(scores, ranked, probabilities, scratch, p, min_p)
         softmax!(probabilities, scores)
-        return
+        return eachindex(probabilities)
     end
     # Gather the top-k scores directly in vocabulary order, including only
     # the required number of ties. This frees the score buffer for the CDF.
@@ -272,10 +286,11 @@ function _sampling_filtered_softmax!(scores, probabilities, k::Int, p::Float32, 
     end
     if sparse
         _sampling_sparse_softmax!(probabilities, scratch, ids, view(ranked, 1:1))
+        return ids
     else
         softmax!(probabilities, scores)
+        return eachindex(probabilities)
     end
-    return
 end
 
 # LLVM 18/x86 can abort during vectorized BF16 widening, including with
@@ -423,7 +438,7 @@ function _sampling_singleton!(scores, probabilities)
     scores[id] = best
     fill!(probabilities, 0)
     probabilities[id] = 1
-    return scores, probabilities
+    return id:id
 end
 
 function _sampling_distribution(
@@ -439,6 +454,11 @@ function _sampling_distribution(
 end
 
 function _sampling_distribution(logits, options, workspace, suppressed=())
+    prepared = _sampling_prepare(logits, options, workspace, suppressed)
+    return prepared.scores, prepared.probabilities
+end
+
+@inline function _sampling_prepare(logits, options, workspace, suppressed=())
     _sampling_length(logits, "logits")
     (; temperature, top_k, top_p, min_p) = options
     scores = _sampling_scores(logits, temperature, workspace, suppressed)
@@ -447,8 +467,13 @@ function _sampling_distribution(logits, options, workspace, suppressed=())
     probabilities = workspace === nothing ? similar(scores) :
         resize!(workspace.probabilities, length(scores))
     k = top_k === nothing ? length(scores) : min(top_k, length(scores))
-    k == 1 && return _sampling_singleton!(scores, probabilities)
-    _sampling_filtered_softmax!(scores, probabilities, k, top_p, min_p, workspace)
+    if k == 1
+        ids = _sampling_singleton!(scores, probabilities)
+        return (; scores, probabilities, ids, total=1.0)
+    end
+    ids = _sampling_filtered_softmax!(scores, probabilities, k, top_p, min_p, workspace)
+    # Keep the original full-vector reduction order even for sparse draws.
+    # Summing compacted masses instead can move an explicit Float64 boundary.
     total = sum(Float64, probabilities)
     isfinite(total) && total > 0 || throw(ArgumentError(
         "sampling filters removed every candidate token",
@@ -458,8 +483,9 @@ function _sampling_distribution(logits, options, workspace, suppressed=())
     # so ordinary probabilities and explicit-uniform replay stay unchanged.
     if !_sampling_unit_mass(total)
         probabilities ./= total
+        total = sum(Float64, probabilities)
     end
-    return scores, probabilities
+    return (; scores, probabilities, ids, total)
 end
 
 # Validate before prefill and keep scratch local to a single generation.
@@ -523,8 +549,6 @@ function _sample_token(logits, rng, request, sample_uniform=nothing, suppressed=
         return id
     end
 
-    _, probabilities = _sampling_distribution(logits, request.options, request.workspace, suppressed)
-    return sample_uniform === nothing ?
-        _sample_categorical(rng, probabilities) :
-        _sample_categorical(probabilities, sample_uniform)
+    prepared = _sampling_prepare(logits, request.options, request.workspace, suppressed)
+    return _sample_prepared(prepared, sample_uniform === nothing ? rand(rng, Float32) : sample_uniform)::Int
 end

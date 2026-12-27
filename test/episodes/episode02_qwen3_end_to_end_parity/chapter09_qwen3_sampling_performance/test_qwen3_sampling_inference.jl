@@ -425,6 +425,18 @@ end
     LifeAI._hf_greedy_choice(logits, identity, false)
     bytes = @allocated LifeAI._hf_greedy_choice(logits, identity, false)
     @test bytes < sizeof(logits)
+
+    # Finite survivors still count when all but one probability underflow.
+    fill!(logits, -200f0)
+    logits[end] = 0f0
+    opts = (; temperature=1, top_k=40, top_p=1, sample_uniform=prevfloat(1.0),
+            workspace=LifeAI._SamplingWorkspace())
+    sampled, compact = LifeAI._hf_sample_choice(logits, identity, rng; opts...)
+    traced, full = LifeAI._hf_sample_choice(logits, identity, rng;
+        opts..., capture_distribution=true)
+    @test sampled === traced && sampled === length(logits)
+    @test compact.candidate_count == length(full.distribution.token_ids) == 40
+    @test count(>(0), full.distribution.probabilities) == 1
 end
 
 @testset "Qwen3 generation length arithmetic is checked" begin

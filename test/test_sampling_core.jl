@@ -375,6 +375,34 @@ end
     end
 end
 
+@testset "Filtered draws preserve CDF boundaries and vocabulary IDs" begin
+    a, b = Xoshiro(714), Xoshiro(714)
+    input = randn(Xoshiro(81), Float32, 4096)
+    # Reuse a workspace across sparse and dense draws, including a wide
+    # precision fallback. Suppressed and underflowed masses must be skipped.
+    for reuse in (true, false), p in (0.93f0, 1f0)
+        request = _sampling_request(0.5f0, 40, p, nothing; reuse)
+        for logits in (input, input[1:319], input[1:320], input[1:21],
+                       repeat(Float32[-0.0, 0, -200], 1024),
+                       vcat(floatmax(Float32), input, floatmax(Float32)))
+            masked = (2, 7)
+            _, probs = _sampling_distribution(logits, request.options, nothing, masked)
+            first_mass = first(filter(!iszero, probs))
+            boundary = Float64(first_mass) / sum(Float64, probs)
+            for u in (0.0, prevfloat(boundary), boundary, nextfloat(boundary), prevfloat(1.0))
+                0 <= u < 1 || continue
+                id = _sample_token(logits, a, request, u, masked)
+                @test id isa Int && id == _sample_categorical(probs, u)
+            end
+            @test _sample_token(logits, a, request, nothing, masked) == _sample_categorical(b, probs)
+        end
+        for invalid in (true, NaN, -eps(), 1.0)
+            @test_throws ArgumentError _sample_token(input, a, request, invalid)
+        end
+    end
+    @test rand(a, UInt64) == rand(b, UInt64)
+end
+
 function _sampling_reference_probabilities(scores)
     raw = softmax(scores)
     total = sum(Float64, raw)
@@ -396,6 +424,10 @@ end
             @test probs == expected
             @test _sample_categorical(probs, 0.0) == 1
             @test _sample_categorical(probs, prevfloat(1.0)) == length(logits)
+            request = _sampling_request(2, 257, 1, 0; reuse=work !== nothing)
+            boundary = Float64(first(probs)) / sum(Float64, probs)
+            @test _sample_token(logits, Xoshiro(1), request, boundary) ==
+                  _sample_categorical(probs, boundary)
         end
     end
     @test_throws ArgumentError _sample_categorical([0.5, 0.50001], 0.5)

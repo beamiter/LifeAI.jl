@@ -144,20 +144,15 @@ function _hf_sample_choice(
 )
     raw = _hf_generation_last_logits(logits, host)
     values, vocab_ids = _hf_choice_scores(raw, repetition, token_policy)
-    filtered_logits, probabilities = _sampling_distribution(
-        values;
-        temperature,
-        top_k,
-        top_p,
-        min_p,
-        workspace,
-    )
-    # Preserve an explicit draw's type until `_sample_categorical` validates it
+    options = _sampling_options(temperature, top_k, top_p, min_p)
+    prepared = _sampling_prepare(values, options, workspace)
+    filtered_logits, probabilities = prepared.scores, prepared.probabilities
+    # Preserve an explicit draw's type until the sampler validates it
     # and compares it at host precision. In particular, pre-converting here
     # would turn `Bool` into an accepted 0/1 value and could move a Float64 CDF
     # boundary before the sampler sees it.
     uniform = sample_uniform === nothing ? rand(rng, Float32) : sample_uniform
-    selected = _sample_categorical(probabilities, uniform)
+    selected = _sample_prepared(prepared, uniform)
     token_id = _hf_vocab_id(vocab_ids, selected)
     top, second = _hf_top_two(values)
     second_id = _hf_vocab_id(vocab_ids, second)
@@ -176,7 +171,7 @@ function _hf_sample_choice(
         nothing
     end
     candidate_count = isnothing(distribution) ?
-        count(isfinite, filtered_logits) : length(distribution.token_ids)
+        count(i -> isfinite(filtered_logits[i]), prepared.ids) : length(distribution.token_ids)
     best_score = _hf_score_at(values, top)
     runner_up = _hf_score_at(values, second)
     trace = (;
