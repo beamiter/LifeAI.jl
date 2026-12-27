@@ -422,3 +422,41 @@ end
         @test occursin("action_budgets", sprint(showerror, err))
     end
 end
+
+@testset "Chapter 40 — paired gains and regressions by action budget" begin
+    fixture = load_gridworld_tasks(CHAPTER40_TASKS)
+    sample = GridWorldTaskSet(fixture.tasks[1:4], fixture.source, fixture.coordinate_system, fixture.sha256)
+    a, b, c, d = sample.tasks
+    row(task, steps, success=true) = (; id=task.id, success, terminal=success,
+                                       actions=steps, invalid_actions=0)
+    baseline = [row(a, 4), row(b, 8), row(c, 0, false), row(d, 2, false)]
+    variant = [row(a, 6), row(b, 4), row(c, 6), row(d, 0, false)]
+    summary = paired_comparison(sample, baseline, variant)
+    @test summary === (; paired=4, both=2, neither=1, baseline_only=0, variant_only=1,
+                       baseline_correct=2, variant_correct=3, difference=0.25, p_value=1.0)
+    budgets = (6, 0, 4, 5, typemax(Int), 8)
+    first_run = Iterators.Stateful(Any[baseline...])
+    second_run = Iterators.Stateful(reverse(variant))
+    report = paired_comparison(sample, first_run, second_run; action_budgets=budgets)
+    @test isempty(first_run) && isempty(second_run)
+    @test all(k -> report[k] === summary[k], keys(summary))
+    points = report.by_budget
+    @test [p.budget for p in points] == collect(budgets)
+    @test [p.both for p in points] == [1, 0, 0, 0, 2, 2]
+    @test [p.neither for p in points] == [1, 4, 2, 2, 1, 1]
+    @test [p.baseline_only for p in points] == [0, 0, 1, 1, 0, 0]
+    @test [p.variant_only for p in points] == [2, 0, 1, 1, 1, 1]
+    @test points[1].difference == 0.5 && points[1].p_value == 0.5
+    @test points[3].difference == 0.0 && points[3].p_value == 1.0
+    @test points[end] === (; budget=8, summary...)
+    @test paired_comparison(sample, variant, baseline).difference == -0.25
+    for bad in (baseline[1:3], [baseline; baseline[1]], [baseline[1:3]; row(a, 4)],
+                [baseline[1:3]; merge(baseline[4], (; id="unknown"))],
+                [baseline[1:3]; merge(baseline[4], (; success=true))])
+        @test_throws ArgumentError paired_comparison(sample, bad, variant)
+        @test_throws ArgumentError paired_comparison(sample, variant, bad; action_budgets=[4])
+    end
+    for budgets in ((), [true], [1, 1], [-1], 1:typemax(Int))
+        @test_throws ArgumentError paired_comparison(sample, baseline, variant; action_budgets=budgets)
+    end
+end

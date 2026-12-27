@@ -131,6 +131,11 @@ end
     subset = paired_comparison(baseline, view(variant, [4, 2]))
     @test subset.paired == 2 && subset.neither == subset.baseline_only == 1
     @test subset.difference == -0.5
+    @test subset === paired_comparison(baseline[[2, 4]], variant[[2, 4]])
+    # Repeating a single gain must not turn it into multiple discordant pairs.
+    @test_throws ArgumentError paired_comparison(baseline, fill(variant[3], 6))
+    @test_throws ArgumentError paired_comparison(baseline, view(variant, [3, 1, 3]))
+    @test_throws ArgumentError paired_comparison(baseline, [variant[2], make("b", true)])
     @test_throws ArgumentError paired_comparison(baseline, EvalItemResult[])
     @test_throws ArgumentError paired_comparison(baseline, [make("zz", true)])
     @test_throws ArgumentError paired_comparison(

@@ -347,7 +347,9 @@ end
 """
     paired_comparison(baseline, variant)
 
-Compare two runs over the *same* items, keyed by id.
+Compare paired outcomes by item ID. IDs must be unique within each run.
+The variant may contain any nonempty subset of the baseline IDs, in any
+order. Only the variant's items count toward either score and the test.
 
 Two independent Wilson intervals cannot answer "did the change help": they ignore that
 the same questions were asked twice. What carries the signal is the discordant pairs —
@@ -365,10 +367,12 @@ function paired_comparison(
     paired > 0 || throw(ArgumentError("no paired items"))
     both = neither = lost = gained = 0
     for result in variant
-        correct = get(by_id, result.id, nothing)
-        correct === nothing && throw(ArgumentError(
-            "variant contains ids missing from the baseline",
-        ))
+        correct = pop!(by_id, result.id, nothing)
+        if isnothing(correct)
+            any(item -> item.id == result.id, baseline) &&
+                throw(ArgumentError("variant ids are not unique"))
+            throw(ArgumentError("variant contains ids missing from the baseline"))
+        end
         if correct
             both += result.correct
             lost += !result.correct
@@ -377,6 +381,10 @@ function paired_comparison(
             neither += !result.correct
         end
     end
+    return _paired_summary(paired, both, neither, lost, gained)
+end
+
+function _paired_summary(paired, both, neither, lost, gained)
     return (;
         paired,
         both,

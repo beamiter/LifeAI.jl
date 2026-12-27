@@ -165,7 +165,7 @@ function _gridworld_result_counts(row)
     return id, success, terminal, Int(actions), Int(invalid)
 end
 
-function _gridworld_action_budgets(values)
+function _gridworld_action_budgets(values, point_type=_GridWorldBudgetPoint)
     values isa Union{AbstractVector,Tuple} ||
         throw(ArgumentError("action_budgets must be a nonempty vector or tuple"))
     n = try
@@ -175,7 +175,7 @@ function _gridworld_action_budgets(values)
         throw(ArgumentError("action_budgets length exceeds the host integer range"))
     end
     n > 0 || throw(ArgumentError("action_budgets must not be empty"))
-    n <= typemax(Int) ÷ sizeof(_GridWorldBudgetPoint) ||
+    n <= typemax(Int) ÷ sizeof(point_type) ||
         throw(ArgumentError("action_budgets result cannot fit in a host array"))
     budgets = Int[_strict_host_int(b, "action budget") for b in values]
     all(>=(0), budgets) && allunique(budgets) ||
@@ -280,4 +280,96 @@ function gridworld_task_report(task_set::GridWorldTaskSet, rows; action_budgets=
     )
     isnothing(budgets) && return report
     return (; report..., by_budget=_gridworld_budget_curve(groups, budgets, total))
+end
+
+function _gridworld_pair_summary(total, baseline, variant, both)
+    lost, gained = baseline - both, variant - both
+    return _paired_summary(total, both, total - both - lost - gained, lost, gained)
+end
+
+function _gridworld_pair_curve(groups, budgets, summary)
+    lengths = sort!(collect(keys(groups)))
+    points = Vector{typeof((; budget=0, summary...))}(undef, length(budgets))
+    next = 1
+    baseline = variant = both = 0
+    current = _gridworld_pair_summary(summary.paired, 0, 0, 0)
+    for i in sortperm(budgets)
+        budget = budgets[i]
+        start = next
+        while next <= length(lengths) && lengths[next] <= budget
+            a, b, shared = groups[lengths[next]]
+            baseline += a
+            variant += b
+            both += shared
+            next += 1
+        end
+        # Reuse the exact test when consecutive budgets have the same outcomes.
+        if next != start
+            current = next > length(lengths) ? summary :
+                _gridworld_pair_summary(summary.paired, baseline, variant, both)
+        end
+        points[i] = (; budget, current...)
+    end
+    return points
+end
+
+"""
+    paired_comparison(task_set::GridWorldTaskSet, baseline, variant; action_budgets=nothing)
+
+Compare GridWorld result rows from two runs of the frozen tasks. Both iterators
+must contain each task ID exactly once, in any order. Rows have the same fields
+as for [`gridworld_task_report`](@ref). A correct outcome is a recorded success.
+
+`baseline_only` counts regressions and `variant_only` counts gains. The difference
+is (gains - regressions) / paired. Pass distinct nonnegative integer budgets to
+also get `by_budget` in request order. A success then counts only if its recorded
+actions fit the budget. These are truncated observations, not reruns of the
+policy. Each exact two-sided McNemar p-value is unadjusted for multiple testing.
+"""
+function paired_comparison(task_set::GridWorldTaskSet, baseline, variant; action_budgets=nothing)
+    total = length(task_set.tasks)
+    total > 0 || throw(ArgumentError("no paired GridWorld tasks"))
+    budgets = if !isnothing(action_budgets)
+        point_type = typeof((; budget=0, _gridworld_pair_summary(total, 0, 0, 0)...))
+        _gridworld_action_budgets(action_budgets, point_type)
+    end
+    groups = isnothing(budgets) ? nothing : Dict{Int,NTuple{3,Int}}()
+    # Missing means unobserved, nothing a failure, and an Int a success length.
+    pending = Dict{String,Union{Missing,Nothing,Int}}(task.id => missing for task in task_set.tasks)
+    length(pending) == total || throw(ArgumentError("GridWorld task ids are not unique"))
+    for row in baseline
+        id, success, _, steps, _ = _gridworld_result_counts(row)::Tuple{String,Bool,Bool,Int,Int}
+        ismissing(get(pending, id, nothing)) || throw(ArgumentError(
+            "unknown or duplicate GridWorld baseline id $(repr(id))",
+        ))
+        pending[id] = success ? steps : nothing
+    end
+    base_wins = variant_wins = both = 0
+    for row in variant
+        id, success, _, steps, _ = _gridworld_result_counts(row)::Tuple{String,Bool,Bool,Int,Int}
+        prior = pop!(pending, id, missing)
+        ismissing(prior) && throw(ArgumentError(
+            "unknown, duplicate or unpaired GridWorld variant id $(repr(id))",
+        ))
+        base_wins += !isnothing(prior)
+        variant_wins += success
+        both += !isnothing(prior) && success
+        if !isnothing(groups)
+            # A pair becomes a joint success at the later of the two lengths.
+            if !isnothing(prior)
+                groups[prior] = get(groups, prior, (0, 0, 0)) .+ (1, 0, 0)
+                if success
+                    last = max(prior, steps)
+                    groups[last] = get(groups, last, (0, 0, 0)) .+ (0, 0, 1)
+                end
+            end
+            if success
+                groups[steps] = get(groups, steps, (0, 0, 0)) .+ (0, 1, 0)
+            end
+        end
+    end
+    isempty(pending) || throw(ArgumentError("GridWorld results do not match the frozen task IDs"))
+    summary = _gridworld_pair_summary(total, base_wins, variant_wins, both)
+    isnothing(budgets) && return summary
+    return (; summary..., by_budget=_gridworld_pair_curve(groups, budgets, summary))
 end
