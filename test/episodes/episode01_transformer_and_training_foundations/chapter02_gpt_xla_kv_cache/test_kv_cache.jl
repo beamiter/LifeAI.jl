@@ -4,6 +4,8 @@ using Lux
 using BFloat16s: BFloat16
 import MLDataDevices
 using LifeAI:
+    ByteBPETokenizer,
+    ByteTokenizer,
     GPTModel,
     GPTKVCache,
     LayerKVCache,
@@ -14,6 +16,7 @@ using LifeAI:
     _sampling_distribution,
     _sample_categorical,
     decode_step,
+    encode,
     fit_tokenizer,
     generate,
     generate_cached,
@@ -699,8 +702,8 @@ end
 
 # A stateful head emits scripted greedy IDs and counts invocations
 # independently of the returned state.
-function _ch02_scripted_model(script)
-    base = GPTModel(7, 8, 2, 1; max_seq_len=6)
+function _ch02_scripted_model(script; vocab=7, max_seq_len=6)
+    base = GPTModel(vocab, 8, 2, 1; max_seq_len)
     ps, initial = Lux.setup(Xoshiro(812), base)
     st = merge(initial, (; lm_head=(; step=0)))
     calls = Ref(0)
@@ -853,6 +856,91 @@ end
                                  temperature=0, stop_token_sequences=[[1, 1, 2]])
     @test lengths == (2, 2, 2, 2)
     @test ids == [3, 5, 1, 1, 1, 2]
+end
+
+@testset "UTF-8 text callbacks stream only newly generated characters" begin
+    byte = ByteTokenizer()
+    eos = byte.special_tokens[:eos]
+    script = vcat(encode(byte, "你"), eos, encode(byte, "🌍!"))
+    model, ps, st, calls = _ch02_scripted_model(script; vocab=length(byte), max_seq_len=16)
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        seen, pieces = Int[], Tuple{Int,String}[]
+        function stream(; prompt="x", kwargs...)
+            empty!(seen)
+            empty!(pieces)
+            calls[] = 0
+            return run(model, ps, st, byte, prompt; opts..., temperature=0,
+                max_new_tokens=length(script), on_token=id -> push!(seen, id),
+                on_text=s -> push!(pieces, (length(seen), s)), kwargs...)
+        end
+        text, state = stream(; stop_token_sequences=[script[3:8]], add_special_tokens=true)
+        @test seen == script[1:8]
+        @test pieces == [(3, "你"), (8, "🌍")]
+        @test text == "x你🌍"
+        @test calls[] == state.lm_head.step == 8
+        @test first(stream(; stop_token_ids=eos, skip_special_tokens=false)) == "x你<|eos|>"
+        @test pieces == [(3, "你"), (4, "<|eos|>")]
+        @test first(stream(; stop_token_ids=eos)) == "x你"
+        @test pieces == [(3, "你")]
+        @test first(stream(; decode_errors=:strict)) == "x你🌍!"
+        @test pieces == [(3, "你"), (8, "🌍"), (9, "!")]
+
+        # A text stop sees the entire selected token, then prevents a new draw.
+        reference, rng = Xoshiro(221), Xoshiro(221)
+        sample = (; temperature=0.8, top_k=1)
+        expected = run(model, ps, st, byte, "x"; opts..., sample..., max_new_tokens=3,
+                       rng=reference)
+        @test stream(; sample..., rng, on_text=s -> s == "你" ? :stop : nothing) == expected
+        @test seen == script[1:3]
+        @test calls[] == 3
+        @test rand(rng, UInt64) == rand(reference, UInt64)
+
+        # Flush any pending character once on every normal exit path.
+        for ending in ((; max_new_tokens=2), (; stop_token_ids=script[2]),
+                       (; stop_token_sequences=[script[1:2]]),
+                       (; on_token=id -> (push!(seen, id); length(seen) == 2 ? :stop : nothing)))
+            @test first(stream(; ending...)) == "x�"
+            @test pieces == [(2, "�")]
+            @test calls[] == 2
+            @test_throws ArgumentError stream(; ending..., decode_errors=:strict)
+            @test isempty(pieces) && calls[] == 2
+        end
+        @test stream(; max_new_tokens=0) == ("x", st)
+        @test isempty(seen) && isempty(pieces) && calls[] == 0
+        fail = _ -> error("unexpected transfer or notification")
+        for invalid in ((; on_text=() -> nothing), (; on_token=() -> nothing),
+                        (; decode_errors=:invalid))
+            @test_throws ArgumentError stream(; device=fail, invalid...)
+            @test calls[] == 0
+        end
+        @test_throws ErrorException stream(; on_text=fail)
+        @test calls[] == 3
+    end
+end
+
+@testset "Text streaming handles partial BPE tokens and prompt boundaries" begin
+    byte = ByteTokenizer()
+    # The first merged token represents ASCII followed by the first byte of 你.
+    a, lead, mid, tail = encode(byte, "a你")
+    bpe = ByteBPETokenizer(:none, byte.special_tokens, byte.special_token_strings, [(a, lead)])
+    model, ps, st, calls = _ch02_scripted_model([length(bpe), mid, tail]; vocab=length(bpe))
+    pieces = String[]
+    greedy = (; max_new_tokens=3, temperature=0)
+    @test first(generate(model, ps, st, bpe, "x"; greedy...,
+                         on_text=s -> push!(pieces, s))) == "xa你"
+    @test pieces == ["a", "你"]
+    empty!(pieces)
+    calls[] = 0
+    @test first(generate_cached(model, ps, st, bpe, "x"; greedy...,
+        on_text=s -> (push!(pieces, s); :stop))) == "xa�"
+    @test pieces == ["a", "�"] && calls[] == 1
+    model, ps, st, _ = _ch02_scripted_model([mid, tail]; vocab=length(byte))
+    empty!(pieces)
+    prompt = String(UInt8[lead-1])
+    @test first(generate(model, ps, st, byte, prompt; temperature=0, max_new_tokens=2,
+        decode_errors=:strict, on_text=s -> push!(pieces, s))) == "你"
+    @test pieces == ["你"]
 end
 
 @testset "KV cache validation" begin
