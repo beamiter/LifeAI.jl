@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 225 章](notes/episodes/episode08_environment_action_loop/chapter225_gridworld_lookahead.md)给 GridWorld 增加可选的前瞻策略。沿已知通路比较下一处未知格，6 步和 8 步预算下分别多完成 12 个和 20 个任务。运行 `julia --project=. scripts/compare_gridworld_lookahead.jl --html > lookahead.html`，切换一格隐藏的墙，看同一个决定何时能避开死路、何时会多走两步。
+
+[生成、记忆与评估](notes/cpu_generation_memory.md)可用 `min_new_tokens` 推迟显式停止词元，用 `group_by` 与 `max_per_group` 限制每组入选的记忆条数。密集覆盖率评估复用同一批排序结果。
+
 [第 224 章](notes/episodes/episode08_environment_action_loop/chapter224_gridworld_guidance.md)让智能体用旧任务沿途看到的出口探索新路线。穷举固定起终点的 2,048 种 5×3 布局，6 步内从零探索到达 544 次，带着旧观测到达 681 次。运行 `julia --project=. scripts/guide_gridworld_exploration.jl --html > guidance.html` 可同步查看双方当时知道的地图，包括旧观测导致绕路的反例。
 
 [生成、记忆与评估](notes/cpu_generation_memory.md)支持用 `return_details=true` 获取停止原因与实际词元数，用 `mmr_lambda` 减少相似记忆重复入选。分差和分流评估新增仅统计模式。

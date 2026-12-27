@@ -2,7 +2,7 @@
 
 > 状态：Closed
 >
-> 本卷收录 Chapter 40、42、150。后续补充第 220–224 章。
+> 本卷收录 Chapter 40、42、150。后续补充第 220–225 章。
 
 ## 本卷主题
 
@@ -26,6 +26,7 @@ episode 经显式 policy 写入持久 journal，并用后续无反馈 episode �
 6. [Chapter 222 — 第一次走过的弯路，第二次能避开吗](chapter222_gridworld_revisits.md)（补充实验，探索记忆写入和跨进程复访）
 7. [Chapter 223 — 跨任务复用走过的路线](chapter223_gridworld_transfer.md)（补充实验，同一地图上拼接已验证的路段，缺少路线时按需探索）
 8. [Chapter 224 — 旧任务看过的岔路，还要再走一次吗](chapter224_gridworld_guidance.md)（补充实验，用可回放的旧观测辅助新任务探索）
+9. [Chapter 225 — 去北边，还是试试南边？](chapter225_gridworld_lookahead.md)（补充实验，在动作预算内比较已知通路和未知距离）
 
 ## 预期能力变化
 
