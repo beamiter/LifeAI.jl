@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 227 章](notes/episodes/episode08_environment_action_loop/chapter227_gridworld_detour.md)让 GridWorld 绕开已知墙体，优先保留更多条可能的最短路线。49,152 个小图对照条件中，首轮到达次数从 9,584 增至 10,252，总移动减少 12.9%。运行 `julia --project=. scripts/compare_gridworld_detour.jl --html > detour.html` 可逐条查看推测路线和绕路反例。
+
+[生成、记忆与评估](notes/cpu_generation_memory.md)新增词频和出现惩罚、历史窗口与提示词开关。用 `exclude_ids` 可让下一轮检索跳过已读记录。候选审核的预算反推减少了部分置信界计算的分配。
+
 [第 226 章](notes/episodes/episode08_environment_action_loop/chapter226_gridworld_retries.md)让 GridWorld 在重试时保留失败途中见过的路口。49,152 个布局与预算组合中，第一次完成 9,584 个，最多三次完成 11,317 个，额外移动 45,058 步。运行 `julia --project=. scripts/retry_gridworld.jl --html > retries.html`，可改变尝试上限并逐步回放。
 
 [生成、记忆与评估](notes/cpu_generation_memory.md)新增 `repetition_penalty`，普通和缓存生成都可以调整已出现词元的分数。每个主题限取一条的检索基准中，累计分配减少 75.5%。密集覆盖率评估也减少了临时存储。

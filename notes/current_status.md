@@ -4,6 +4,12 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-27 绕开已知墙体、生成历史窗口和排除已读记录
+
+[第 227 章](episodes/episode08_environment_action_loop/chapter227_gridworld_detour.md)在重试和历史观测探索中加入可选的 `strategy=:detour`。49,152 个小图条件中，三次内到达次数从 11,317 增至 11,320，总移动从 170,322 降至 148,397。1,500 张随机 8×8 地图上，三次内新增 14 张成功、失去 1 张原本能完成的任务。默认策略保持不变。环境观测和事件回放也修复了大整数坐标的解析精度问题。
+
+[CPU 对照](cpu_generation_memory.md)增加词元历史窗口和词频惩罚，支持按记录 ID 排除已读记忆。第二轮排除首轮命中的 80 条记录后，16 个查询仍补满 80 个位置，批量耗时由 2.580 ms 增至 4.639 ms。2,000 题、先导展示 500/1,000 的审核预算反推累计分配减少 99.1%。
+
 ## 2026-12-27 保留失败观测、重复惩罚与分组检索优化
 
 [第 226 章](episodes/episode08_environment_action_loop/chapter226_gridworld_retries.md)新增 `run_gridworld_retries`。每次出发重置动作预算，保留同一静态模拟器规格下已经看到的路口。49,152 个条件中，单次预算内可达 11,320 个，首轮到达 9,584 个，最多三次到达 11,317 个。如果允许将预算合并，连续探索可到达 11,364 个。失败观测仅用于这次调用。
