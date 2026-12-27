@@ -9,12 +9,14 @@ end
 
 function plan_row(p, scale)
     hints = something(p.required_shortlists, "—")
+    comparison = haskey(p, :observed_questions) ?
+        "<small>按观测值 $(something(p.observed_questions, "—")) 题</small>" : ""
     text = if p.status === :ready
         "$(p.questions) 题"
     elseif p.status === :impossible
         "有限样本无法证明零遗漏"
     elseif p.status === :no_shortlists
-        "展示率为零"
+        haskey(p, :pilot_questions) ? "展示率下界为零" : "展示率为零"
     elseif p.status === :unattainable
         "无法保证一定收齐"
     elseif isnothing(p.required_shortlists)
@@ -24,15 +26,25 @@ function plan_row(p, scale)
     end
     bar = isnothing(p.questions) ? "" :
         """<div aria-hidden="true" class="bar"><i style="width:$(100 * p.questions / scale)%"></i></div>"""
-    return """<tr><th scope="row">$(p.misses)</th><td>$(hints)</td>
-        <td>$(plan_percent(p.upper_miss))</td><td><strong>$(text)</strong>$(bar)</td>
-        <td>$(plan_percent(p.probability))</td></tr>"""
+    return """<tr><th scope="row" data-label="遗漏次数">$(p.misses)</th>
+        <td data-label="至少需要的候选份数">$(hints)</td>
+        <td data-label="遗漏率上界">$(plan_percent(p.upper_miss))</td>
+        <td data-label="至少准备的题数"><strong>$(text)</strong>$(bar)$(comparison)</td>
+        <td data-label="收齐概率">$(plan_percent(p.probability))</td></tr>"""
 end
 
 function write_html(io, plans)
     p = first(plans)
     scale = maximum(r -> something(r.questions, 0), plans)
     rows = join((plan_row(row, scale) for row in plans), "\n")
+    pilot = haskey(p, :pilot_questions)
+    rate_label = pilot ? "展示率单侧下界" : "假设展示率"
+    confidence_label = pilot ? "遗漏率单侧置信水平" : "单侧置信水平"
+    pilot_note = pilot ? """
+        <p>独立先导样本中，$(p.pilot_questions) 道题有 $(p.pilot_shortlisted) 道展示候选，
+        观测展示率为 $(plan_percent(p.observed_rate))。按 $(plan_percent(p.pilot_confidence))
+        单侧置信水平估计展示率下界，用下界规划新题数。表中同时给出直接按观测值计算的题数。</p>
+        <p>展示率和遗漏率分别估计。收齐概率按展示率下界计算。先导题不得计入新一轮审核。</p>""" : ""
     println(io, """<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -57,16 +69,28 @@ th:first-child{text-align:left}td:nth-child(4),th:nth-child(4){text-align:left;m
 .bar{height:7px;background:#e2eeed;margin-top:5px;border-radius:3px}
 i{display:block;height:100%;background:#087962;border-radius:3px}
 small{display:block;margin:12px 0 0}
-@media(max-width:640px){main{padding:18px 12px}section{padding:14px}dl{grid-template-columns:1fr 1fr}}
+@media screen and (max-width:700px){
+main{padding:18px 12px}section{padding:14px}dl{grid-template-columns:1fr 1fr}
+h1{text-wrap:balance;font-size:clamp(22px,6.2vw,30px)}
+table,tbody,tr{display:block}
+thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+tr+tr{margin-top:18px}
+th,td,td:nth-child(4){display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:8px;
+    text-align:right;white-space:normal;overflow-wrap:anywhere}
+th:first-child{background:#eff5f5;text-align:right}
+[data-label]::before{content:attr(data-label);text-align:left}
+td:nth-child(4) strong{color:#087962}
+.bar,td small{grid-column:1/-1;margin-top:2px}
+}
 @media print{main{padding:0}body{background:white}section{break-inside:avoid}.bar,i{print-color-adjust:exact}}
 </style></head><body><main>
 <header><b>LifeAI / 样本量规划</b><h1>审核候选提示要准备多少道题？</h1>
 <p>每道题可能自动作答、提供候选或交给人工直接复核。只有会展示候选的题才计入候选审核。</p></header>
 <section><h2>规划假设</h2>
 <dl><div><dt>允许的遗漏率上限</dt><dd>$(plan_percent(p.max_miss))</dd></div>
-<div><dt>单侧置信水平</dt><dd>$(plan_percent(p.confidence))</dd></div>
-<div><dt>假设展示率</dt><dd>$(plan_percent(p.shortlist_rate))</dd></div>
-<div><dt>希望收齐的概率</dt><dd>$(plan_percent(p.assurance))</dd></div></dl></section>
+<div><dt>$(confidence_label)</dt><dd>$(plan_percent(p.confidence))</dd></div>
+<div><dt>$(rate_label)</dt><dd>$(plan_percent(p.shortlist_rate))</dd></div>
+<div><dt>希望收齐的概率</dt><dd>$(plan_percent(p.assurance))</dd></div></dl>$(pilot_note)</section>
 <section><h2>按遗漏次数选择样本量</h2>
 <div class="scroll" role="region" aria-label="各情形的最少题数" tabindex="0">
 <table><thead><tr><th>遗漏次数</th><th>至少需要的候选份数</th><th>遗漏率上界</th>

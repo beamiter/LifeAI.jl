@@ -1,7 +1,7 @@
 module Chapter37MMLUShortlistAudit
 using Test
 using JSON3
-using LifeAI: MMLU_LETTERS
+using LifeAI: MMLU_LETTERS, plan_continuation_shortlist_audit
 
 include(joinpath(@__DIR__, "..", "..", "..", "..", "scripts", "mmlu_shortlist_audit.jl"))
 
@@ -48,6 +48,14 @@ decisions(args) = JSON3.read.(split(chomp(output([args; "--jsonl"])), '\n'))
     @test full.shortlist_audit.status == "no_shortlists" && !full.shortlist_audit.passed
     @test isnothing(full.shortlist_audit.upper_miss) && isnothing(full.shortlist_audit.miss_rate)
     @test full.before.reviewed == full.evaluation.reviewed == 40
+end
+
+@testset "A previous audit supplies pre-veto display counts only" begin
+    a = MMLUShortlistAudit.evaluate(; max_miss=0.2, shortlist_confidence=0.9).audit
+    @test !a.passed && a.shortlisted == 13
+    @test plan_continuation_shortlist_audit(1, a) ==
+        plan_continuation_shortlist_audit(1, 13, 40; max_miss=0.2, confidence=0.9)
+    @test plan_continuation_shortlist_audit(1, a; max_miss=0.1, confidence=0.95).questions == 264
 end
 
 @testset "Every group serves once as the final holdout" begin

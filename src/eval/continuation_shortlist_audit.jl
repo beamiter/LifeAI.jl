@@ -85,3 +85,16 @@ function _triage_row(audit::ContinuationShortlistAudit, report)
     end
     return choice, row
 end
+
+"""
+    plan_continuation_shortlist_audit(misses, pilot::ContinuationShortlistAudit; kwargs...)
+
+Plan an independent follow-up audit from the previous audit's pre-veto display
+counts. Default to its miss limit and audit confidence. The new miss budget
+is explicit and the separate `pilot_confidence` defaults to 0.95.
+"""
+function plan_continuation_shortlist_audit(misses, pilot::ContinuationShortlistAudit;
+        max_miss=pilot.max_miss, confidence=pilot.confidence, kwargs...)
+    return plan_continuation_shortlist_audit(misses, pilot.shortlisted, pilot.count;
+                                              max_miss, confidence, kwargs...)
+end

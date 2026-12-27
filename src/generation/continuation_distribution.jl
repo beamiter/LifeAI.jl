@@ -1,15 +1,3 @@
-function _continuation_float(value, name)
-    value isa Real && !(value isa Bool) || throw(ArgumentError("$name must be a real number"))
-    x = try
-        Float64(value)
-    catch err
-        err isa Union{InexactError,OverflowError,DomainError,MethodError} || rethrow()
-        throw(ArgumentError("$name must be convertible to Float64"))
-    end
-    isfinite(x) || throw(ArgumentError("$name must be finite at Float64 precision"))
-    return x
-end
-
 function _continuation_temperature(temperature)
     t = _continuation_float(temperature, "temperature")
     t > 0 || throw(ArgumentError("temperature must be positive"))

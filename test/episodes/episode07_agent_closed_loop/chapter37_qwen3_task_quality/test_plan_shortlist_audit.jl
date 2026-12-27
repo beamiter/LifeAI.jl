@@ -89,4 +89,30 @@ end
     end
 end
 
+@testset "Independent pilot counts in all output formats" begin
+    args = ["--pilot", "13/40", "--misses", "1"]
+    p = plan(args)
+    @test p.questions == 264 && p.observed_questions == 164
+    @test p.probability ≈ 0.9018587854020783 rtol=1e-12
+    @test p.shortlist_rate ≈ 0.2041340957960025 && p.observed_rate == 0.325
+    @test p.pilot_confidence == p.confidence == 0.95
+    @test plan([args; "--pilot-confidence"; "0.99"]).questions > p.questions
+    @test plan(["--misses", "0", "--pilot", "0/5"]).status == "no_shortlists"
+    @test occursin("Pilot 13/40", output(args))
+    @test occursin("questions at observed rate 164", output(args))
+    header, line = split(chomp(output([args; "--csv"])), '\n')
+    @test endswith(header, "pilot_shortlisted,pilot_questions,pilot_confidence,observed_rate,observed_questions")
+    @test endswith(line, ",13,40,0.95,0.325,164")
+    html = output([args; "--html"])
+    @test all(x -> occursin(x, html), ("展示率单侧下界", "20.413%", "264 题", "164 题", "先导"))
+    @test occursin("展示率下界为零", output(["--pilot", "0/40", "--html"]))
+    @test !occursin("先导", output(["--html"]))
+    for bad in ("", "-1/10", "0/0", "11/10", "10", "1/2/3", "3/", "/5", "2.0/3", "a/b")
+        @test_throws ArgumentError output(["--pilot", bad])
+    end
+    for invalid in (["--pilot"], ["--pilot-confidence", "0.8"], [args; "--pilot"; "1/2"],
+                    [args; "--shortlist-rate"; "0.3"], [args; "--pilot-confidence"; "1"])
+        @test_throws ArgumentError output(invalid)
+    end
+end
 end
