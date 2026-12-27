@@ -2,7 +2,7 @@
 
 > 状态：Closed
 >
-> 收录章节：Chapter 40、42、150。后续补充第 220、221 章。
+> 收录章节：Chapter 40、42、150。后续补充第 220–222 章。
 
 ## 本卷主题
 
@@ -23,6 +23,7 @@ episode 经显式 policy 写入持久 journal，并用后续无反馈 episode �
 3. [`Chapter 150 — 跨 Adapter 动作安全契约`](chapter150_adapter_action_safety.md)（Closed）
 4. [Chapter 220 — 用已验证的记忆路线纠偏](chapter220_gridworld_memory_routes.md)（补充实验，验证记忆路线拼接、预算边界和离线接手）
 5. [Chapter 221 — 没有历史路线时，怎样绕开死路](chapter221_gridworld_exploration.md)（补充实验，局部观测探索、预算判断和全图对照）
+6. [Chapter 222 — 第一次走过的弯路，第二次能避开吗](chapter222_gridworld_revisits.md)（补充实验，探索记忆写入和跨进程复访）
 
 ## 预期能力变化
 

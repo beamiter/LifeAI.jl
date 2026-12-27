@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 222 章](notes/episodes/episode08_environment_action_loop/chapter222_gridworld_revisits.md)把成功探索保存为可验证的记忆。重新加载日志后，智能体沿已经走通过的边规划复访路线。10 个示例由 66 步缩短到 56 步。运行 `julia --project=. scripts/revisit_gridworld.jl --html > revisit.html` 可同步对比两次旅程。
+
+[生成、记忆与评估](notes/cpu_generation_memory.md)支持通过 `on_text` 接收 UTF-8 文本片段，用 `max_context_bytes` 限制检索上下文大小，或用 `summary_only=true` 只计算候选质量统计。温度校准复用连续的分数数组。
+
 [第 221 章](notes/episodes/episode08_environment_action_loop/chapter221_gridworld_exploration.md)让 GridWorld 智能体在没有历史路线时逐步探索。穷举 3×3 地图的 9,216 种起终点和墙体组合，64 步预算下 6,792 个可达任务全部到达，其余 2,424 个全部识别为不可达。运行 `julia --project=. scripts/explore_gridworld.jl --html > exploration.html` 可逐步查看遇到死路后如何折返。
 
 [生成、记忆与评估](notes/cpu_generation_memory.md)支持多词元结束标记、追加日志后只编码新记录，以及用 `summary_only=true` 评估候选集合而不保留逐题预测。

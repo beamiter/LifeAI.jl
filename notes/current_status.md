@@ -4,6 +4,12 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-27 探索记忆复用、流式文本与上下文预算
+
+[第 222 章](episodes/episode08_environment_action_loop/chapter222_gridworld_revisits.md)将完整的成功探索写入记忆，复访时验证动作来源并去除绕路。对固定起终点的 1,024 种 4×3 布局，407 个可达任务全部复访成功，其中 31 个缩短了路线。617 个不可达任务都没有写入。结果来自静态模拟器。
+
+[CPU 对照](cpu_generation_memory.md)新增 UTF-8 流式回调、按渲染字节数选取完整记忆和候选质量仅统计模式。16,384 道合成题的 12 档温度搜索累计分配减少 73.76%，共享主机的计时结果有波动。
+
 ## 2026-12-27 局部观测探索、索引刷新和多词元停止
 
 [第 221 章](episodes/episode08_environment_action_loop/chapter221_gridworld_exploration.md)新增 `GridWorldExplorer`。在不使用历史路线和隐藏墙体的条件下，第 40 章的 8 个任务全部成功，44 步通过安全审计。3×3 穷举实验中，6,792 个可达任务全部成功，其中 6,672 个走出最短路线。额外岔路示例展示了紧预算下的失败。

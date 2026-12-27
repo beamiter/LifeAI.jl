@@ -2,6 +2,69 @@
 
 第一、二轮使用同一台 Sapphire Rapids 云主机，第三轮使用 Zen 4 云主机。前三轮均使用 Julia 1.12.6，默认优化级别，OpenBLAS 单线程。前三轮的两版使用相同的[基准脚本](../benchmarks/cpu_generation_memory.jl)、固定输入和仓库小型分词器。测量时分别加载两版相关源码，先预热，再取 9 次调用的中位数，日志加载取 5 次。表中单位为每次调用 Julia 累计分配的字节，不表示峰值内存或显存。共享主机的计时波动较大，表格只比较分配量。
 
+## 第八轮，流式文本、上下文字节预算和温度校准，以 `71aa925` 为基线
+
+### 接收完整的 UTF-8 片段
+
+字符串版 `generate` 和 `generate_cached` 可以在生成期间把新文本交给 `on_text`。当中文字符或表情拆成几个词元时，回调会等到字节齐全才收到字符。下面用随机初始化的小模型验证输出拼接。
+
+```julia
+using LifeAI, Lux, Random
+tokenizer = fit_tokenizer("你好世界")
+model = GPTModel(length(tokenizer), 8, 2, 1; max_seq_len=48)
+ps, st = Lux.setup(Xoshiro(107), model)
+pieces = String[]
+text, state = generate_cached(model, ps, st, tokenizer, "你好";
+    cache=:static, max_new_tokens=32, temperature=0,
+    on_text=piece -> push!(pieces, piece))
+@assert text == "你好" * join(pieces)
+```
+
+同步回调 `on_token(id)` 先接收词元 ID，`on_text(piece)` 再接收非空文本。任一回调返回 `:stop` 都能在当前词元后停止，不会再运行一次前向。返回的完整字符串包含提示词，流式回调只发送新增内容。可将 `on_text` 设置为 `piece -> print(piece)`。
+
+一个 BPE 词元可能同时包含完整字符和下一字符的部分字节。生成结束时，默认的 `decode_errors=:replace` 会为未完成的字符输出替换符，即使回调请求停止，也可能再收到一次尾部片段。`:strict` 会在遇到无效字符时报错。两种模式都遵守 `skip_special_tokens`。自定义分词器需要支持逐词元拼接的 `decode_bytes`。本轮未改动 XLA 生成路径。
+
+### 按实际渲染字节数选取整条记忆
+
+`retrieve_agent_memory_context` 和 `search_agent_memory_context` 新增 `max_context_bytes`。先执行过滤和排名，再按分数顺序在前 `top_k` 条中选取。过长记录会被跳过，后面的短记录仍可入选。不会截断文本或从 `top_k` 以外补位。入选记录从 1 开始重新编号。没有记录放得下时返回 `nothing`。省略预算保持原有行为。
+
+```julia
+using LifeAI
+
+mktempdir() do dir
+    store = load_agent_memory_store(joinpath(dir, "journal.jsonl"); create=true)
+    append_agent_memory!(store, repeat("旧记录", 100); id="long")
+    append_agent_memory!(store, "从北门进入"; id="north")
+    index = build_agent_memory_index(store, Float32[1 3; 0 4])
+    context = retrieve_agent_memory_context(index, "入口", Float32[1, 0];
+        top_k=2, max_context_bytes=256)
+    @assert only(context.hits).id == "north"
+    @assert ncodeunits(context.rendered) <= 256
+end
+```
+
+上例保留 `north`，完整上下文共 231 字节。预算包含提示警告、标签、JSON 转义、标点和换行，不含查询及其余提示词。它限制 UTF-8 字节数，不能直接换算为模型词元数，也不会取消嵌入与排名计算。
+
+在 256 条同分合成记录上，前 128 条较长。无限制时渲染 795,475 字节。设置 1,024 字节上限后选入第 129 至 148 条，渲染 991 字节。两种结果包含的记录不同。与每次加入候选都重新渲染完整上下文的方法对照，4,362 项检查全部一致。
+
+### 温度搜索共用连续分数数组
+
+[基准脚本](../benchmarks/continuation_calibration.jl)在已有候选得分上搜索 12 档温度。分数按原题序连续存储，每道题记录对应片段的结束位置，减少逐题复制。调用 `evaluate_continuations(reports, targets; summary_only=true)` 时，返回值保留总体统计，`results=nothing`。为维持原有浮点归约顺序，仍按题保存两项损失，内存占用随题数线性增长。
+
+以下为 Zen 4 云主机、Julia 1.12.6、单线程 OpenBLAS 的 15 次预热后测量中位数。输入为 16,384 道合成题，其中 14,336 道有对应标准答案。数字为单次调用累计分配字节，不含模型前向。
+
+| 任务 | 对照 | 本轮 | 减少 |
+|---|---:|---:|---:|
+| 温度搜索 | 5,374,832 | 1,410,344 | 73.76% |
+| 完整评估与仅统计对比 | 803,832 | 263,128 | 67.27% |
+
+同进程交替运行时，温度搜索从 44.37 ms 降至 35.46 ms。分进程在共享主机上运行时，从 33.28 ms 增至 39.54 ms。当前证据支持减少内存分配，未能确认稳定的时间收益。
+
+```sh
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=. benchmarks/continuation_calibration.jl
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=/path/to/71aa925 benchmarks/continuation_calibration.jl
+```
+
 ## 第七轮，序列停止、增量记忆和候选集合评估，以 `52a2f3f` 为基线
 
 本轮在 Zen 4 云主机上使用 Julia 1.12.6、单线程 OpenBLAS。表中分配量为每次调用累计分配的字节。共享主机上的耗时仅供复现对照。
