@@ -620,7 +620,7 @@ end
 
 # Share tie-breaking and path reconstruction. A memory policy supplies its
 # own edge predicate and must never fall back to the full map oracle.
-function _gridworld_bfs(can_move, spec, start)
+function _gridworld_bfs(can_move, spec, start; allow_missing::Bool=false)
     start == spec.goal && return String[]
     queue = NTuple{2,Int}[start]
     head = 1
@@ -647,6 +647,7 @@ function _gridworld_bfs(can_move, spec, start)
             push!(queue, target)
         end
     end
+    allow_missing && return nothing
     throw(ArgumentError("grid task $(repr(spec.id)) has no path from start to goal"))
 end
 

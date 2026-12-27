@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>LifeAI · 跨任务路线复用</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f5;color:#173740;font:16px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1060px;margin:auto;padding:38px 24px}
+b{color:#11755e;font-size:13px;letter-spacing:.12em}
+h1,h2,p,figure,dl,dd{margin:0}
+h1{text-wrap:balance;font-size:clamp(26px,4vw,36px);line-height:1.35;margin:8px 0}
+p,dt,footer{font-size:14px;color:#46626b}
+nav,.controls,figcaption,.steps{display:flex;align-items:center;gap:10px}
+nav{flex-wrap:wrap;margin:22px 0 15px}
+button{background:#fff;color:#20414b;font:inherit;font-size:15px;padding:9px 15px;border:1px solid #bdcecf;border-radius:9px;cursor:pointer}
+button[aria-pressed=true],#next{background:#127661;color:#fff;border-color:#127661}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid #c37429;outline-offset:3px}
+section{display:grid;grid-template-columns:1.25fr 1fr;border-radius:17px;background:white;overflow:hidden;box-shadow:0 4px 18px #27495409}
+figure{background:#163843;display:grid;align-content:center;padding:24px 28px;gap:16px}
+svg{width:100%;display:block;max-width:500px;margin:auto}
+figcaption{justify-content:center;gap:14px;flex-wrap:wrap;color:#d5eaec;font-size:13px}
+figcaption span:before{content:"";display:inline-block;width:17px;height:5px;background:var(--c);margin-right:6px;vertical-align:middle;border-radius:2px}
+article{padding:26px;min-width:0}
+h2{margin:3px 0 6px;font-size:23px}
+#explain{min-height:4.95em}
+dl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0;padding:13px 0;border-block:1px solid #d9e4e5}
+dd{font-weight:640;font-size:24px}
+.steps{margin:12px 0;gap:6px}
+.steps button{font-weight:600;min-width:0;padding:6px;flex:1;color:#0f6353;background:#ddf2ed;border:2px solid transparent}
+.steps .west{background:#ffefd8;color:#884306}
+.steps button[aria-current=step]{border-color:currentColor}
+#evidence{min-height:3.3em;color:#264b53}
+.controls{margin-top:18px}
+input{min-width:32px;flex:1;accent-color:#097660;cursor:pointer}
+[hidden]{display:none!important}
+footer{margin:17px 0}
+@media(max-width:800px){section{grid-template-columns:1fr}figure{padding:18px 16px}svg{max-width:390px}article{padding:18px}#explain,#evidence{min-height:0}}
+@media(max-width:550px){main{padding:18px 12px}nav{gap:6px;margin-top:15px}nav button{padding:8px 11px;font-size:14px}
+article{padding:15px}h2{font-size:21px}dd{font-size:21px}.controls{gap:8px}button{padding:8px 10px}figcaption{font-size:12px;gap:9px}figure{padding:15px 12px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>LifeAI　/　GRIDWORLD　223</b><h1>两段旧路，能拼出一条新路线吗？</h1>
+<p>两次探索都从下方中点出发，一次向西，一次向东。新任务从左侧出发，目标在右侧。切换条件，查看智能体会怎样选择。</p></header>
+<nav aria-label="实验条件">
+<button data-mode="both">合并两段</button><button data-mode="left">仅西段</button><button data-mode="right">仅东段</button>
+<button data-mode="tight">预算 5 步</button><button data-mode="unseen">移动终点</button><button data-mode="fallback">允许探索</button>
+</nav>
+<section>
+<figure>
+<svg id="map" role="img" viewBox="0 0 500 300" aria-label="回放地图"></svg>
+<figcaption><span style="--c:#ffbd66">西段</span><span style="--c:#60dac2">东段</span><span style="--c:white">当前进度</span>　条纹格为墙</figcaption>
+</figure>
+<article aria-live="polite">
+<b id="label"></b><h2 id="status"></h2><p id="explain"></p>
+<dl><div><dt>步数预算</dt><dd id="budget"></dd></div><div><dt>已知最短</dt><dd id="distance"></dd></div><div><dt>审计通过</dt><dd id="audit"></dd></div></dl>
+<div id="steps" class="steps"></div><p id="evidence"></p>
+</article>
+</section>
+<div class="controls" id="controls"><button id="prev">上一步</button>
+<input id="step" type="range" min="0" aria-label="路线回放步数"><button id="next">下一步</button></div>
+<footer id="note"></footer>
+</main>
+<script id="data" type="application/json">__TRANSFER_DATA__</script>
+<script>
+const $ = id => document.getElementById(id);
+const report = JSON.parse($("data").textContent);
+const label = {west:"西段",east:"东段"}, color = {west:"#ffbd66",east:"#60dac2"};
+const directions = {north:"北",east:"东",west:"西",south:"南"};
+const text = (id,value) => $(id).textContent = value;
+const xy = ([x,y]) => [x*100-50,y*100-50];
+let mode = "both";
+const map = $("map");
+function shape(name, attrs, content) {
+  const node = document.createElementNS(map.namespaceURI,name);
+  for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
+  if (content) node.textContent=content;
+  map.append(node);
+}
+function draw(row,n) {
+  map.replaceChildren();
+  const [cx,cy] = xy(row.path[n]);
+  map.setAttribute("aria-label","当前位置 "+row.path[n].join()+"，目标 "+row.goal.join());
+  for(let y=1;y<=report.grid.height;y++) for(let x=1;x<=report.grid.width;x++){
+    const wall=report.grid.walls.some(p=>p[0]===x && p[1]===y);
+    const [a,b]=xy([x,y]);
+    shape("rect",{x:a-47,y:b-47,width:94,height:94,rx:12,fill:wall?"#405d69":"#244651"});
+    if(wall) for(let k=-20;k<=20;k+=10){
+      shape("line",{x1:a+k-15,y1:b+15,x2:a+k+15,y2:b-15,stroke:"#68818a","stroke-width":4});
+    }
+  }
+  for(const s of report.sources){
+    if (!row.plan.sources.some(x=>x.memory_id===s.memory_id)) continue;
+    shape("polyline",{points:s.path.map(p=>xy(p).join()).join(" "),stroke:color[s.task],
+      fill:"none","stroke-width":12,"stroke-linecap":"round","stroke-linejoin":"round"});
+    for(const p of s.path.slice(1)) {
+      const [x,y]=xy(p);
+      shape("circle",{cx:x,cy:y,r:10,fill:color[s.task]});
+    }
+  }
+  if(n>0) shape("polyline",{points:row.path.slice(0,n+1).map(p=>xy(p).join()).join(" "),
+    fill:"none",stroke:"#fff","stroke-width":4,"stroke-linecap":"round","stroke-linejoin":"round"});
+  for(const [p,name] of [[row.start,"起"],[row.goal,"终"],[report.sources[0].path[0],"接"]]){
+    const [x,y]=xy(p);
+    shape("circle",{cx:x,cy:y,r:24,fill:name==="接"?"#183b45":"#eff5f4",stroke:"#eef9f8","stroke-width":2});
+    shape("text",{x,y:y+9,"text-anchor":"middle","font-weight":700,"font-size":26,
+      fill:name==="接"?"white":"#173943"},name);
+  }
+  shape("circle",{cx,cy,r:34,fill:"none",stroke:"white","stroke-width":5,id:"cursor"});
+}
+function render(){
+  const row=report[mode], n=+$("step").value, p=row.plan, active=p.status==="ready";
+  const sources=p.sources.map(s=>label[s.task_id]);
+  draw(row,n);
+  text("label",sources.join(" + "));
+  text("budget",row.max_actions);
+  text("distance",p.required_steps ?? "未知");
+  text("audit",row.verified_outcomes);
+  $("steps").replaceChildren();
+  const exploring=row.mode==="explore";
+  $("controls").hidden=!active && !exploring;
+  $("steps").hidden=!active;
+  $("prev").disabled=!n;
+  $("next").disabled=n===row.path.length-1;
+  if(active){
+    text("status","两段接通，刚好到达");
+    text("explain","前 3 步沿西段反向走到接合点，后 3 步沿东段正向走到终点。选择方向按钮可查看每步引用的原始记录。");
+    p.steps.forEach((s,i)=>{
+      const source=p.sources.find(x=>x.memory_id===s.memory_id);
+      const button=document.createElement("button");
+      button.className=source.task_id;
+      button.textContent=directions[s.direction];
+      button.setAttribute("aria-label","第 "+(i+1)+" 步向"+directions[s.direction]);
+      if(i+1===n) button.setAttribute("aria-current","step");
+      button.onclick=()=>{ $("step").value=i+1;render();$("steps").children[i].focus(); };
+      $("steps").append(button);
+    });
+    const s=p.steps[n-1];
+    text("evidence",n ? "第 "+n+" 步向"+directions[s.direction]+"走，"+(s.reversed?"反向":"正向")+"使用"+
+      label[p.sources.find(x=>x.memory_id===s.memory_id).task_id]+"第 "+s.source_step+" 步的记录。" : "在起点等待第一个动作。");
+  } else if(exploring) {
+    text("label","移动终点 + 本地探索");
+    text("status",row.success?"旧路未接通，探索到达":"探索没有到达终点");
+    text("explain","终点仍在右上角。旧路线缺少最后一段，智能体从起点重新探索，只根据局部观察和本次走过的路选择动作。");
+    text("evidence","第 "+n+" 步，共 "+(row.path.length-1)+" 步。当前坐标为（"+row.path[n].join("，")+"）。拖动滑块查看实际走过的路径。");
+  } else {
+    const short=p.status==="insufficient_budget";
+    text("status",short?"路线已知，步数不足":"已知路线没有接通");
+    text("explain",short?"已知最短路线需要 6 步，当前预算只有 5 步。规划器保留全部预算，没有派发动作。" :
+      mode==="unseen"?"终点移到右上角。旧记录只走到下方相邻格，最后一段没有通行记录。":"仅凭"+sources[0]+"的记录，起点和终点之间仍有空白。规划器不会补上一段从未走过的路。");
+    text("evidence",short?"可以切回“合并两段”查看完整路线。":"本次没有派发动作。切换到“允许探索”，可查看终点移到右上角后的另一种选择。");
+  }
+}
+function choose(name){
+  mode=name;
+  document.querySelectorAll("nav button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.mode===name));
+  $("step").max=report[mode].path.length-1;
+  $("step").value=name==="both"?3:0;
+  render();
+}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>choose(b.dataset.mode));
+$("step").oninput=render;
+$("prev").onclick=()=>{$("step").stepDown();render();};
+$("next").onclick=()=>{$("step").stepUp();render();};
+text("note","白圈标出当前位置，“接”是旧路线的共同起点。在原终点和 6 步预算下，从零探索在第 "+report.cold.actions+
+  " 步后发现绕行需要更多步，未能到达。所有动作均来自静态模拟器。完整地图用于校验和回放。");
+choose("both");
+</script>
+</body>
+</html>

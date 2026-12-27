@@ -64,9 +64,14 @@ function plan_gridworld_memory_route(
         replay = _verified_gridworld_replay(_environment_memory_record(hit), spec)
         _record_gridworld_edges!(edges, spec.start, replay.transitions, hit.id)
     end
+    return _plan_gridworld_edges(environment, context, edges; allow_missing=false)
+end
+
+function _plan_gridworld_edges(environment, context, edges; allow_missing)
+    spec = environment.spec
     scratch = _replay_gridworld_prefix(environment)
     _record_gridworld_edges!(edges, spec.start, scratch.transitions, nothing)
-    route = _gridworld_bfs(spec, scratch.position) do position, _, target
+    route = _gridworld_bfs(spec, scratch.position; allow_missing) do position, _, target
         haskey(edges, (position, target))
     end
     remaining = spec.max_actions - scratch.actions
@@ -74,6 +79,8 @@ function plan_gridworld_memory_route(
         :succeeded
     elseif scratch.terminal
         :exhausted
+    elseif isnothing(route)
+        :no_known_route
     elseif length(route) > remaining
         :insufficient_budget
     else
@@ -90,8 +97,61 @@ function plan_gridworld_memory_route(
     status === :ready && !scratch.success && error("verified GridWorld route missed the goal")
     return (; task_id=spec.id, spec_sha256=spec.sha256, state_sha256=state.state_sha256,
             context_sha256=context.rendered_sha256, status, remaining_actions=remaining,
-            required_steps=length(route), steps)
+            required_steps=isnothing(route) ? nothing : length(route), steps)
 end
 
 plan_gridworld_memory_route(spec::GridWorldSpec, context::AgentMemoryContext; kwargs...) =
     plan_gridworld_memory_route(GridWorldEnvironment(spec), context; kwargs...)
+
+"""
+    plan_gridworld_transfer(environment, context; store, source_specs)
+    plan_gridworld_transfer(spec, context; store, source_specs)
+
+Transfer previously traversed edges to a new task on the same static grid.
+Pass a journal-bound [`AgentMemoryContext`](@ref) and a dictionary mapping
+each selected memory ID to the authoritative `GridWorldSpec` for its original
+episode. Every selected record is verified against its own spec, including
+records the plan ultimately does not use. All grids must have identical
+dimensions and walls. Task IDs, endpoints and action budgets can differ.
+
+Only accepted moves in the source histories or the current prefix supply
+edges. The full map is used for validation, never to fill a gap. The result
+extends [`plan_gridworld_memory_route`](@ref) with source identities and the
+store fingerprint. `:no_known_route` means that the observed edges do not
+connect the current position to the new goal. It does not prove the goal
+unreachable. In that case `required_steps` is `nothing`. Only `:ready` has
+executable steps. No episode, context or journal is modified.
+"""
+function plan_gridworld_transfer(
+    environment::GridWorldEnvironment,
+    context::AgentMemoryContext;
+    store::AgentMemoryStore,
+    source_specs::AbstractDict,
+)
+    store.poisoned && throw(ArgumentError("reload the memory store after an uncertain append"))
+    validate_agent_memory_context(context; store)
+    target = _validate_environment_memory_spec(environment.spec)
+    edges = Dict{Tuple{NTuple{2,Int},NTuple{2,Int}},_GridWorldEdge}()
+    sources = map(context.hits) do hit
+        source = get(source_specs, hit.id, nothing)
+        source isa GridWorldSpec ||
+            throw(ArgumentError("missing GridWorld source spec for $(repr(hit.id))"))
+        source.width == target.width && source.height == target.height &&
+            source.walls == target.walls || throw(ArgumentError(
+                "GridWorld source $(repr(hit.id)) has different dimensions or walls",
+            ))
+        # Check the persisted text digest as well as the context's rendered text.
+        position = store.by_id[hit.id]
+        record = store.records[position]
+        record.id == hit.id && record.sequence == position ||
+            throw(ArgumentError("inconsistent GridWorld source record for $(repr(hit.id))"))
+        replay = _verified_gridworld_replay(record, source)
+        _record_gridworld_edges!(edges, source.start, replay.transitions, hit.id)
+        (; memory_id=hit.id, task_id=source.id, spec_sha256=source.sha256)
+    end
+    plan = _plan_gridworld_edges(environment, context, edges; allow_missing=true)
+    return (; plan..., context.store_sha256, sources)
+end
+
+plan_gridworld_transfer(spec::GridWorldSpec, context::AgentMemoryContext; kwargs...) =
+    plan_gridworld_transfer(GridWorldEnvironment(spec), context; kwargs...)

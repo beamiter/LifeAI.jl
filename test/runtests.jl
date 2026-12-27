@@ -460,6 +460,14 @@ end
             "test_gridworld_revisits.jl",
         ))
     end
+
+    @testset "Chapter 223 — Transfer verified edges across GridWorld tasks" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter223_gridworld_transfer",
+            "test_gridworld_transfer.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))
