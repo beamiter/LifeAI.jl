@@ -293,6 +293,76 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "memory context budget counts escaped UTF-8 rows and preserves evidence" begin
+        mktempdir() do directory
+            store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
+            texts = ["长"^512, "甲🧠 \"quoted\" \\\n\t\0", "x"^1024, "乙", "z"]
+            for (i, text) in enumerate(texts)
+                append_agent_memory!(
+                    store, text; id="note-$i", metadata=(; source=iseven(i) ? "even" : "odd"),
+                )
+            end
+            index = LifeAI.build_agent_memory_index(store, Float32[1 4 3 3 0; 0 3 4 4 1])
+            query = Float32[1, 0]
+            retrieve(limit; options...) = LifeAI.retrieve_agent_memory_context(
+                index, "alpha", query; top_k=4, max_context_bytes=limit, options...,
+            )
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            search(limit; options...) = LifeAI.search_agent_memory_context(
+                fixture, index, "alpha"; top_k=4, max_length=32, max_context_bytes=limit, options...,
+            )
+            all_hits = LifeAI.retrieve_agent_memory(index, query; top_k=4)
+            @test [h.id for h in all_hits] == ["note-$i" for i in 1:4]
+            expected = LifeAI.render_agent_memory_context(all_hits[[2, 4]])
+            cap = ncodeunits(expected)
+            small = ncodeunits(LifeAI.render_agent_memory_context(all_hits[4:4]))
+            @test length(expected) < cap
+            @test occursin("\\\"quoted\\\"", expected)
+            @test occursin("\\n\\t\\u0000", expected)
+            signature(h) = (h.sequence, h.id, h.text, h.score, h.metadata)
+            for get_context in (retrieve, search)
+                exact = get_context(big(cap))
+                @test exact.rendered == expected
+                @test exact.rendered_sha256 == _memory_test_hash(expected)
+                @test exact.query == "alpha"
+                @test exact.store_sha256 == index.store_sha256
+                @test [h.rank for h in exact.hits] == [1, 2]
+                @test signature.(exact.hits) == signature.(all_hits[[2, 4]])
+                @test LifeAI.validate_agent_memory_context(exact; store) === exact
+                @test only(get_context(cap - 1).hits).id == "note-2"
+                @test only(get_context(small).hits).id == "note-4"
+                @test get_context(small - 1) === nothing
+                @test get_context(0) === nothing
+                @test get_context(small; top_k=3) === nothing
+                @test get_context(small; min_score=0.7) === nothing
+                @test get_context(small; metadata_filter=(; source="odd")) !== nothing
+                @test get_context(cap; metadata_filter=(; source="even")).rendered == expected
+                @test get_context(nothing).rendered == get_context(typemax(Int)).rendered ==
+                    LifeAI.render_agent_memory_context(all_hits)
+                exact.hits[1].metadata["source"] = "edited"
+                @test index.records[2].metadata["source"] == "even"
+                @test_throws ArgumentError LifeAI.validate_agent_memory_context(exact; store)
+                @test_throws ArgumentError get_context(0; top_k=6)
+            end
+            # Invalid limits must fail before even a custom embedder is called.
+            empty!(fixture.batches)
+            for invalid in (-1, true, false, 1.0, Inf, missing, "100", big(typemax(Int)) + 1)
+                @test_throws ArgumentError search(invalid; metadata_filter=(; absent="x"))
+                @test_throws ArgumentError retrieve(invalid; metadata_filter=(; absent="x"))
+            end
+            @test isempty(fixture.batches)
+            @test_throws ArgumentError LifeAI.retrieve_agent_memory_context(
+                index, " ", query; top_k=1, max_context_bytes=0,
+            )
+            @test_throws DimensionMismatch LifeAI.retrieve_agent_memory_context(
+                index, "alpha", ones(3); top_k=1, max_context_bytes=0,
+            )
+            @test_throws ArgumentError LifeAI.retrieve_agent_memory_context(
+                index, "alpha", zeros(2); top_k=1, max_context_bytes=0,
+            )
+        end
+    end
+
     @testset "agent memory filters records before ranking" begin
         mktempdir() do directory
             store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
