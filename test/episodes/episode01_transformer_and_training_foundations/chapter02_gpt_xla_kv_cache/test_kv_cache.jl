@@ -14,6 +14,7 @@ using LifeAI:
     _sampling_distribution,
     _sample_categorical,
     decode_step,
+    fit_tokenizer,
     generate,
     generate_cached,
     init_kv_cache,
@@ -606,6 +607,10 @@ end
     end
     @test_throws ArgumentError generate(model, ps, st, Int[]; max_new_tokens=1)
     @test_throws ArgumentError generate(model, ps, st, [0, 1, 2, 3, 4, 5, 6]; max_new_tokens=1)
+    ids, (_, lengths) = generate(reference, ps, (st, ()), collect(1:8);
+                                max_new_tokens=5, temperature=0, on_token=_ -> :stop)
+    @test lengths == (model.max_seq_len,)
+    @test length(ids) == 9
 
     # A custom GPT output head may use the whole sequence to update its state.
     function custom_head(x, ps, st)
@@ -690,6 +695,93 @@ end
         @test_throws ArgumentError decode(model, ps, st, prompt; max_new_tokens=2, device=fail, min_p=true)
     end
     @test_throws ArgumentError generate_cached(model, ps, st, prompt; max_new_tokens=typemax(Int))
+end
+
+@testset "Token stops and callbacks finish before another forward or draw" begin
+    base = GPTModel(7, 8, 2, 1; max_seq_len=6)
+    ps, initial = Lux.setup(Xoshiro(812), base)
+    st = merge(initial, (; lm_head=(; step=0)))
+    # A stateful head makes the successive greedy IDs 1, 2, 3, ...
+    # Count invocations independently of the returned state.
+    calls = Ref(0)
+    function counting_head(x, ps, state)
+        calls[] += 1
+        step = state.step + 1
+        scores = zeros(Float32, base.vocab_size, size(x, 2), size(x, 3))
+        scores[step, :, :] .= 1
+        return scores, (; step)
+    end
+    fields = map(name -> name === :lm_head ? counting_head : getfield(base, name),
+                 fieldnames(typeof(base)))
+    model = GPTModel(fields...)
+    prompt = [3, 5]  # Both IDs may stop new tokens, never the prompt.
+    tokenizer = fit_tokenizer("abcdefg")
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        for temperature in (0, 0.8)
+            calls[] = 0
+            seen = Int[]
+            stops = Int32[5, 3, 3]
+            observe(id) = (empty!(stops); push!(seen, id))
+            rng, reference = Xoshiro(94), Xoshiro(94)
+            tokens, state = run(model, ps, st, prompt; opts..., max_new_tokens=5,
+                temperature, top_k=1, rng, stop_token_ids=stops, on_token=observe)
+            @test tokens == [3, 5, 1, 2, 3]
+            @test seen == [1, 2, 3]
+            @test calls[] == state.lm_head.step == 3
+            for _ in 1:(temperature == 0 ? 0 : 3)
+                rand(reference, Float32)
+            end
+            @test rand(rng, UInt64) == rand(reference, UInt64)
+        end
+
+        # A callback can cancel a nontrivial sampled request at any token.
+        rng, reference = Xoshiro(413), Xoshiro(413)
+        sampling = (; temperature=0.9, top_k=5, top_p=0.95, min_p=0.1)
+        expected = run(model, ps, st, prompt; opts..., sampling..., max_new_tokens=2,
+                       rng=reference)
+        calls[] = 0
+        seen = Int[]
+        cancel(id) = length(push!(seen, id)) == 2 ? :stop : false
+        @test run(model, ps, st, prompt; opts..., sampling..., max_new_tokens=5,
+                  rng, on_token=cancel) == expected
+        @test calls[] == 2
+        @test seen == first(expected)[3:end]
+        @test rand(rng, UInt64) == rand(reference, UInt64)
+
+        greedy = (; opts..., temperature=0, max_new_tokens=5)
+        for ids in (Int32(1), (big(1), 4), Set([1, 6]), _Ch02OffsetArray([4, 1], (2,)))
+            calls[] = 0
+            text, state = run(model, ps, st, tokenizer, "ce"; greedy..., stop_token_ids=ids)
+            @test text == "cea"
+            @test calls[] == state.lm_head.step == 1
+        end
+        received = Int[]
+        tokens, _ = run(model, ps, st, prompt; greedy..., stop_token_ids=Int[],
+                        on_token=id -> push!(received, id))
+        @test tokens == [3, 5, 1, 2, 3, 4, 5]
+        @test received == [1, 2, 3, 4, 5]
+        calls[] = 0
+        fail = _ -> error("unexpected device transfer or callback")
+        @test run(model, ps, st, prompt; opts..., max_new_tokens=0, device=fail,
+                  on_token=fail, stop_token_ids=1) == (prompt, st)
+        for invalid in (true, 0, 8, [1.0], (1, false), Set([big(typemax(Int)) + 1]),
+                        "1", [1 2], 1:typemax(Int))
+            @test_throws ArgumentError run(model, ps, st, prompt; greedy..., device=fail,
+                                           stop_token_ids=invalid)
+        end
+        @test_throws ArgumentError run(model, ps, st, prompt; greedy..., device=fail,
+                                       on_token=() -> nothing)
+        if run === generate_cached
+            @test_throws ArgumentError run(model, ps, st, prompt; opts..., max_new_tokens=6,
+                                           device=fail, stop_token_ids=1)
+        end
+        @test calls[] == 0
+        @test_throws ErrorException run(model, ps, st, prompt; greedy..., on_token=fail,
+                                        stop_token_ids=1)
+        @test calls[] == 1
+    end
+    @test prompt == [3, 5]
 end
 
 @testset "KV cache validation" begin

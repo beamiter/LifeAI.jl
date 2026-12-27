@@ -16,6 +16,40 @@ function _generation_forward(model::GPTModel, tokens, ps, st::NamedTuple)
     return _gpt_forward(model, tokens, ps, st, 1)
 end
 
+# Snapshot caller-owned stop IDs before the first forward. A callback may
+# modify the original collection while generation is in progress.
+function _generation_stops(stop_token_ids, vocab_size, on_token)
+    on_token === nothing || applicable(on_token, 1) || throw(ArgumentError(
+        "`on_token` must accept one integer argument",
+    ))
+    stop_token_ids === nothing && return ()
+    function checked_id(value)
+        id = _strict_host_int(value, "stop token id")
+        1 <= id <= vocab_size || throw(ArgumentError("stop token id is outside 1:$vocab_size"))
+        return id
+    end
+    stop_token_ids isa Integer && return (checked_id(stop_token_ids),)
+    stop_token_ids isa Union{AbstractVector,Tuple,AbstractSet} || throw(ArgumentError(
+        "`stop_token_ids` must be an integer, vector, tuple, set or nothing",
+    ))
+    # Transfer device vectors once. Ranges can be validated lazily, even
+    # when their declared length is much larger than the vocabulary.
+    ids = stop_token_ids
+    if ids isa AbstractVector && !(ids isa Union{StridedVector,AbstractRange})
+        ids = collect(ids)
+    end
+    stops = Set{Int}()
+    for id in ids
+        push!(stops, checked_id(id))
+    end
+    return stops
+end
+
+@inline function _generation_should_stop(token, stops, on_token)
+    on_token !== nothing && on_token(token) === :stop && return true
+    return token in stops
+end
+
 """
     generate(model, ps, st, prompt_tokens; kwargs...)
 
@@ -28,6 +62,12 @@ floating-point rounding.
 At positive temperature, apply `top_k`, `top_p` and `min_p` in that order.
 `min_p` retains tokens with at least this fraction of the peak probability.
 Each filter defaults to `nothing`. Set `temperature=0` for greedy decoding.
+
+Set `stop_token_ids` to a single ID or a vector, tuple or set of one-based
+IDs. Only new tokens are checked. The default (`nothing`) and empty collections
+disable token stops, even with a tokenizer. The returned IDs include the stop.
+`on_token(id)` runs synchronously for every new ID, including the last.
+Return `:stop` to finish immediately after that ID. Other returns are ignored.
 """
 function generate(
     model,
@@ -39,6 +79,8 @@ function generate(
     top_k=nothing,
     top_p=nothing,
     min_p=nothing,
+    stop_token_ids=nothing,
+    on_token=nothing,
     rng::AbstractRNG=default_rng(),
     device=get_device(ps),
 )
@@ -52,6 +94,7 @@ function generate(
         "prompt token id is outside 1:$(model.vocab_size)",
     ))
 
+    stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
     max_new_tokens == 0 && return generated, st
     sampling = _sampling_request(temperature, top_k, top_p, min_p)
     st_current = st
@@ -68,6 +111,7 @@ function generate(
         next_id = _sample_token(last_logits, rng, sampling)
 
         push!(generated, next_id)
+        _generation_should_stop(next_id, stops, on_token) && break
     end
 
     return generated, st_current
