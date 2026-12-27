@@ -625,7 +625,7 @@ end
 
 _on_safe_action_timeout!(::AbstractAgentEnvironment) = nothing
 
-function _run_with_timeout(thunk::Function, timeout_seconds::Float64)
+function _run_with_timeout(thunk::Function, timeout_seconds::Float64; eager::Bool=false)
     result_channel = Channel{Tuple{Symbol,Any}}(1)
     worker = @async begin
         try
@@ -633,6 +633,17 @@ function _run_with_timeout(thunk::Function, timeout_seconds::Float64)
             put!(result_channel, (:ok, value))
         catch error
             put!(result_channel, (:error, error))
+        end
+    end
+    if eager
+        # GridWorld performs a synchronous in-memory move. Let its scheduled
+        # task run once before arming a polling timer. Like timedwait, check
+        # for completion first and charge the yield against the same timeout.
+        started = time_ns()
+        yield()
+        if !isready(result_channel)
+            timeout_seconds -= (time_ns() - started) * 1e-9
+            timeout_seconds > 0 || return (:timed_out, nothing, worker)
         end
     end
     wait_status = timedwait(() -> isready(result_channel), timeout_seconds; pollint=0.002)
@@ -844,7 +855,8 @@ function execute_safe_action!(
         # 8. Dispatch underlying environment action under bounded timeout.
         kind, payload, worker = _run_with_timeout(
             () -> step_agent_environment!(adapter.environment, request.action),
-            effective_timeout,
+            effective_timeout;
+            eager=adapter.environment isa GridWorldEnvironment,
         )
         elapsed = time() - started
 

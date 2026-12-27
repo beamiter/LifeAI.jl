@@ -476,6 +476,14 @@ end
             "test_gridworld_guidance.jl",
         ))
     end
+
+    @testset "Chapter 225 — Budget-aware lookahead on known open GridWorld cells" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter225_gridworld_lookahead",
+            "test_gridworld_lookahead.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

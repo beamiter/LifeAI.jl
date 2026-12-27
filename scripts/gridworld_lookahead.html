@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>LifeAI · 去北边，还是试试南边？</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f5f4ee;color:#233431;margin:0;font:16px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1040px;margin:auto;padding:30px 22px}
+h1,h2,p,figure,fieldset{margin:0}
+h1{font-size:clamp(26px,4vw,37px);line-height:1.3;margin:5px 0 10px;text-wrap:balance}
+header b{letter-spacing:.14em;font-size:13px;color:#116953}
+p,footer{color:#52635e;font-size:14px}
+.choices,fieldset,.controls,article header,.key{display:flex;align-items:center;gap:9px}
+.choices,article header{justify-content:space-between}
+.choices{margin:18px 0;flex-wrap:wrap;gap:12px}
+fieldset{border:0;padding:0}
+fieldset span{font-size:14px;font-weight:600;margin-right:4px}
+button{padding:8px 15px;border-radius:9px;border:1px solid #b8c7be;font:inherit;background:#fff;color:inherit;cursor:pointer;font-size:15px}
+button[aria-pressed=true],#next{background:#176552;color:white;border-color:#176552}
+button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:3px solid #de7724;outline-offset:3px}
+section{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+article{border-radius:16px;background:#fff;border:1px solid #dfe5dd;padding:18px 22px;--ink:#975123;--pale:#fce6ce}
+article+article{--ink:#146853;--pale:#d9f1e8}
+h2{font-size:20px}
+strong,.decision{color:var(--ink);font-weight:650}
+.grid{display:grid;grid-template-columns:repeat(5,1fr);margin:15px 0 12px;gap:5px}
+.cell{display:grid;place-items:center;background:#eef1ef;color:#76847e;border-radius:8px;font-weight:600;aspect-ratio:1.25;min-width:0}
+.open{color:#2e4840;background:#fcfdfc;box-shadow:inset 0 0 0 1px #cbd7d1}
+.wall{background:repeating-linear-gradient(-45deg,#54655f 0 5px,#45534e 5px 10px)}
+.trail{background:var(--pale);color:var(--ink);box-shadow:none}
+.here{background:var(--ink);color:white;box-shadow:none}
+.fork{outline:2px dashed #b16f23;outline-offset:-3px}
+.decision{font-size:17px;margin:4px 0}
+.key{margin:12px 0;font-size:13px;color:#4c615b;flex-wrap:wrap;justify-content:center;gap:6px 16px}
+.key span:before{content:"";display:inline-block;background:var(--bg);width:13px;height:13px;vertical-align:-1px;border-radius:3px;margin-right:5px}
+.key span:last-child:before{outline:2px dashed #b16f23;outline-offset:-1px}
+input{min-width:0;flex:1;accent-color:#166b54;cursor:pointer}
+output{text-align:center;min-width:65px;font-size:14px}
+aside{background:#e5ece4;border-radius:14px;padding:15px 20px;margin:16px 0 12px}
+aside h2{font-size:18px;margin-bottom:3px}
+aside p{color:#324e42}
+footer{font-size:13px}
+@media(max-width:720px){
+ main{padding:20px 12px}fieldset{gap:5px}fieldset span{font-size:13px}button{padding:7px 10px;font-size:14px}
+ .choices{margin:14px 0;gap:8px}section{gap:8px}article{padding:12px 8px;border-radius:11px}
+ article header{align-items:flex-start;flex-direction:column;gap:0}h2{font-size:16px}strong{font-size:13px}
+ .grid{gap:3px;margin:10px 0}.cell{font-size:12px;aspect-ratio:.85;border-radius:4px}
+ article p,.key{font-size:12px}.decision{font-size:14px}
+ .controls{gap:6px}output{min-width:42px;font-size:12px}
+ aside{padding:12px}aside h2{font-size:16px}}
+</style>
+</head>
+<body>
+<main>
+<header><b>LifeAI　/　GRIDWORLD　225</b>
+<h1>去北边，还是试试南边？</h1>
+<p>两条路线都从左侧中点出发，目标在右侧。两位智能体拥有相同的旧观测，但不知道虚线格能否通行。改变这一个格子，看看相同的第一步会带来什么结果。</p></header>
+<div class="choices">
+<fieldset id="world" aria-label="实际路况"><span>实际路况</span><button data-world="blocked">南路封闭</button><button data-world="open">南路畅通</button></fieldset>
+<fieldset id="budget" aria-label="步数预算"><span>预算</span><button data-budget="6">6 步</button><button data-budget="8">8 步</button><button data-budget="10">10 步</button></fieldset>
+</div>
+<section>
+<article><header><h2>按距离探索</h2><strong id="count0"></strong></header>
+<div id="map0" class="grid" role="img"></div><p class="decision" id="action0"></p><p id="details0"></p></article>
+<article><header><h2>优先走已知路段</h2><strong id="count1"></strong></header>
+<div id="map1" class="grid" role="img"></div><p class="decision" id="action1"></p><p id="details1"></p></article>
+</section>
+<div class="key"><span style="--bg:#fff">已知可通行</span><span style="--bg:#52635c">已知墙体</span><span style="--bg:#becbc5">问号为未知</span><span>两张地图的唯一区别</span></div>
+<div class="controls"><button id="prev">上一步</button><input type="range" min="0" id="step" aria-label="两种策略同步回放"><output id="time" for="step"></output><button id="next">下一步</button></div>
+<aside aria-live="polite"><h2 id="headline"></h2><p id="explain"></p></aside>
+<footer>“我”表示当前位置，数字为最近一次到访的步号。每一侧只显示自己已获得的信息，停止后留在原位。评分为预估步数加上从首个未知格到目标的曼哈顿距离。评分越低越优先，同分时优先选择未知部分较短的路线。</footer>
+</main>
+<script id="data" type="application/json">__LOOKAHEAD_DATA__</script>
+<script>
+const $=id=>document.getElementById(id);
+const data=JSON.parse($("data").textContent);
+const moves={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]};
+const nameOf={north:"北",east:"东",west:"西",south:"南"};
+const outcome={succeeded:"已到达",insufficient_budget:"剩余步数不足",unreachable:"无法到达",exhausted:"预算用完"};
+let world="blocked",budget=8,row;
+const put=(id,value)=>$(id).textContent=value;
+function draw(run,side,n){
+  const i=Math.min(n,run.frames.length-1), frame=run.frames[i];
+  const known=new Map([[row.goal.join(),"open"]]), visits=new Map();
+  function observe(f){
+    const [x,y]=f.position;
+    known.set(f.position.join(),"open");
+    if(f.status==="succeeded"||f.status==="exhausted")return;
+    for(const [direction,[dx,dy]] of Object.entries(moves))
+      known.set([x+dx,y+dy].join(),f.legal_actions.includes(direction)?"open":"wall");
+  }
+  row.views.forEach(observe);
+  run.frames.slice(0,i+1).forEach((f,k)=>{observe(f);visits.set(f.position.join(),k);});
+  const map=$("map"+side);
+  map.replaceChildren();
+  map.setAttribute("aria-label","第 "+i+" 步，当前位置 "+frame.position.join()+"，目标 "+row.goal.join());
+  for(let y=1;y<=3;y++)for(let x=1;x<=5;x++){
+    const key=[x,y].join(),kind=known.get(key),cell=document.createElement("div");
+    cell.className="cell "+(kind||"unknown");
+    cell.dataset.pos=key;
+    cell.textContent=kind==="open"?"·":kind?"":"?";
+    if(key==="2,3")cell.classList.add("fork");
+    if(visits.has(key)){cell.classList.add("trail");cell.textContent=visits.get(key);}
+    if(key===row.goal.join())cell.textContent="终";
+    if(frame.position.join()===key){cell.classList.add("here");cell.textContent="我";}
+    map.append(cell);
+  }
+  put("count"+side,"已走 "+i+" 步");
+  put("action"+side,frame.direction?"下一步向"+nameOf[frame.direction]:outcome[frame.status]);
+  const c=frame.chosen;
+  put("details"+side,c?"预估 "+c.projected_steps+" 步 · 评分 "+c.score:"至少还需 "+frame.lower_bound+" 步 · 剩余 "+frame.remaining_actions+" 步");
+  return frame;
+}
+function render(){
+  const n=+$("step").value, end=+$("step").max;
+  const old=draw(row.frontier,0,n), current=draw(row.lookahead,1,n);
+  put("time","第 "+n+" 步");
+  $("prev").disabled=!n;
+  $("next").disabled=n===end;
+  if(n===0){
+    put("headline",budget===6?"只有 6 步，北路暂时走不起":"评分相同，为什么右边先往北走？");
+    put("explain",budget===6?"南路预计 6 步，评分 10。评分不是实际步数，因此仍允许向南试探。北路至少要走 8 步，超过预算。":
+      "南路预计 6 步，未知部分计 4 分。北路预计 8 步，未知部分计 2 分。两边都是 10 分，右侧优先选择未知部分较短的北路。");
+  } else if(n===end){
+    put("headline",budget===6?(world==="open"?"两边都恰好到达":"两边都在发现死路后停止"):
+      world==="open"?"南路通畅，从南边走少用 2 步":budget===8?"北路刚好到达，南路来不及折返":"北路避开死路，少用 2 步");
+    put("explain","两边实际移动 "+row.frontier.verified_outcomes+" 步和 "+row.lookahead.verified_outcomes+" 步，均通过动作审计。切换南路的状态，对照另一张地图。");
+  } else {
+    put("headline",world==="blocked"?"左侧已看到南路被堵住":"左侧已看到南路可以通过");
+    const c=current.chosen;
+    put("explain",c?"右侧已经确认前方 "+c.known_steps+" 步可以通行。"+(c.probe?"下一处未知格在（"+c.probe.join("，")+"），移动后会重新评估。":"已有一条通向终点的已知路线。"):
+      "右侧"+outcome[current.status]+"。左侧"+(old.direction?"仍在移动。":outcome[old.status]+"。"));
+  }
+}
+function reset(){
+  row=data.find(r=>r.budget===budget)[world];
+  document.querySelectorAll("[data-world]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.world===world));
+  document.querySelectorAll("[data-budget]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.budget===budget));
+  $("step").max=Math.max(row.frontier.verified_outcomes,row.lookahead.verified_outcomes);
+  $("step").value=0;render();
+}
+document.querySelectorAll("[data-world]").forEach(b=>b.onclick=()=>{world=b.dataset.world;reset();});
+document.querySelectorAll("[data-budget]").forEach(b=>b.onclick=()=>{budget=+b.dataset.budget;reset();});
+$("prev").onclick=()=>{$("step").stepDown();render();};
+$("next").onclick=()=>{$("step").stepUp();render();};
+$("step").oninput=render;
+reset();
+</script>
+</body>
+</html>

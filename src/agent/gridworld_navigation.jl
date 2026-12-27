@@ -53,11 +53,15 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing
         if !isnothing(guidance)
             prior = guidance.lookup
             for view in guidance.views
+                # A one-move survey has no second nonterminal view from
+                # which to infer that its own start cell was open.
+                explorer.passable[view.position] = true
                 _merge_gridworld_neighbors!(explorer.passable, view.position, view.legal_actions)
             end
         end
         while true
-            decision = _gridworld_exploration_decision(explorer, prior)
+            decision = !isnothing(guidance) && guidance.strategy === :lookahead ?
+                plan_gridworld_lookahead(explorer) : _gridworld_exploration_decision(explorer, prior)
             isnothing(guidance) || push!(guidance.frames, decision)
             status = decision.status
             status === :ready || break
@@ -83,7 +87,7 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing
 end
 
 """
-    run_gridworld_guided_exploration(spec, context; store, source_specs)
+    run_gridworld_guided_exploration(spec, context; store, source_specs, strategy=:frontier)
 
 Explore a fresh static GridWorld with local observations from verified prior
 tasks on the same grid. Supply the same journal and original task mapping as
@@ -95,9 +99,14 @@ consults unseen exits, writes memory or operates a caller-owned environment.
 Return the audited navigation result with `mode=:guided`, `plan=nothing`,
 source and journal identities, deduplicated nonterminal `views` and one
 decision in `frames` per path position. A view's `source_step` is the
-observation step (zero at the source start). A frame's `view_index` points
+observation step (zero at the source start).
+
+With the default `strategy=:frontier`, a frame's `view_index` points
 to the remembered observation at `frontier_from` that revealed the selected
 frontier, or is `nothing` for a current observation or absent frontier.
+Set `strategy=:lookahead` to use [`plan_gridworld_lookahead`](@ref) instead.
+Its frames report `optimistic` and `chosen` candidates, using the occupancy
+revealed by all observations, without attributing a route to one view.
 `visited_cells` counts only positions visited during this run. Decisions
 are optimistic and may take detours even if a complete old route exists.
 """
@@ -106,7 +115,10 @@ function run_gridworld_guided_exploration(
     context::AgentMemoryContext;
     store::AgentMemoryStore,
     source_specs::AbstractDict,
+    strategy::Symbol=:frontier,
 )
+    strategy in (:frontier, :lookahead) ||
+        throw(ArgumentError("strategy must be :frontier or :lookahead"))
     views = NamedTuple[]
     lookup = Dict{_GridCell,Int}()
     sources = _visit_gridworld_sources(spec, context, store, source_specs) do id, source, replay
@@ -122,7 +134,7 @@ function run_gridworld_guided_exploration(
         end
     end
     frames = NamedTuple[]
-    run = _run_gridworld_navigation(spec, nothing, true; guidance=(; views, lookup, frames))
+    run = _run_gridworld_navigation(spec, nothing, true; guidance=(; views, lookup, frames, strategy))
     return (; run..., context.store_sha256, context_sha256=context.rendered_sha256,
             sources, views, frames)
 end
