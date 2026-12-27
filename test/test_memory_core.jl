@@ -144,6 +144,100 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "memory refresh preserves the old snapshot and exact Float32 columns" begin
+        mktempdir() do directory
+            path = joinpath(directory, "journal")
+            store = load_agent_memory_store(path; create=true)
+            append_agent_memory!(store, "alpha"; id="a", metadata=(; source="first"))
+            # Normalizing (1,1) twice can move both Float32 components.
+            original = ones(Float32, 2, 1)
+            old = LifeAI.build_agent_memory_index(store, original)
+            query = vec(original)
+            prior = LifeAI.retrieve_agent_memory_context(old, "q", query; top_k=1)
+            refresh = LifeAI.refresh_agent_memory_index
+            @test refresh(old, store, zeros(2, 0)) === old
+            @test_throws DimensionMismatch refresh(old, store, zeros(3, 0))
+            @test_throws DimensionMismatch refresh(old, store, original)
+
+            append_agent_memory!(store, "beta"; id="b", metadata=(; source="next"))
+            append_agent_memory!(store, "gamma"; id="c", metadata=(; source="next"))
+            loaded = load_agent_memory_store(path)
+            appended = Float32[1 0; 1 1]
+            updated = refresh(old, loaded, view(appended, :, :))
+            rebuilt = LifeAI.build_agent_memory_index(store, hcat(original, appended))
+            @test updated.store_sha256 == rebuilt.store_sha256 == agent_memory_fingerprint(loaded)
+            @test updated.semantic.texts == ["alpha", "beta", "gamma"]
+            @test updated.semantic.metadata == ["a", "b", "c"]
+            @test updated.semantic.embeddings == rebuilt.semantic.embeddings
+            @test updated.semantic.embeddings[:, 1:1] == old.semantic.embeddings
+            @test old.semantic.texts == ["alpha"]
+            @test old.store_sha256 == prior.store_sha256 != updated.store_sha256
+            @test_throws ArgumentError LifeAI.validate_agent_memory_context(prior; store)
+            current = LifeAI.retrieve_agent_memory_context(updated, "q", query; top_k=3)
+            @test LifeAI.validate_agent_memory_context(current; store) === current
+            @test [h.id for h in current.hits] == ["a", "b", "c"]
+            @test current.hits[1].score == current.hits[2].score
+            @test only(LifeAI.retrieve_agent_memory(
+                updated, query; top_k=1, metadata_filter=(; source="next"),
+            )).id == "b"
+            appended .= 0
+            loaded.records[2].metadata["source"] = "edited"
+            old.records[1].metadata["source"] = "changed"
+            @test updated.semantic.embeddings == rebuilt.semantic.embeddings
+            @test updated.records[1].metadata["source"] == "first"
+            @test updated.records[2].metadata["source"] == "next"
+        end
+    end
+
+    @testset "memory refresh embeds only appended batches and rejects divergent journals" begin
+        mktempdir() do directory
+            path = joinpath(directory, "journal")
+            store = load_agent_memory_store(path; create=true)
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            append_agent_memory!(store, "alpha"; metadata=(; source="a"))
+            prefix = load_agent_memory_store(path)
+            old = LifeAI.build_agent_memory_index(fixture, store; dimension=2, max_length=32)
+            empty!(fixture.batches)
+            refresh = LifeAI.refresh_agent_memory_index
+            options = (; max_length=32, batch_size=2)
+            @test refresh(fixture, old, store; options...) === old
+            @test_throws ArgumentError refresh(fixture, old, store; options..., batch_size=false)
+            @test_throws ArgumentError refresh(fixture, old, store; max_length=0)
+            for text in ("beta", "gamma", "delta")
+                append_agent_memory!(store, text)
+            end
+            for shape in ((2, 0), (2, 2), (2, 4), (3, 3))
+                @test_throws DimensionMismatch refresh(old, store, ones(shape))
+            end
+            for invalid in (0, Inf, NaN)
+                @test_throws ArgumentError refresh(old, store, fill(invalid, 2, 3))
+            end
+            store.poisoned = true
+            @test_throws ArgumentError refresh(fixture, old, store; options...)
+            store.poisoned = false
+            store.records[1].metadata["source"] = "b"
+            @test_throws ArgumentError refresh(fixture, old, store; options...)
+            # Even equal edited metadata cannot satisfy the original digest.
+            old.records[1].metadata["source"] = "b"
+            @test_throws ArgumentError refresh(fixture, old, store; options...)
+            old.records[1].metadata["source"] = "a"
+            store = load_agent_memory_store(path)
+            @test isempty(fixture.batches)
+            updated = refresh(fixture, old, store; options...)
+            @test fixture.batches == [["beta", "gamma"], ["delta"]]
+            @test updated.store_sha256 == agent_memory_fingerprint(store)
+            empty!(fixture.batches)
+            @test_throws ArgumentError refresh(fixture, updated, prefix; options...)
+            @test isempty(fixture.batches)
+            append_agent_memory!(store, "epsilon")
+            latest = refresh(fixture, updated, store; options...)
+            @test fixture.batches == [["epsilon"]]
+            rebuilt = LifeAI.build_agent_memory_index(fixture, store; dimension=2, options...)
+            @test latest.semantic.embeddings == rebuilt.semantic.embeddings
+            @test latest.store_sha256 == rebuilt.store_sha256
+        end
+    end
+
     @testset "agent memory minimum score and optional context" begin
         mktempdir() do directory
             store = load_agent_memory_store(joinpath(directory, "journal"); create=true)

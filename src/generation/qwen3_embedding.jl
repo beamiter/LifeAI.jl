@@ -408,6 +408,18 @@ struct Qwen3SemanticMemory
         metadata_values = deepcopy(raw_metadata)
         return new(text_values, normalized, metadata_values)
     end
+
+    # Both inputs already own normalized columns. Normalizing the prefix again
+    # can change a Float32 score by one ulp and break ties after a refresh.
+    global function _qwen3_concat_semantic_memory(
+        prefix::Qwen3SemanticMemory, suffix::Qwen3SemanticMemory,
+    )
+        return new(
+            vcat(getfield(prefix, :texts), getfield(suffix, :texts)),
+            hcat(getfield(prefix, :embeddings), getfield(suffix, :embeddings)),
+            deepcopy(vcat(getfield(prefix, :metadata), getfield(suffix, :metadata))),
+        )
+    end
 end
 
 Qwen3SemanticMemory(texts, embeddings) =

@@ -1459,6 +1459,24 @@ end
                 invalid_bundle, memory, invalid; batch_size=1,
             )
         end
+        # Freeze the first two records as a prefix and process the remaining
+        # three in batches of 2 and 1, matching the original BF16 padding.
+        journal = LifeAI.load_agent_memory_store(joinpath(directory, "refresh.jsonl"); create=true)
+        for text in texts[1:2]
+            LifeAI.append_agent_memory!(journal, text)
+        end
+        prefix = LifeAI.build_agent_memory_index(bundle, journal)
+        @test LifeAI.refresh_agent_memory_index(bundle, prefix, journal) === prefix
+        @test_throws ArgumentError LifeAI.refresh_agent_memory_index(
+            bundle, prefix, journal; max_length=33,
+        )
+        for text in texts[3:end]
+            LifeAI.append_agent_memory!(journal, text)
+        end
+        updated = LifeAI.refresh_agent_memory_index(bundle, prefix, journal; batch_size=2)
+        @test updated.semantic.embeddings == memory.embeddings
+        @test updated.store_sha256 == LifeAI.agent_memory_fingerprint(journal)
+        @test updated.semantic.texts == texts
     end
 end
 

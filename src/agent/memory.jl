@@ -671,13 +671,17 @@ function _fsync_agent_memory_directory(directory::IO)
     return nothing
 end
 
-"""Stable digest of the canonical records currently loaded in a memory store."""
-function agent_memory_fingerprint(store::AgentMemoryStore)
-    digest = SHA.SHA2_256_CTX()
-    for record in store.records
+function _agent_memory_digest!(digest, records)
+    for record in records
         SHA.update!(digest, codeunits(_agent_memory_record_json(record)))
         SHA.update!(digest, b"\n")
     end
+    return digest
+end
+
+"""Stable digest of the canonical records currently loaded in a memory store."""
+function agent_memory_fingerprint(store::AgentMemoryStore)
+    digest = _agent_memory_digest!(SHA.SHA2_256_CTX(), store.records)
     return bytes2hex(SHA.digest!(digest))
 end
 
@@ -844,12 +848,8 @@ struct AgentMemoryIndex
     store_sha256::String
 end
 
-function build_agent_memory_index(
-    store::AgentMemoryStore,
-    embeddings::AbstractMatrix,
-)
-    isempty(store.records) && throw(ArgumentError("cannot index an empty memory store"))
-    records = AgentMemoryRecord[
+function _agent_memory_snapshot(records)
+    return AgentMemoryRecord[
         AgentMemoryRecord(
             record.id,
             record.sequence,
@@ -857,13 +857,25 @@ function build_agent_memory_index(
             copy(record.metadata),
             record.text_sha256,
         )
-        for record in store.records
+        for record in records
     ]
-    semantic = Qwen3SemanticMemory(
+end
+
+function _agent_memory_semantic(records, embeddings)
+    return Qwen3SemanticMemory(
         [record.text for record in records],
         embeddings,
         Any[record.id for record in records],
     )
+end
+
+function build_agent_memory_index(
+    store::AgentMemoryStore,
+    embeddings::AbstractMatrix,
+)
+    isempty(store.records) && throw(ArgumentError("cannot index an empty memory store"))
+    records = _agent_memory_snapshot(store.records)
+    semantic = _agent_memory_semantic(records, embeddings)
     return AgentMemoryIndex(records, semantic, agent_memory_fingerprint(store))
 end
 
@@ -890,6 +902,102 @@ function build_agent_memory_index(
         batch_size,
     )
     return build_agent_memory_index(store, embeddings)
+end
+
+# Verify the old snapshot before calling an embedder. Continue the same digest
+# for the suffix so even large journals are serialized only once.
+function _agent_memory_refresh_plan(index, store)
+    store.poisoned && throw(ArgumentError("reload the memory store after an uncertain append"))
+    n = length(index.records)
+    0 < n <= length(store.records) || throw(ArgumentError(
+        "the indexed journal must be a nonempty prefix of the current store",
+    ))
+    texts = getfield(index.semantic, :texts)
+    ids = getfield(index.semantic, :metadata)
+    dimension, columns = size(getfield(index.semantic, :embeddings))
+    n == columns == length(texts) == length(ids) || throw(ArgumentError(
+        "memory index records and semantic columns are inconsistent",
+    ))
+    for (i, record) in enumerate(store.records)
+        record.sequence == i == get(store.by_id, record.id, 0) || throw(ArgumentError(
+            "memory store record $i is out of sequence",
+        ))
+        i > n && continue
+        previous = index.records[i]
+        previous.sequence == i && previous.id == record.id == ids[i] &&
+            previous.text == record.text == texts[i] &&
+            previous.text_sha256 == record.text_sha256 &&
+            previous.metadata == record.metadata || throw(ArgumentError(
+                "memory record $i differs from the indexed snapshot",
+            ))
+    end
+    digest = _agent_memory_digest!(SHA.SHA2_256_CTX(), view(store.records, 1:n))
+    bytes2hex(SHA.digest!(copy(digest))) == index.store_sha256 || throw(ArgumentError(
+        "memory journal prefix does not match the indexed fingerprint",
+    ))
+    suffix = (n + 1):length(store.records)
+    records = isempty(suffix) ? index.records : _agent_memory_snapshot(store.records)
+    return (; dimension, records, suffix, digest)
+end
+
+function _refresh_agent_memory_index(index, plan, embeddings)
+    size(embeddings) == (plan.dimension, length(plan.suffix)) || throw(DimensionMismatch(
+        "expected $(plan.dimension) rows and one column per appended memory record",
+    ))
+    isempty(plan.suffix) && return index
+    added = view(plan.records, plan.suffix)
+    semantic = _qwen3_concat_semantic_memory(index.semantic, _agent_memory_semantic(added, embeddings))
+    digest = _agent_memory_digest!(plan.digest, added)
+    return AgentMemoryIndex(plan.records, semantic, bytes2hex(SHA.digest!(digest)))
+end
+
+"""
+    refresh_agent_memory_index(index, store, new_embeddings)
+    refresh_agent_memory_index(bundle, index, store; max_length, batch_size=nothing)
+
+Extend an exact index after appending to a journal. Supply one embedding column
+per **new** record in journal order, or pass the same frozen embedding bundle
+and settings to embed only those records. The dimension is inherited from
+`index`. The caller must keep the same embedding model and tokenizer. If either
+changes, rebuild with [`build_agent_memory_index`](@ref).
+
+The existing prefix must match the indexed fingerprint. A refresh reads the
+loaded store, never the journal on disk. Keep it unchanged during this call.
+When records were appended, the result owns a new matrix with the previous
+Float32 columns copied exactly. The old index and contexts remain unchanged.
+An unchanged store returns `index` itself without a model forward (pass a
+zero-column matrix for the precomputed form).
+"""
+function refresh_agent_memory_index(
+    index::AgentMemoryIndex, store::AgentMemoryStore, new_embeddings::AbstractMatrix,
+)
+    plan = _agent_memory_refresh_plan(index, store)
+    return _refresh_agent_memory_index(index, plan, new_embeddings)
+end
+
+function refresh_agent_memory_index(
+    bundle, index::AgentMemoryIndex, store::AgentMemoryStore;
+    max_length::Integer=bundle.model.max_seq_len,
+    batch_size=nothing,
+)
+    _strict_host_int(max_length, "max_length") > 0 || throw(ArgumentError(
+        "max_length must be positive",
+    ))
+    plan = _agent_memory_refresh_plan(index, store)
+    if isempty(plan.suffix)
+        _qwen3_embedding_batch_size(index.records, batch_size)
+        if hasproperty(bundle, :model) && hasproperty(bundle.model, :max_seq_len)
+            max_length <= bundle.model.max_seq_len || throw(ArgumentError(
+                "max_length exceeds the loaded embedding model context",
+            ))
+        end
+        return index
+    end
+    embeddings = _qwen3_embed_documents(
+        bundle, [plan.records[i].text for i in plan.suffix];
+        dimension=plan.dimension, max_length, batch_size,
+    )
+    return _refresh_agent_memory_index(index, plan, embeddings)
 end
 
 function _agent_memory_hit_values(
