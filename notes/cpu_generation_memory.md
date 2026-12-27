@@ -1,6 +1,39 @@
 # CPU 分词、采样和记忆检索的分配量对照
 
-第一、二轮使用同一台 Sapphire Rapids 云主机，第三轮使用 Zen 4 云主机。各轮均使用 Julia 1.12.6，默认优化级别，OpenBLAS 单线程。每一轮的两版使用相同的[基准脚本](../benchmarks/cpu_generation_memory.jl)、固定输入和仓库小型分词器。测量时分别加载两版相关源码，先预热，再取 9 次调用的中位数，日志加载取 5 次。表中单位为每次调用 Julia 累计分配的字节，不表示峰值内存或显存。共享主机的计时波动较大，表格只比较分配量。
+第一、二轮使用同一台 Sapphire Rapids 云主机，第三轮使用 Zen 4 云主机。前三轮均使用 Julia 1.12.6，默认优化级别，OpenBLAS 单线程。前三轮的两版使用相同的[基准脚本](../benchmarks/cpu_generation_memory.jl)、固定输入和仓库小型分词器。测量时分别加载两版相关源码，先预热，再取 9 次调用的中位数，日志加载取 5 次。表中单位为每次调用 Julia 累计分配的字节，不表示峰值内存或显存。共享主机的计时波动较大，表格只比较分配量。
+
+## 第四轮，采样、候选评估和任务记忆，以 `b6148dd` 为基线
+
+本轮在 Zen 4 云主机上使用 Julia 1.12.6 和单线程 OpenBLAS。两版使用同样的输入，分别加载相关源码，预热后比较每次调用累计分配的字节数。基准不包含模型前向，不能用来推算端到端推理速度。
+
+| 工作负载 | 基线 (B) | 本轮 (B) |
+|---|---:|---:|
+| 通用生成，单步主机采样 | 1,216,528 | 112 |
+| 1,024 题分别评估 12 档温度 | 13,969,584 | 616,240 |
+| 同一批题一次选温 | 1,003,696 | 285,200 |
+| 10,000 条记忆中取 1 条同任务事件 | 11,305,136 | 165,880 |
+
+### 采样工作区的生命周期
+
+`generate`、`generate_cached` 和 `generate_xla_cached!` 的主机采样都支持 `top_k`、`top_p` 和 `min_p`。正温度下按此顺序筛选。不同请求独享缓冲区，贪心解码不需要采样缓冲区。只保留少数候选时，对入选项计算指数，同时保留原有 Float32 概率归约和临界值处理。
+
+[采样基准](../benchmarks/sampling_workspace.jl)用 151,936 个 Float32 分数，温度 0.8，top-k 40，top-p 0.9。最后一行对比旧版每步重新分配和新版已预热的请求，包含随机数生成和选词，交替测量 51 次取中位数。首次建立缓冲区的成本未计入。前几行比较分布计算，另设 `min_p=0.1`，两版都已复用缓冲区。
+
+### 评估与温度校准
+
+[校准基准](../benchmarks/continuation_calibration.jl)使用合成分数和固定种子，1,024 题中 896 题有正确选项。两种方法都选中了温度 3。这里使用 `-O0`，交替测量 15 轮。批量评估复用临时数组，小候选集直接在已保留的下标中查找重复项。正确答案缺席时仍会检查分数格式。
+
+非常小的概率差也会影响选温。两个选项相差 372.7 时，温度 1 下两项平方误差分别舍入为零，但它们的和可表示为最小正 Float64。现在先按二的幂放大，求和后缩回，在温度 1 和 0.9 之间能按 Brier 分数选出 0.9。详见[回归用例](../test/episodes/episode02_qwen3_end_to_end_parity/chapter09_qwen3_sampling_performance/test_continuation_calibration.jl)。
+
+```sh
+mkdir -p artifacts
+git show b6148dd:src/generation/sampling.jl > artifacts/sampling-before.jl
+julia --project=. -Cnative,-avx512bf16,-avx512fp16 benchmarks/sampling_workspace.jl artifacts/sampling-before.jl
+julia --project=. -O0 benchmarks/continuation_calibration.jl
+julia --project=/path/to/b6148dd -O0 benchmarks/continuation_calibration.jl
+```
+
+任务记忆基准和过滤示例见下文的[按来源和任务检索持久记忆](#按来源和任务检索持久记忆)。
 
 ## 第三轮，语义记忆检索，以 `14925e2` 为基线
 

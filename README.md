@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 218 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter218_qwen3_shortlist_pilot.md)用独立先导样本估算候选展示率。40 道题中 13 道会给出提示，观测展示率为 32.5%，95% 单侧下界为 20.41%。按 1 次遗漏规划，按下界准备 264 道新题，直接用观测值则需 164 道。[离线命令](scripts/plan_shortlist_audit.jl)新增 `--pilot 13/40`，可导出中文 HTML、JSON 和 CSV。
+
+[CPU 采样、检索和评估](notes/cpu_generation_memory.md)支持在同一次生成中复用采样缓冲区，按来源和任务筛选记忆，再做排名。候选评估复用分数缓冲区，并修正极小 Brier 分数的舍入问题。
+
 [第 217 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter217_qwen3_shortlist_planning.md)在采集前估算审核需要的样本量。按 1 次遗漏、遗漏率上限 10% 和 95% 单侧置信水平规划，至少需要 46 份候选。若展示率固定为 32.5%，准备 164 道题有约 90.46% 的概率收齐候选。[离线脚本](scripts/plan_shortlist_audit.jl)可比较不同假设并导出中文报告。
 
 [第 216 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter216_qwen3_shortlist_audit.md)独立审核候选提示漏掉正确答案的风险。13 份候选中有 1 份遗漏，观测遗漏率为 7.69%，95% 单侧置信上界为 31.63%，超过 10% 的限制。[离线脚本](scripts/mmlu_shortlist_audit.jl)可比较审核前后的提示数量和命中情况。
