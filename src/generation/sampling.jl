@@ -6,10 +6,12 @@ const MAX_SAMPLING_VOCAB_SIZE = 1_000_000
 
 function _sampling_length(values, label::AbstractString)
     isempty(values) && throw(ArgumentError("`$label` must not be empty"))
-    length(values) <= MAX_SAMPLING_VOCAB_SIZE || throw(ArgumentError(
+    n = length(values)
+    # A very large nonempty UnitRange can have a wrapped length.
+    1 <= n <= MAX_SAMPLING_VOCAB_SIZE || throw(ArgumentError(
         "`$label` exceeds the supported vocabulary limit of $MAX_SAMPLING_VOCAB_SIZE",
     ))
-    return length(values)
+    return n
 end
 
 function _sample_categorical(rng::AbstractRNG, probabilities)

@@ -258,6 +258,8 @@ export qwen3_vl_embodied_policy, run_embodied_vla_episode, verify_embodied_vla_t
 
 # Task-level quality evaluation
 export evaluate_continuations, fit_continuation_temperature
+export ContinuationSetCalibration, fit_continuation_set, continuation_prediction_set
+export evaluate_continuation_sets
 export MMLUItem, GSM8KItem, EvalTaskSet, EvalItemResult, load_eval_tasks
 export mmlu_loglikelihood_prompt, mmlu_chat_messages, gsm8k_chat_messages
 export mmlu_loglikelihood_scores, extract_mmlu_letter, extract_gsm8k_answer

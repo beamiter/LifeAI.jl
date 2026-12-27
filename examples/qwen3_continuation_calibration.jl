@@ -1,7 +1,7 @@
 # OPENBLAS_NUM_THREADS=1 julia --project=. -O0 examples/qwen3_continuation_calibration.jl MODEL_DIR
 using LifeAI
 
-function calibration_demo(bundle)
+function mmlu_calibration_reports(bundle)
     path = joinpath(@__DIR__, "..", "test", "episodes", "episode07_agent_closed_loop",
                     "chapter37_qwen3_task_quality", "fixtures", "eval_tasks.json")
     items = load_eval_tasks(path).mmlu
@@ -21,12 +21,17 @@ function calibration_demo(bundle)
         # Release the prompt cache after each question. Only keep its report.
         return score_hf_continuations(bundle, prefix, labels; cache=:static)
     end
-    targets(group) = [item.answer_index + 1 for item in group]
-    fit = fit_continuation_temperature(map(score, calibration), targets(calibration))
+    target_indices(group) = [item.answer_index + 1 for item in group]
+    return (; calibration_reports=map(score, calibration), calibration_targets=target_indices(calibration),
+            reports=map(score, held_out), targets=target_indices(held_out))
+end
+
+function calibration_demo(bundle)
+    (; calibration_reports, calibration_targets, reports, targets) = mmlu_calibration_reports(bundle)
+    fit = fit_continuation_temperature(calibration_reports, calibration_targets)
     println((; fit.temperature, fit.trials))
-    reports = map(score, held_out)
     for temperature in (1.0, fit.temperature)
-        q = evaluate_continuations(reports, targets(held_out); temperature)
+        q = evaluate_continuations(reports, targets; temperature)
         println((; temperature, q.count, q.correct, q.accuracy, q.mean_nll, q.mean_brier))
     end
     return (; fit, reports)

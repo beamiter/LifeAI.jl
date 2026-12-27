@@ -4,6 +4,10 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-27 候选答案的预测集合
+
+[第 210 章](episodes/episode10_qwen3_vl_efficient_generation/chapter210_qwen3_continuation_sets.md)新增 `fit_continuation_set`、`continuation_prediction_set` 和 `evaluate_continuation_sets`。校准、预测与评估复用完整的候选分数。评估记录空集数、单选题数、单选准确率和平均集合大小。冻结 MMLU 评估中，目标覆盖率从 50% 提到 90% 时，保留正确答案的题数从 88 增至 151，平均每题保留的选项数从 1.87 增至 3.66。
+
 ## 2026-12-27 在独立题集上检验温度校准
 
 [第 209 章](episodes/episode10_qwen3_vl_efficient_generation/chapter209_qwen3_continuation_calibration.md)提供 `fit_continuation_temperature`。每道题校验并去重一次，再比较各档温度的损失。MMLU 脚本可读取两个独立的逐题结果文件，检查重复 ID 和提示词哈希，也可复现每个学科 5 题校准、20 题评估的离线示例。

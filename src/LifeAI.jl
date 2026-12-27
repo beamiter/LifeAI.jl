@@ -128,6 +128,8 @@ include("agent/mujoco_push_policy.jl")
 include("eval/task_quality.jl")
 include("eval/continuation_quality.jl")
 include("eval/continuation_calibration.jl")
+include("eval/continuation_sets.jl")
+include("eval/continuation_set_quality.jl")
 include("eval/memory_quality.jl")
 include("eval/environment_quality.jl")
 

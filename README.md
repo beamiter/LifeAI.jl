@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 210 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter210_qwen3_continuation_sets.md)用独立题集校准候选答案的保留门槛。[离线脚本](scripts/predict_mmlu_sets.jl)同时给出正确答案的覆盖率和每题保留的选项数。目标覆盖率设为 90% 时，160 道 MMLU 评估题中有 151 道保留了正确答案，但有 119 道保留了全部四项。用 `--jsonl` 可以逐题查看结果。
+
 [第 209 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter209_qwen3_continuation_calibration.md)新增 `fit_continuation_temperature`，复用候选分数，按负对数似然或 Brier 分数选择温度。[离线脚本](scripts/calibrate_mmlu_scores.jl)分开读取校准集和评估集，检查题目是否重叠。用仓库内的 40 道题选温度后，其余 160 道题的平均负对数似然从 1.905 降到 1.373，答对题数仍为 52。
 
 [第 208 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter208_qwen3_continuation_quality.md)新增 `evaluate_continuations(reports, targets)`。用标准答案评估候选覆盖率、总体准确率、负对数似然和 Brier 分数。正确答案缺席时仍计入总题数。[离线脚本](scripts/evaluate_mmlu_scores.jl)可以直接复算仓库内 200 道 MMLU 题的参考分数，也能读取已有评测的 JSONL 文件。

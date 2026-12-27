@@ -1,0 +1,119 @@
+function _continuation_set_distribution(report, temperature, ranking)
+    d = _continuation_distribution(report, temperature)
+    isnothing(ranking) || d.ranking === ranking || throw(ArgumentError(
+        "all calibration and prediction reports must use the same ranking"))
+    return d
+end
+
+"""
+    ContinuationSetCalibration
+
+Immutable split conformal calibration from [`fit_continuation_set`](@ref).
+Stores the calibration `count`, requested `coverage`, fixed `temperature`
+and `ranking`, order statistic `rank` and resulting NLL `threshold`.
+"""
+struct ContinuationSetCalibration
+    count::Int
+    coverage::Float64
+    temperature::Float64
+    ranking::Symbol
+    rank::Int
+    threshold::Float64
+
+    function ContinuationSetCalibration(reports, targets, coverage, temperature)
+        c = _continuation_float(coverage, "coverage")
+        0 < c <= 1 || throw(ArgumentError("coverage must be in (0, 1]"))
+        t = _continuation_temperature(temperature)
+        n = _continuation_evaluation_length(reports, targets)
+        losses = Vector{Float64}(undef, n)
+        ranking = nothing
+        for i in 0:(n - 1)
+            report, target = reports[begin + i], targets[begin + i]
+            isnothing(target) && throw(ArgumentError(
+                "every calibration question must include its correct answer"))
+            d = _continuation_set_distribution(report, t, ranking)
+            ranking = d.ranking
+            slot = _continuation_target_slot(report.results, d.indices, target)
+            logp = d.logprobs[slot]
+            losses[i + 1] = iszero(logp) ? 0.0 : -logp
+        end
+        # Find the first k with k / (n + 1) >= c. Multiplication alone
+        # can round e.g. 3 * nextfloat(2 / 3) down to exactly 2.
+        rank = floor(Int, (n + 1) * c)
+        rank / (n + 1) < c && (rank += 1)
+        threshold = rank == n + 1 ? Inf : partialsort!(losses, rank)
+        return new(n, c, t, ranking, rank, threshold)
+    end
+end
+
+"""
+    fit_continuation_set(reports, targets; coverage=0.9, temperature=1)
+
+Calibrate split conformal prediction sets using complete, input-order
+[`score_hf_continuations`](@ref) reports with one common ranking. Supply a
+single report and target or equally long nonempty vectors or tuples.
+Each target must be a one-based index of a correct candidate. Duplicate
+token sequences count once. An absent answer (`nothing`) is rejected.
+
+The nonconformity score is the negative log probability of the target
+under [`continuation_distribution`](@ref). For `n` calibration questions
+and `0 < coverage <= 1`, take the k-th smallest score for the least
+integer k with `k / (n + 1) >= coverage` in Float64. Rank `n + 1` gives
+an infinite threshold and includes every candidate.
+Return a [`ContinuationSetCalibration`](@ref).
+
+The finite-sample guarantee is marginal coverage for a new question.
+Fix the model, candidate construction, ranking and temperature before
+calibration. Use independent calibration data, separate from any temperature
+tuning. The calibration and new examples must be exchangeable, and the
+correct answer must be present among the candidates on every question.
+"""
+function fit_continuation_set(reports, targets; coverage=0.9, temperature=1)
+    if reports isa NamedTuple
+        reports, targets = (reports,), (targets,)
+    end
+    return ContinuationSetCalibration(reports, targets, coverage, temperature)
+end
+
+_continuation_set_distribution(calibration, report) =
+    _continuation_set_distribution(report, calibration.temperature, calibration.ranking)
+
+function _continuation_set_from_distribution(calibration, d)
+    # Compare log probabilities directly, including the boundary and any
+    # probability that underflows to zero at the calibrated temperature.
+    keep = .-d.logprobs .<= calibration.threshold
+    indices = d.indices[keep]
+    probabilities = d.probabilities[keep]
+    singleton_index = length(indices) == 1 ? only(indices) : nothing
+    return (; indices, probabilities, singleton_index)
+end
+
+function _continuation_prediction_set(calibration, report)
+    d = _continuation_set_distribution(calibration, report)
+    return _continuation_set_from_distribution(calibration, d)
+end
+
+"""
+    continuation_prediction_set(calibration::ContinuationSetCalibration, report)
+    continuation_prediction_set(calibration::ContinuationSetCalibration, reports)
+
+Apply [`fit_continuation_set`](@ref)'s threshold to complete reports with
+the calibrated ranking. Include every distinct candidate whose negative
+log probability is at most the threshold. Ranked subsets are rejected.
+
+Return the first input `indices` in original order and their `probabilities`
+from the full distribution, without renormalizing. The set can be empty.
+`singleton_index` gives the original index when exactly one candidate
+qualifies and `nothing` otherwise. A nonempty vector or tuple of reports
+returns a vector of independent sets in the same order.
+"""
+function continuation_prediction_set(calibration::ContinuationSetCalibration, report)
+    if report isa Union{AbstractVector,Tuple}
+        n = _sampling_length(report, "reports")
+        return [_continuation_prediction_set(calibration, report[begin + i]) for i in 0:(n - 1)]
+    end
+    return _continuation_prediction_set(calibration, report)
+end
+
+continuation_prediction_set(calibration, report) =
+    throw(ArgumentError("expected a calibration from fit_continuation_set"))

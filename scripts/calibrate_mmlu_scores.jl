@@ -26,7 +26,7 @@ function prompt_hashes(items)
     return hashes
 end
 
-function calibrate(calibration_path=nothing, evaluation_path=nothing; kwargs...)
+function split_inputs(calibration_path=nothing, evaluation_path=nothing)
     calibration, evaluation = if isnothing(calibration_path) && isnothing(evaluation_path)
         demo_split()
     elseif !isnothing(calibration_path) && !isnothing(evaluation_path)
@@ -41,8 +41,14 @@ function calibrate(calibration_path=nothing, evaluation_path=nothing; kwargs...)
     isdisjoint(prompt_hashes(calibration), prompt_hashes(evaluation)) ||
         throw(ArgumentError("calibration and evaluation share a prompt hash"))
 
-    fit = LifeAI.fit_continuation_temperature(MMLUScoreReplay.score_inputs(calibration)...; kwargs...)
-    reports, targets = MMLUScoreReplay.score_inputs(evaluation)
+    return (; train=MMLUScoreReplay.score_inputs(calibration),
+            held_out=MMLUScoreReplay.score_inputs(evaluation), ids=[item.id for item in evaluation])
+end
+
+function calibrate(calibration_path=nothing, evaluation_path=nothing; kwargs...)
+    (; train, held_out) = split_inputs(calibration_path, evaluation_path)
+    fit = LifeAI.fit_continuation_temperature(train...; kwargs...)
+    reports, targets = held_out
     baseline = LifeAI.evaluate_continuations(reports, targets)
     calibrated = LifeAI.evaluate_continuations(reports, targets; temperature=fit.temperature)
     return (; fit, baseline, calibrated)
