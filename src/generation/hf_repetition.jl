@@ -79,7 +79,7 @@ end
 
 _hf_repetition_scores(values, ::Nothing) = values
 
-function _hf_repetition_scores(values, history::_HFRepetitionHistory)
+function _hf_repetition_scores(values, history::_HFRepetitionHistory, suppressed=())
     isempty(history.counts) && return values
     # The host view can alias the model's prefill logits. Keep the raw
     # scores intact for log probabilities, captures and cache replay.
@@ -87,6 +87,9 @@ function _hf_repetition_scores(values, history::_HFRepetitionHistory)
     (; penalty, presence_penalty, frequency_penalty) = history.policy
     additive = _hf_additive_enabled(history.policy)
     for (id, count) in history.counts
+        # Preserve raw validation, but a blocked ID must not overflow
+        # during an adjustment that cannot affect this choice.
+        id in suppressed && continue
         value = scores[id]
         adjusted = value < 0 ? value * penalty : value / penalty
         if additive

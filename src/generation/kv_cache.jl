@@ -588,8 +588,8 @@ grows with the sequence. Set `cache=:static` to preallocate exactly
 `length(prompt_tokens) + max_new_tokens - 1` positions for a positive budget.
 The last generated token never needs to enter the cache.
 
-Host sampling supports the same `temperature`, `top_k`, `top_p` and `min_p`
-options as [`generate`](@ref). Set `stop_token_ids` for individual IDs,
+Host sampling supports the same `temperature`, `top_k`, `top_p`, `min_p` and
+`repetition_penalty` options as [`generate`](@ref). Set `stop_token_ids` for individual IDs,
 `stop_token_sequences` for sequences of newly generated IDs, or return
 `:stop` from `on_token(id)`. The entire match is included in the output
 and sent to the callback, then generation ends without another decode.
@@ -611,6 +611,7 @@ function generate_cached(
     top_k=nothing,
     top_p=nothing,
     min_p=nothing,
+    repetition_penalty=1f0,
     stop_token_ids=nothing,
     stop_token_sequences=nothing,
     on_token=nothing,
@@ -629,6 +630,7 @@ function generate_cached(
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
     suppress_until = _generation_minimum(min_new_tokens, max_new_tokens, stops, model.vocab_size)
     patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
+    repetition = _hf_repetition_policy(repetition_penalty, nothing, true)
     prompt_count = length(generated)
     reason = :length
     max_new_tokens == 0 && return _generation_result(generated, st, prompt_count, reason, return_details)
@@ -640,6 +642,7 @@ function generate_cached(
     ))
 
     sampling = _sampling_request(temperature, top_k, top_p, min_p)
+    history = _hf_repetition_history(repetition, generated)
     initial = if cache === :static
         init_static_kv_cache(model; capacity=length(generated) + (max_new_tokens - 1),
                              dtype=_parameter_cache_eltype(ps), device)
@@ -659,9 +662,8 @@ function generate_cached(
 
     for step in 1:max_new_tokens
         last_logits = vec(host(@view(logits[:, end, 1])))
-        next_id = step <= suppress_until ?
-            _generation_masked_token(last_logits, rng, sampling, stops, model.vocab_size) :
-            _sample_token(last_logits, rng, sampling)
+        suppressed = step <= suppress_until ? stops : ()
+        next_id = _generation_token(last_logits, rng, sampling, suppressed, history, model.vocab_size)
         push!(generated, next_id)
         reason = _generation_stop_reason!(next_id, stops, patterns, on_token)
         reason === :length || break

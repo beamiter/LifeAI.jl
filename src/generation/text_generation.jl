@@ -59,11 +59,21 @@ function _generation_minimum(value, budget, stops, vocab_size)
     return n
 end
 
-function _generation_masked_token(logits, rng, sampling, stops, vocab_size)
+# A request owns one score buffer and one history when penalties are
+# enabled. The history covers the whole sequence, not just the model window.
+function _generation_token(logits, rng, sampling, suppressed, history, vocab_size)
+    if history === nothing && isempty(suppressed)
+        return _sample_token(logits, rng, sampling)
+    end
     length(logits) == vocab_size || throw(DimensionMismatch(
-        "expected one logit per vocabulary entry for stop-token suppression",
+        "expected one logit per vocabulary entry for token controls",
     ))
-    return _sample_token(logits, rng, sampling, nothing, stops)
+    # Enforce the host sampling limit before copying an unfamiliar model's logits.
+    history === nothing || _sampling_length(logits, "logits")
+    scores = history === nothing ? logits : _hf_repetition_scores(logits, history, suppressed)
+    id = _sample_token(scores, rng, sampling, nothing, suppressed)
+    history === nothing || _hf_remember!(history, id)
+    return id
 end
 
 # One KMP cursor per delimiter. A mismatch can leave a shorter prefix
@@ -138,6 +148,14 @@ At positive temperature, apply `top_k`, `top_p` and `min_p` in that order.
 `min_p` retains tokens with at least this fraction of the peak probability.
 Each filter defaults to `nothing`. Set `temperature=0` for greedy decoding.
 
+Set `repetition_penalty` to a finite positive number (default `1`, disabled).
+Before greedy selection or temperature and filtering, adjust each distinct
+ID in the full prompt and generated history once, even outside the sliding
+window. Divide nonnegative logits by the penalty and multiply negative ones.
+Values above one discourage repeats and values below one encourage them.
+Active penalties use Float32 scores and must keep eligible scores finite.
+Hard suppression from `min_new_tokens` always takes precedence.
+
 Set `stop_token_ids` to a single ID or a vector, tuple or set of one-based
 IDs. For multi-token delimiters, use e.g. `stop_token_sequences=[[2, 3], [5, 6, 7]]`.
 Use a vector or tuple of nonempty vectors or tuples, up to 1,000,000 IDs total.
@@ -171,6 +189,7 @@ function generate(
     top_k=nothing,
     top_p=nothing,
     min_p=nothing,
+    repetition_penalty=1f0,
     stop_token_ids=nothing,
     stop_token_sequences=nothing,
     on_token=nothing,
@@ -191,10 +210,12 @@ function generate(
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
     suppress_until = _generation_minimum(min_new_tokens, max_new_tokens, stops, model.vocab_size)
     patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
+    repetition = _hf_repetition_policy(repetition_penalty, nothing, true)
     prompt_count = length(generated)
     reason = :length
     max_new_tokens == 0 && return _generation_result(generated, st, prompt_count, reason, return_details)
     sampling = _sampling_request(temperature, top_k, top_p, min_p)
+    history = _hf_repetition_history(repetition, generated)
     st_current = st
     host = cpu_device()
 
@@ -206,9 +227,8 @@ function generate(
         logits, st_current = _generation_forward(model, input_tokens, ps, st_current)
 
         last_logits = vec(host(@view(logits[:, end, 1])))
-        next_id = step <= suppress_until ?
-            _generation_masked_token(last_logits, rng, sampling, stops, model.vocab_size) :
-            _sample_token(last_logits, rng, sampling)
+        suppressed = step <= suppress_until ? stops : ()
+        next_id = _generation_token(last_logits, rng, sampling, suppressed, history, model.vocab_size)
 
         push!(generated, next_id)
         reason = _generation_stop_reason!(next_id, stops, patterns, on_token)

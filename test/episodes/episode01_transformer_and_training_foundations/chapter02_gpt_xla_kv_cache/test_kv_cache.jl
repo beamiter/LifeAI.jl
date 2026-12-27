@@ -711,7 +711,11 @@ function _ch02_scripted_model(script; vocab=7, max_seq_len=6)
         calls[] += 1
         step = state.step + 1
         scores = zeros(Float32, base.vocab_size, size(x, 2), size(x, 3))
-        scores[script[step], :, :] .= 1
+        if script[step] isa Integer
+            scores[script[step], :, :] .= 1
+        else
+            scores .= script[step]
+        end
         return scores, (; step)
     end
     fields = map(name -> name === :lm_head ? counting_head : getfield(base, name),
@@ -1222,6 +1226,85 @@ end
     ids, _ = generate(model, ps, st, fill(1, 9); max_new_tokens=6, min_new_tokens=5,
                       stop_token_ids=Set([1]), temperature=0)
     @test ids == [fill(1, 9); fill(2, 5); 1]
+end
+
+@testset "Repetition adjusts distinct prompt and generated IDs before selection" begin
+    # Repeating ID 1 twice in the prompt still reduces its score only once.
+    positive = Float32[8, 6, 5, 1]
+    model, ps, st, calls = _ch02_scripted_model(fill(positive, 5); vocab=4)
+    negative = Float32[-2, -3, -5, -9]
+    neg_model, neg_ps, neg_st, _ = _ch02_scripted_model(fill(negative, 5); vocab=4)
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        for temperature in (0, 0.7)
+            config = (; opts..., max_new_tokens=4, temperature, top_k=1, top_p=0.2, min_p=1,
+                       return_details=true)
+            plain = run(model, ps, st, [1, 1]; config...)
+            @test run(model, ps, st, [1, 1]; config..., repetition_penalty=1) == plain
+            @test first(plain) == [1, 1, 1, 1, 1, 1]
+            rng, reference = Xoshiro(923), Xoshiro(923)
+            calls[] = 0
+            seen = Int[]
+            ids, state, d = run(model, ps, st, [1, 1]; config..., rng, repetition_penalty=2,
+                                on_token=id -> push!(seen, id), stop_token_sequences=[[3, 1]])
+            @test seen == [2, 3, 1] && ids == [1, 1, 2, 3, 1]
+            @test d.stop_reason === :stop_sequence && state.lm_head.step == d.generated_tokens == calls[] == 3
+            temperature > 0 && foreach(_ -> rand(reference, Float32), seen)
+            @test rand(rng, UInt64) == rand(reference, UInt64)
+            # ID 3 would win on step two, but is ineligible until step three.
+            masked, _, detail = run(model, ps, st, [1, 1]; config..., repetition_penalty=2,
+                                    min_new_tokens=2, stop_token_ids=3)
+            @test masked == [1, 1, 2, 1, 3] && detail.stop_reason === :stop_token
+            encouraged, _, _ = run(model, ps, st, [2]; config..., repetition_penalty=1//2)
+            @test encouraged == fill(2, 5)
+            neg, _, _ = run(neg_model, neg_ps, neg_st, [1]; config..., repetition_penalty=2)
+            @test neg == [1, 2, 1, 1, 1]
+        end
+        pieces, seen = String[], Int[]
+        text, _, d = run(model, ps, st, fit_tokenizer("abcd"), "aa"; opts...,
+            max_new_tokens=4, temperature=0, repetition_penalty=2, stop_strings="ca",
+            on_text=s -> push!(pieces, s), on_token=id -> push!(seen, id), return_details=true)
+        @test text == "aab" && join(pieces) == "b" && seen == [2, 3, 1]
+        @test d.stop_reason === :stop_string && d.generated_tokens == 3
+        calls[] = 0
+        fail = _ -> error("invalid penalty reached device transfer")
+        for invalid in (0, -1, true, Inf, NaN, nothing, "1.2", 1e-100, 1e100)
+            @test_throws ArgumentError run(model, ps, st, [1]; opts..., max_new_tokens=1,
+                                           repetition_penalty=invalid, device=fail)
+        end
+        @test_throws ArgumentError run(model, ps, st, [1]; opts..., max_new_tokens=0,
+                                       repetition_penalty=0, device=fail)
+        @test calls[] == 0
+    end
+    # The repeated ID has already fallen outside the active context.
+    result, _ = generate(model, ps, st, [1; fill(4, 7)]; max_new_tokens=1,
+                         repetition_penalty=2, temperature=0)
+    @test last(result) == 2
+end
+
+@testset "Repetition protects aliased logits and respects hard suppression" begin
+    function trial(scores; kwargs...)
+        logits = reshape(scores, :, 1, 1)
+        model = _Ch02WindowModel((x, ps, st) -> (logits, st), length(scores), 4)
+        return first(generate(model, nothing, (nothing, ()), [1]; max_new_tokens=1,
+                              device=identity, repetition_penalty=2, kwargs...))
+    end
+    for T in (Float16, BFloat16, Float32, Float64)
+        scores = T[8, 6, 5]
+        @test trial(scores; temperature=0) == [1, 2]
+        @test trial(scores; temperature=0.8, top_k=1) == [1, 2]
+        @test scores == T[8, 6, 5]
+    end
+    for temperature in (0, 1)
+        cfg = (; temperature, top_k=1, min_new_tokens=1, stop_token_ids=1)
+        @test trial(Float32[-floatmax(Float32), 2, 1]; cfg...) == [1, 2]
+        @test trial(Float32[floatmax(Float32), 2, 1]; cfg..., repetition_penalty=0.5) == [1, 2]
+        @test_throws ArgumentError trial(Float32[NaN, 2, 1]; cfg...)
+        @test_throws ArgumentError trial(Float64[floatmax(Float64), 2, 1]; cfg...)
+        rng, reference = Xoshiro(372), Xoshiro(372)
+        @test_throws ArgumentError trial(Float32[-floatmax(Float32), 2, 1]; temperature, rng)
+        @test rand(rng, UInt64) == rand(reference, UInt64)
+    end
 end
 
 @testset "KV cache validation" begin
