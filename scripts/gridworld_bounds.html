@@ -28,7 +28,7 @@ article+article{--key:var(--green);--bg:#ddf2ec}
 header,.line,.result{justify-content:space-between}
 header h2{color:var(--key)}
 header span,.line{font-variant-numeric:tabular-nums;color:var(--dim);font-size:14px}
-.grid{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));grid-template-rows:repeat(9,minmax(0,1fr));gap:3px;aspect-ratio:1.27;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(var(--side,9),minmax(0,1fr));grid-template-rows:repeat(var(--side,9),minmax(0,1fr));gap:3px;aspect-ratio:1.27;margin:10px 0}
 i{font-style:normal}
 .grid i{display:grid;place-items:center;line-height:1;font-weight:650;border:1px solid var(--line);border-radius:5px;color:var(--key)}
 .grid [data-kind=unknown]{background:#eff3f6;color:#728391;font-weight:400;border:0}
@@ -63,12 +63,28 @@ footer{font-size:13px}
  nav{grid-template-columns:repeat(3,1fr);gap:5px;margin:10px 0}
  .modes{display:contents}.modes button{min-width:0}.modes button:first-child{grid-column:span 2}
  nav button,.step button{font-size:13px;padding:6px 2px}
+ .interior .step{grid-template-columns:repeat(5,1fr)}
  .step{display:grid;grid-template-columns:repeat(4,1fr);padding:7px;gap:6px}
  input{grid-row:1;grid-column:1/-1;width:100%;margin:5px 0}
  .legend,.result,header span,.line,footer{font-size:12px}
  .legend{gap:4px 7px}#summary{font-size:14px}
 }
 @media(max-width:360px){main{padding:10px 6px}.grid{gap:1px}.grid i{font-size:10px}.grid .here{font-size:11px}.line,.result{font-size:11px}.action{font-size:14px}}
+.grid .beyond[data-kind=unknown],.beyond{color:#9a6a33;background:#fbefde}
+.extent{color:var(--key);font-size:13px}
+.interior .grid{aspect-ratio:1.18}
+.interior .grid .here{font-size:min(2vw,18px)}
+@media(min-width:651px) and (max-width:860px){.interior .grid i{font-size:12px}.interior .grid .goal{border-width:1px}}
+@media(max-width:650px){
+ .interior .grid{aspect-ratio:1;gap:1px}
+ .interior .grid i{font-size:10px;border-radius:2px}
+ .interior .grid .here{font-size:11px}
+ .extent{font-size:12px;min-height:3.1em}
+}
+@media(max-width:360px){
+ .interior .grid i,.interior .grid .here{font-size:9px}
+ .interior .grid .trail,.interior .grid .past,.interior .grid .goal{border:0}
+}
 </style>
 </head>
 <body>
@@ -83,14 +99,14 @@ footer{font-size:13px}
 <header><h2></h2><span></span></header>
 <div class="grid"></div>
 <div class="line"><div class="action"></div><span></span></div>
-<div class="detail"></div>
+<div class="detail"></div><div class="extent" hidden></div>
 <div class="result"><b></b><span></span></div>
 </article>
 </template>
 <div class="legend"><span>？未知</span><span><i class="wall"></i>不通</span><span><i class="edge"></i>界外</span><span>● 足迹</span><span>箭头表示下一步</span></div>
 <div class="step">
 <button id="prev">上一步</button><input type="range" aria-label="同步回放进度" min="0" value="0">
-<button id="next">下一步</button><button id="focus">首次分歧</button><button id="end">看结局</button>
+<button id="next">下一步</button><button id="focus">首次分歧</button><button hidden id="fallback">放宽范围</button><button id="end">看结局</button>
 </div>
 <p id="summary" aria-live="polite"></p>
 <footer>按尝试次数和步数同步。一边先停下时保留最后一帧。底部展示整场结果，方格只显示当时的观测和公开信息。两边首轮都权衡步数和未知格数，重试可改选最短路线较多的方向。<span id="source"></span></footer>
@@ -101,7 +117,21 @@ const $=q=>document.querySelector(q);
 const delta={north:[0,-1,'北','↑'],east:[1,0,'东','→'],south:[0,1,'南','↓'],west:[-1,0,'西','←']};
 const stop={succeeded:'到达终点',unreachable:'没有通路',insufficient_budget:'步数不足',exhausted:'用完步数',attempt_limit:'三次用完'};
 const key=f=>f.attempt*100+f.step;
-const panels=['尺寸未知','公开 8 × 8'].map(label=>{
+const comparingInterior='preferred' in rows[0].runs[0];
+const side=comparingInterior?11:9;
+if(comparingInterior){
+    $('main').classList.add('interior');
+    $('main').style.setProperty('--side',side);
+    $('.brand').textContent='LIFEAI / GRIDWORLD 231';
+    $('h1').textContent='看不见边界，先走哪边？';
+    document.title=$('h1').textContent+' · LifeAI';
+    $('main>p').textContent='两边都不知道地图大小。右边优先在确认存在的行列内找路，预算内走不通时再放宽范围。';
+    $('.legend span:nth-child(3)').innerHTML='<i class="beyond"></i>范围外未知格';
+    $('#fallback').hidden=false;
+    $('footer').firstChild.textContent='每次最多 18 步，共三次机会。两边只有局部观测，起点与终点也计入范围。浅黄色格可能存在，走近后才知道。回放按尝试次数和步数同步，先停下的一边保留最后一帧。';
+}
+const labels=comparingInterior?['完整搜索','优先内部路线']:['尺寸未知','公开 8 × 8'];
+const panels=labels.map(label=>{
     const a=$('template').content.firstElementChild.cloneNode(true);
     a.querySelector('h2').textContent=label;
     a.querySelector('.grid').setAttribute('aria-label',label+'的已知地图');
@@ -122,7 +152,7 @@ function load(){
     maps.forEach((b,i)=>b.setAttribute('aria-pressed',scene===i));
     modes.forEach((b,i)=>b.setAttribute('aria-pressed',mode===i));
     const row=rows[scene],pair=row.runs[mode];
-    runs=[pair.hidden,pair.public_size];
+    runs=comparingInterior?[pair.baseline,pair.preferred]:[pair.hidden,pair.public_size];
     times=Array.from(new Set(runs.flatMap(r=>r.frames.map(key)))).sort((a,b)=>a-b);
     const [a,b]=runs;
     focus=times.findIndex(t=>{
@@ -134,9 +164,13 @@ function load(){
         return x.lower_bound!==y.lower_bound;
     });
     $('#focus').disabled=focus<0;
+    const relaxed=b.frames.find(f=>f.interior && f.interior.status!=='ready');
+    $('#fallback').disabled=!relaxed;
+    $('#fallback').textContent=relaxed?'首次放宽':'未放宽';
+    $('#fallback').onclick=()=>draw(times.indexOf(key(relaxed)));
     const diff=b.total-a.total;
-    const outcome=a.status==='succeeded'?(b.status==='succeeded'?'两边均到达终点':'仅尺寸未知时到达'):(b.status==='succeeded'?'仅公开尺寸时到达':'两边均未到达');
-    $('#summary').textContent=outcome+'。公开尺寸后'+(diff===0?'总步数相同':(diff>0?'多走 ':'少走 ')+Math.abs(diff)+' 步')+'。'+(focus<0?'两边的动作和距离下界都相同。':'');
+    const outcome=a.status==='succeeded'?(b.status==='succeeded'?'两边均到达终点':'仅左侧到达终点'):(b.status==='succeeded'?'仅右侧到达终点':'两边均未到达');
+    $('#summary').textContent=outcome+(comparingInterior?'。右侧':'。公开尺寸后')+(diff===0?'总步数相同':(diff>0?'多走 ':'少走 ')+Math.abs(diff)+' 步')+'。'+(focus<0?'两边的动作和距离下界都相同。':'');
     $('#source').textContent='种子 '+row.seed+'，地图 '+row.number+'。';
     $('input').max=times.length-1;
     draw(Math.max(0,focus));
@@ -154,13 +188,19 @@ function paint(panel,run,bounded,t){
     }
     const grid=q('.grid');
     grid.replaceChildren();
-    for(let y=1;y<=9;y++)for(let x=1;x<=9;x++){
+    let width=8,height=8;
+    for(const [k,value] of known)if(value==='open'){
+        const [x,y]=k.split(',').map(Number);
+        width=Math.max(width,x);height=Math.max(height,y);
+    }
+    for(let y=1;y<=side;y++)for(let x=1;x<=side;x++){
         const k=String([x,y]),c=document.createElement('i');
-        c.dataset.kind=bounded&&(x>8||y>8)?'edge':known.get(k)||'unknown';
+        c.dataset.kind=!comparingInterior&&bounded&&(x>8||y>8)?'edge':known.get(k)||'unknown';
         c.title='('+k+')';
         if(c.dataset.kind==='unknown')c.textContent='?';
         if(c.dataset.kind==='edge')c.textContent='×';
         if(visited.has(k)){c.className=visited.get(k)===f.attempt?'trail':'past';c.textContent='●'}
+        if(comparingInterior&&c.dataset.kind==='unknown'&&(x>width||y>height))c.classList.add('beyond');
         if(k==='1,1')c.textContent='起';
         if(k==='8,8'){c.classList.add('goal');c.textContent='终'}
         if(String(f.position)===k){
@@ -180,6 +220,13 @@ function paint(panel,run,bounded,t){
     else if(f.status==='succeeded')detail='本轮用了 '+f.step+' 步';
     else detail='本轮剩余 '+f.remaining_actions+' 步';
     q('.detail').textContent=detail;
+    if(comparingInterior){
+        const extent=q('.extent'),r=f.interior;
+        extent.hidden=false;
+        const note=!r?'当前确认范围':r.status==='ready'?'范围内至少 '+r.lower_bound+' 步':
+            r.status==='unreachable'?'内部无路，已放宽':'内部超预算，已放宽';
+        extent.textContent=width+' × '+height+' · '+note;
+    }
     q('.result b').textContent=stop[run.status];
     q('.result span').textContent='共 '+run.frames.at(-1).attempt+' 次 · '+run.total+' 步';
 }

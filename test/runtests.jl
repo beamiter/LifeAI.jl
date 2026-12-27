@@ -524,6 +524,14 @@ end
             "test_gridworld_bounds.jl",
         ))
     end
+
+    @testset "Chapter 231 — Prefer routes inside the observed extent" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter231_gridworld_interior",
+            "test_gridworld_interior.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

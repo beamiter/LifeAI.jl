@@ -14,10 +14,10 @@ function sample(seed, number)
                          max_actions=18, walls)
 end
 
-function describe(spec, policy, cap; known_size=nothing, details=false)
+function describe(spec, policy, cap; known_size=nothing, details=false, prefer_interior=false)
     strategy = policy === :switch ? :tradeoff : policy
     retry_strategy = policy === :switch ? :detour : policy
-    r = run_gridworld_retries(spec; strategy, retry_strategy, scout_steps=cap, known_size)
+    r = run_gridworld_retries(spec; strategy, retry_strategy, scout_steps=cap, known_size, prefer_interior)
     initial = observe_agent_environment(GridWorldEnvironment(spec))
     frames = NamedTuple[]
     for (attempt, a) in enumerate(r.attempts)
@@ -27,8 +27,9 @@ function describe(spec, policy, cap; known_size=nothing, details=false)
             legal = obs.terminal ? nothing : String.(JSON3.read(obs.rendered).legal_actions)
             direction = isnothing(f.action) ? nothing : f.action.value
             scores = details ? (; choices=get(f, :choices, nothing), chosen=get(f, :chosen, nothing)) : (;)
+            region = prefer_interior ? (; interior=get(f, :interior, nothing)) : (;)
             push!(frames, (; attempt, step=i-1, f.position, f.remaining_actions, f.lower_bound,
-                            f.status, direction, f.method, scout=get(f, :scout, nothing), legal, scores...))
+                            f.status, direction, f.method, scout=get(f, :scout, nothing), legal, scores..., region...))
         end
     end
     total = count(f -> !isnothing(f.direction), frames)

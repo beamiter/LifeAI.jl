@@ -17,6 +17,11 @@ function evaluate()
     end
 end
 
+function render(io, rows)
+    template = read(joinpath(@__DIR__, "gridworld_bounds.html"), String)
+    return print(io, replace(template, "__BOUNDS_DATA__" => replace(JSON3.write(rows), "<" => "\\u003c")))
+end
+
 function main(args; io=stdout)
     usage = "julia --project=. scripts/compare_gridworld_bounds.jl [--json | --html]"
     args in (["-h"], ["--help"]) && return println(io, usage)
@@ -25,8 +30,7 @@ function main(args; io=stdout)
     if args == ["--json"]
         return println(io, JSON3.write(rows))
     elseif args == ["--html"]
-        template = read(joinpath(@__DIR__, "gridworld_bounds.html"), String)
-        return print(io, replace(template, "__BOUNDS_DATA__" => replace(JSON3.write(rows), "<" => "\\u003c")))
+        return render(io, rows)
     end
     for row in rows, pair in row.runs
         a, b = pair.hidden, pair.public_size

@@ -42,15 +42,15 @@ function _gridworld_seeded_explorer(initial, spec_sha256, views, known_size)
     return explorer
 end
 
-function _gridworld_guided_decision(explorer, prior, strategy, unknown_cost)
-    strategy === :tradeoff && return _gridworld_tradeoff_decision(explorer, prior, unknown_cost)
-    strategy === :detour && return _gridworld_detour_decision(explorer, prior)
+function _gridworld_guided_decision(explorer, prior, strategy, unknown_cost, prefer_interior)
+    strategy in (:tradeoff, :detour) &&
+        return _gridworld_route_decision(explorer, prior, strategy, unknown_cost, prefer_interior)
     strategy === :lookahead && return plan_gridworld_lookahead(explorer)
     return _gridworld_exploration_decision(explorer, prior)
 end
 
 function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing, scout_steps=0,
-                                   known_size=nothing)
+                                   known_size=nothing, prefer_interior=false)
     env = GridWorldEnvironment(spec)
     # One key per move, including tasks longer than the default cache limit.
     policy = ActionSafetyPolicy(; max_idempotency_entries=spec.max_actions)
@@ -74,7 +74,7 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing
         unknown_cost = isnothing(guidance) ? nothing : guidance.unknown_cost
         initial_budget = explorer.remaining
         while true
-            decision = _gridworld_guided_decision(explorer, prior, strategy, unknown_cost)
+            decision = _gridworld_guided_decision(explorer, prior, strategy, unknown_cost, prefer_interior)
             if scout_steps > 0 && decision.status === :insufficient_budget
                 decision = _gridworld_scout_decision(explorer, decision, first(path),
                                                        initial_budget, scout_steps)
@@ -108,7 +108,7 @@ end
 
 """
     run_gridworld_guided_exploration(spec, context; store, source_specs, strategy=:frontier,
-                                    unknown_cost=nothing, known_size=nothing)
+                                    unknown_cost=nothing, known_size=nothing, prefer_interior=false)
 
 Explore a fresh static GridWorld with local observations from verified prior
 tasks on the same grid. Supply the same journal and original task mapping as
@@ -120,6 +120,9 @@ consults unseen exits, writes memory or operates a caller-owned environment.
 If the dimensions are public, pass `known_size=(width, height)` to clip
 optimistic search to this rectangle. Dimensions must match the task.
 With the default `nothing`, the policy receives no upper bounds.
+For `:detour` and `:tradeoff`, set `prefer_interior=true` to favor routes
+within the dimensions already established by the observations and goal.
+See [`plan_gridworld_detour`](@ref) for the fallback and frame fields.
 
 Use `strategy=:tradeoff` to compare steps against unknown cells with
 [`plan_gridworld_tradeoff`](@ref). Only this strategy accepts a nonnegative
@@ -149,9 +152,12 @@ function run_gridworld_guided_exploration(
     strategy::Symbol=:frontier,
     unknown_cost=nothing,
     known_size=nothing,
+    prefer_interior::Bool=false,
 )
     strategy in (:frontier, :lookahead, :detour, :tradeoff) ||
         throw(ArgumentError("strategy must be :frontier, :lookahead, :detour or :tradeoff"))
+    prefer_interior && !(strategy in (:detour, :tradeoff)) &&
+        throw(ArgumentError("prefer_interior requires :detour or :tradeoff"))
     unknown_cost = _gridworld_unknown_cost(strategy, unknown_cost)
     known_size = _gridworld_public_size(known_size, spec)
     views = NamedTuple[]
@@ -169,7 +175,7 @@ function run_gridworld_guided_exploration(
         end
     end
     frames = NamedTuple[]
-    run = _run_gridworld_navigation(spec, nothing, true; known_size,
+    run = _run_gridworld_navigation(spec, nothing, true; known_size, prefer_interior,
         guidance=(; views, lookup, frames, strategy, unknown_cost))
     return (; run..., context.store_sha256, context_sha256=context.rendered_sha256,
             sources, views, frames)

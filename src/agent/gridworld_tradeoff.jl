@@ -83,7 +83,7 @@ function _gridworld_tradeoffs(explorer, bounds, max_expansions)
 end
 
 """
-    plan_gridworld_tradeoff(explorer::GridWorldExplorer; unknown_cost=1)
+    plan_gridworld_tradeoff(explorer::GridWorldExplorer; unknown_cost=1, prefer_interior=false)
 
 Compare optimistic routes within the remaining action budget. Each entry
 of `options` spends strictly more steps to cross strictly fewer unknown
@@ -97,28 +97,35 @@ The cost must be a nonnegative integer. Only physical steps count against
 the budget. `lower_bound` is the optimistic distance, not the score.
 Only a ready plan issues an action. Replan after each observation.
 
+With `prefer_interior=true`, apply the same preference as
+[`plan_gridworld_detour`](@ref) before optimizing the score. In that case
+`options` and `chosen` describe the selected search. Its shortest route
+may be longer than the full-map `lower_bound`. Each search has its own
+expansion limit.
+
 Over 65,536 cells or 262,144 label expansions, discard partial results and
 use [`plan_gridworld_detour`](@ref) (which can itself use the frontier policy).
 On fallback, `method` identifies the policy and `options` and `chosen` are
 `nothing`.
 """
-function plan_gridworld_tradeoff(explorer::GridWorldExplorer; unknown_cost=1)
+function plan_gridworld_tradeoff(explorer::GridWorldExplorer; unknown_cost=1,
+                                 prefer_interior::Bool=false)
     cost = _gridworld_unknown_cost(:tradeoff, unknown_cost)
-    return _gridworld_tradeoff_decision(explorer, nothing, cost)
+    return _gridworld_route_decision(explorer, nothing, :tradeoff, cost, prefer_interior)
 end
 
-function _gridworld_tradeoff_decision(explorer, prior, unknown_cost; max_expansions=262_144)
+function _gridworld_tradeoff_decision(explorer, prior, unknown_cost;
+                                      max_expansions=262_144, bounds=_gridworld_detour_bounds(explorer))
     obs = explorer.observation
     options = _GridWorldOption[]
     lower_bound = obs.success ? 0 : nothing
     status = obs.success ? :succeeded : :exhausted
     chosen = action = nothing
     if !obs.terminal
-        bounds = _gridworld_detour_bounds(explorer)
         result = _gridworld_detour_fits(bounds) ?
             _gridworld_tradeoffs(explorer, bounds, max_expansions) : nothing
         if isnothing(result)
-            plan = _gridworld_detour_decision(explorer, prior)
+            plan = _gridworld_detour_decision(explorer, prior, bounds)
             return (; plan..., unknown_cost, options=nothing, chosen=nothing)
         end
         (; options, lower_bound) = result

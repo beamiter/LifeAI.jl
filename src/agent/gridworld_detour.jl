@@ -60,7 +60,7 @@ function _gridworld_detour_distances(explorer, bounds, stop=explorer.position)
 end
 
 """
-    plan_gridworld_detour(explorer::GridWorldExplorer)
+    plan_gridworld_detour(explorer::GridWorldExplorer; prefer_interior=false)
 
 Plan one move around observed walls. Unknown cells are provisionally open.
 `lower_bound` is the shortest distance on this optimistic map. For each
@@ -69,6 +69,15 @@ routes (saturated at `typemax(Int)`) and the fewest unknown cells on any
 of them. Prefer more routes, then fewer unknowns, then north, east, south,
 west. Counts are not independent alternatives or success probabilities.
 
+Set `prefer_interior=true` to prefer an affordable route inside the first
+`width` columns and `height` rows known to exist from open cells and the goal.
+An unseen exit may lie outside this rectangle. If the restricted search
+fails, keep the original move. With hidden dimensions a ready detour
+reports `interior` with the inferred `extent`, restricted `status` and
+`lower_bound`, and the `original_direction` before this preference.
+`choices` describes the selected search. The top-level `lower_bound`
+always describes the full search. Public dimensions disable the preference.
+
 Only `:ready` issues an action, always through an observed open exit. Replan
 after each move. An optimistic route can disappear with new observations.
 If the rectangle around the observations and goal, including a one-cell
@@ -76,11 +85,11 @@ margin clipped to any public dimensions, exceeds 65,536 cells, use the
 frontier policy for that decision
 (`method=:frontier`, `choices=nothing`) instead of searching the rectangle.
 """
-plan_gridworld_detour(explorer::GridWorldExplorer) = _gridworld_detour_decision(explorer, nothing)
+plan_gridworld_detour(explorer::GridWorldExplorer; prefer_interior::Bool=false) =
+    _gridworld_route_decision(explorer, nothing, :detour, nothing, prefer_interior)
 
-function _gridworld_detour_decision(explorer, prior)
+function _gridworld_detour_decision(explorer, prior, bounds=_gridworld_detour_bounds(explorer))
     obs = explorer.observation
-    bounds = _gridworld_detour_bounds(explorer)
     if !_gridworld_detour_fits(bounds)
         plan = _gridworld_exploration_decision(explorer, prior)
         return (; plan..., method=:frontier, choices=nothing)

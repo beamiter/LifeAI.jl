@@ -14,7 +14,7 @@ end
 """
     run_gridworld_retries(spec::GridWorldSpec; max_attempts=3, strategy=:frontier,
                           retry_strategy=strategy, unknown_cost=nothing, scout_steps=0,
-                          known_size=nothing)
+                          known_size=nothing, prefer_interior=false)
 
 Explore the same deterministic GridWorld from its original start at most
 `max_attempts` times, including the first try. Each attempt has a fresh
@@ -28,6 +28,10 @@ and no live environment is reset.
 If the dimensions are public, supply `known_size=(width, height)` matching
 the specification. It applies to every attempt, scout and restart plan.
 By default the policy receives no upper bounds.
+With `prefer_interior=true`, attempts using `:tradeoff` or `:detour`
+prefer routes within the dimensions confirmed so far. This also applies
+to the restart plan. See [`plan_gridworld_detour`](@ref) for frame fields.
+Scout decisions and proofs of failure always use the full search.
 
 Set `retry_strategy` to use a different policy from attempt two onward.
 It also determines `restart_plan`, even when the attempt limit is reached.
@@ -64,11 +68,14 @@ function run_gridworld_retries(
     spec::GridWorldSpec; max_attempts=3, strategy::Symbol=:frontier,
     retry_strategy::Symbol=strategy, unknown_cost=nothing, scout_steps=0,
     known_size=nothing,
+    prefer_interior::Bool=false,
 )
     strategy in (:frontier, :detour, :tradeoff) ||
         throw(ArgumentError("strategy must be :frontier, :detour or :tradeoff"))
     retry_strategy in (:frontier, :detour, :tradeoff) ||
         throw(ArgumentError("retry_strategy must be :frontier, :detour or :tradeoff"))
+    prefer_interior && strategy === retry_strategy === :frontier &&
+        throw(ArgumentError("prefer_interior requires :detour or :tradeoff"))
     cost_policy = retry_strategy === :tradeoff ? :tradeoff : strategy
     unknown_cost = _gridworld_unknown_cost(cost_policy, unknown_cost)
     allowance = _strict_host_int(scout_steps, "scout_steps")
@@ -89,7 +96,8 @@ function run_gridworld_retries(
         current = attempt == 1 ? strategy : retry_strategy
         guidance = (; views, lookup, frames, strategy=current, unknown_cost)
         available = attempt < limit ? allowance : 0
-        run = _run_gridworld_navigation(spec, nothing, true; guidance, known_size, scout_steps=available)
+        run = _run_gridworld_navigation(spec, nothing, true; guidance, known_size,
+                                        prefer_interior, scout_steps=available)
         verified_outcomes = Base.checked_add(verified_outcomes, run.verified_outcomes)
         prior_views = length(views)
         push!(attempts, (; run..., frames, prior_views))
@@ -103,7 +111,8 @@ function run_gridworld_retries(
         # Distinguish the remaining budget *here* from the full budget
         # at the start. A failed step can rule out all further attempts.
         explorer = _gridworld_seeded_explorer(initial, spec.sha256, views, known_size)
-        restart_plan = _gridworld_guided_decision(explorer, lookup, retry_strategy, unknown_cost)
+        restart_plan = _gridworld_guided_decision(explorer, lookup, retry_strategy, unknown_cost,
+                                                    prefer_interior)
         if restart_plan.status !== :ready
             status = restart_plan.status
             break
