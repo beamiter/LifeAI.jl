@@ -1,5 +1,6 @@
 using JSON3
 import SHA
+using LinearAlgebra: dot
 
 """
 Versioned, append-only long-term memory for the minimal agent loop.
@@ -1120,8 +1121,69 @@ function _qwen3_semantic_hits(index::AgentMemoryIndex, order, scores)
     return hits
 end
 
+# One private selection workspace per retrieval call, reused across query
+# columns and text batches. Only the final winners need metadata snapshots.
+struct _AgentMemoryMMR
+    index::AgentMemoryIndex
+    top_k::Int
+    weight::Float64
+    overlap::Vector{Float32}
+    selected::Vector{Int}
+end
+
+function _agent_memory_selector(index, top_k, min_score, mmr_lambda, mmr_candidates)
+    if isnothing(mmr_lambda)
+        isnothing(mmr_candidates) || throw(ArgumentError("mmr_candidates requires mmr_lambda"))
+        return index, top_k
+    end
+    mmr_lambda isa Real && !(mmr_lambda isa Bool) && isfinite(mmr_lambda) &&
+        0 <= mmr_lambda <= 1 || throw(ArgumentError(
+            "mmr_lambda must be a finite real number in [0, 1]",
+        ))
+    k = _qwen3_semantic_limits(index.semantic, top_k, min_score)
+    n = length(index.records)
+    pool = isnothing(mmr_candidates) ? min(4k, n) :
+        _strict_host_int(mmr_candidates, "mmr_candidates")
+    k <= pool <= n || throw(ArgumentError("mmr_candidates must be in $k:$n"))
+    weight = Float64(mmr_lambda)
+    if weight == 1 || k == 1
+        return index, k
+    end
+    return _AgentMemoryMMR(index, k, weight, Float32[], Int[]), pool
+end
+
+function _qwen3_semantic_hits(mmr::_AgentMemoryMMR, order, scores)
+    n = length(order)
+    n <= 1 && return _qwen3_semantic_hits(mmr.index, order, scores)
+    embeddings = getfield(mmr.index.semantic, :embeddings)
+    selected = resize!(mmr.selected, min(mmr.top_k, n))
+    overlap = fill!(resize!(mmr.overlap, n), -Inf32)
+    selected[1] = order[1]
+    slot = 1
+    for rank in 2:length(selected)
+        # Positive infinity marks already selected entries. Negative
+        # similarities remain meaningful, especially at lambda zero.
+        overlap[slot] = Inf32
+        latest = view(embeddings, :, selected[rank - 1])
+        best = -Inf
+        for i in eachindex(order)
+            overlap[i] == Inf32 && continue
+            position = order[i]
+            similarity = dot(view(embeddings, :, position), latest)
+            overlap[i] = max(overlap[i], similarity)
+            merit = mmr.weight * scores[position] - (1 - mmr.weight) * overlap[i]
+            if merit > best
+                best, slot = merit, i
+            end
+        end
+        selected[rank] = order[slot]
+    end
+    return _qwen3_semantic_hits(mmr.index, selected, scores)
+end
+
 """
-    retrieve_agent_memory(index, query_embedding; top_k=5, min_score=nothing, metadata_filter=nothing)
+    retrieve_agent_memory(index, query_embedding; top_k=5, min_score=nothing,
+                          metadata_filter=nothing, mmr_lambda=nothing, mmr_candidates=nothing)
     retrieve_agent_memory(index, query_embeddings::AbstractMatrix; kwargs...)
 
 Return ranked hits for one vector or a list of hit vectors, one per query
@@ -1136,6 +1198,16 @@ empty value. An empty filter includes all records. `top_k` is checked against
 the full index, and fewer matches yield a shorter list with contiguous ranks.
 Sparse matches share a list of journal positions across queries. Scoring keeps
 the full matrix product so filtering cannot alter Float32 rounding at a cutoff.
+
+Set `mmr_lambda` to a number in `[0, 1]` for maximal marginal relevance (MMR).
+From the filtered cosine ranking take up to `mmr_candidates` entries (default
+`min(4 * top_k, index_size)`, selectable from `top_k` to the index size).
+Keep the most relevant entry first. At each subsequent rank maximize
+`λ * score - (1 - λ) * max_similarity`, using the highest cosine similarity to
+any selected entry. Ties prefer the original ranking. The returned `score` is
+still the original query cosine, and `rank` is the selection order. The default
+and `mmr_lambda=1` use plain cosine ranking. A smaller weight favors diversity,
+so combine with `min_score` to exclude irrelevant entries.
 """
 function retrieve_agent_memory(
     index::AgentMemoryIndex,
@@ -1143,9 +1215,12 @@ function retrieve_agent_memory(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    mmr_lambda=nothing,
+    mmr_candidates=nothing,
 )
     return only(retrieve_agent_memory(
         index, reshape(query_embedding, :, 1); top_k, min_score, metadata_filter,
+        mmr_lambda, mmr_candidates,
     ))
 end
 
@@ -1155,18 +1230,23 @@ function retrieve_agent_memory(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    mmr_lambda=nothing,
+    mmr_candidates=nothing,
 )
     eligible = _agent_memory_eligible(index, metadata_filter)
-    return _qwen3_retrieve_matrix(index.semantic, query_embeddings; top_k, min_score, eligible, index)
+    selector, pool = _agent_memory_selector(index, top_k, min_score, mmr_lambda, mmr_candidates)
+    return _qwen3_retrieve_matrix(index.semantic, query_embeddings;
+                                  top_k=pool, min_score, eligible, index=selector)
 end
 
 """
-    search_agent_memory(bundle, index, query; instruction, top_k=5, min_score=nothing, metadata_filter=nothing, max_length)
+    search_agent_memory(bundle, index, query; instruction, top_k=5, min_score=nothing,
+                        metadata_filter=nothing, mmr_lambda=nothing, mmr_candidates=nothing, max_length)
     search_agent_memory(bundle, index, queries; batch_size=nothing, kwargs...)
 
 Search by text. A vector of strings returns one ranked hit list per query,
 in input order. `batch_size` bounds the number of query embeddings held at
-once. `min_score` and `metadata_filter` follow [`retrieve_agent_memory`](@ref).
+once. Filtering and optional MMR follow [`retrieve_agent_memory`](@ref).
 If the filter matches no records, native Qwen3 bundles still validate the
 request and tokenize the queries but skip the model forward.
 """
@@ -1178,10 +1258,13 @@ function search_agent_memory(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    mmr_lambda=nothing,
+    mmr_candidates=nothing,
     max_length::Integer=bundle.model.max_seq_len,
 )
     return only(search_agent_memory(
         bundle, index, [query]; instruction, top_k, min_score, metadata_filter, max_length,
+        mmr_lambda, mmr_candidates,
     ))
 end
 
@@ -1193,12 +1276,15 @@ function search_agent_memory(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    mmr_lambda=nothing,
+    mmr_candidates=nothing,
     max_length::Integer=bundle.model.max_seq_len,
     batch_size=nothing,
 )
     eligible = _agent_memory_eligible(index, metadata_filter)
-    search = _qwen3_semantic_workspace(index.semantic, top_k, min_score, eligible)
-    return _qwen3_search_batches(bundle, index, search, queries; instruction, max_length, batch_size)
+    selector, pool = _agent_memory_selector(index, top_k, min_score, mmr_lambda, mmr_candidates)
+    search = _qwen3_semantic_workspace(index.semantic, pool, min_score, eligible)
+    return _qwen3_search_batches(bundle, selector, search, queries; instruction, max_length, batch_size)
 end
 
 """Frozen retrieval evidence and the exact system text injected into a request."""
@@ -1450,7 +1536,8 @@ end
 
 """
     retrieve_agent_memory_context(index, query, query_embedding; top_k=5, min_score=nothing,
-                                  metadata_filter=nothing, max_context_bytes=nothing,
+                                  metadata_filter=nothing, mmr_lambda=nothing,
+                                  mmr_candidates=nothing, max_context_bytes=nothing,
                                   max_context_tokens=nothing, tokenizer=nothing)
 
 Build a context from the qualifying hits. An optional nonnegative integer
@@ -1462,7 +1549,8 @@ the warning, tags, JSON punctuation and escaping. To cap tokens, supply both
 Both limits can be used together. Neither counts the surrounding prompt or
 chat template. Zero for either limit disables context.
 
-Consider the filtered `top_k` hits in rank order. Skip each record that does
+Consider the filtered `top_k` hits in rank order, after any optional MMR
+selection by [`retrieve_agent_memory`](@ref). Skip each record that does
 not fit and continue with the next, keeping whole records and renumbering the
 retained ranks from one. Return `nothing` when no record qualifies or fits.
 For general tokenizers, each candidate that fits the byte limit needs one
@@ -1475,12 +1563,15 @@ function retrieve_agent_memory_context(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    mmr_lambda=nothing,
+    mmr_candidates=nothing,
     max_context_bytes=nothing,
     max_context_tokens=nothing,
     tokenizer=nothing,
 )
     limits = _agent_memory_context_limits(max_context_bytes, max_context_tokens, tokenizer)
-    hits = retrieve_agent_memory(index, query_embedding; top_k, min_score, metadata_filter)
+    hits = retrieve_agent_memory(index, query_embedding;
+                                 top_k, min_score, metadata_filter, mmr_lambda, mmr_candidates)
     return _retrieved_agent_memory_context(index, query, hits, limits)
 end
 
@@ -1547,7 +1638,8 @@ end
 
 """
     search_agent_memory_context(bundle, index, query; top_k=5, min_score=nothing,
-                                metadata_filter=nothing, max_context_bytes=nothing,
+                                metadata_filter=nothing, mmr_lambda=nothing,
+                                mmr_candidates=nothing, max_context_bytes=nothing,
                                 max_context_tokens=nothing, tokenizer=nothing, kwargs...)
 
 Embed the query and build a context. The optional byte and token budgets use
@@ -1564,6 +1656,8 @@ function search_agent_memory_context(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    mmr_lambda=nothing,
+    mmr_candidates=nothing,
     max_context_bytes=nothing,
     max_context_tokens=nothing,
     tokenizer=nothing,
@@ -1578,6 +1672,8 @@ function search_agent_memory_context(
         top_k,
         min_score,
         metadata_filter,
+        mmr_lambda,
+        mmr_candidates,
         max_length,
     )
     return _retrieved_agent_memory_context(index, query, hits, limits)

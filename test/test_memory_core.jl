@@ -519,6 +519,76 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "MMR diversifies filtered memory without changing cosine evidence" begin
+        mktempdir() do directory
+            store = load_agent_memory_store(joinpath(directory, "memory.jsonl"); create=true)
+            for (i, text) in enumerate(("north "^80, "duplicate", "east", "west", "side", "opposite"))
+                append_agent_memory!(store, text; id="m$i",
+                                     metadata=(; source=i <= 4 ? "notes" : "other"))
+            end
+            embeddings = Float32[1 1 4 4 0 -1; 0 0 3 -3 1 0]
+            index = LifeAI.build_agent_memory_index(store, embeddings)
+            query = Float32[1, 0]
+            retrieve(; kwargs...) = LifeAI.retrieve_agent_memory(index, query; top_k=3, kwargs...)
+            ids(hits) = [hit.id for hit in hits]
+            signature(hits) = [(h.rank, h.id, h.sequence, h.text, reinterpret(UInt32, h.score), h.metadata)
+                               for h in hits]
+            raw = retrieve(; top_k=6)
+            @test ids(retrieve()) == ["m1", "m2", "m3"]
+            @test signature(retrieve(; mmr_lambda=1)) == signature(retrieve())
+            @test ids(retrieve(; mmr_lambda=0)) == ["m1", "m6", "m5"]
+            @test ids(retrieve(; top_k=1, mmr_lambda=0)) == ["m1"]
+            @test ids(retrieve(; mmr_lambda=0, mmr_candidates=big(3))) == ["m1", "m3", "m2"]
+            @test ids(retrieve(; mmr_lambda=0.5, mmr_candidates=4)) == ["m1", "m2", "m3"]
+            options = (; mmr_lambda=1//4, metadata_filter=(; source="notes"))
+            diverse = retrieve(; options...)
+            @test ids(diverse) == ["m1", "m3", "m4"]
+            @test [h.rank for h in diverse] == [1, 2, 3]
+            @test [h.score for h in diverse] == [h.score for h in raw[[1, 3, 4]]]
+            cutoff = raw[3].score
+            @test signature(retrieve(; mmr_lambda=0.25, min_score=cutoff)) == signature(diverse)
+            @test ids(retrieve(; options..., min_score=nextfloat(Float64(cutoff)))) == ["m1", "m2"]
+            @test isempty(retrieve(; mmr_lambda=0, metadata_filter=(; source="absent")))
+
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            for invalid in ((; mmr_candidates=3), (; mmr_lambda=true), (; mmr_lambda=NaN),
+                            (; mmr_lambda=Inf), (; mmr_lambda="0.5"), (; mmr_lambda=missing),
+                            (; mmr_lambda=-eps()), (; mmr_lambda=nextfloat(1.0)),
+                            ((; mmr_lambda=1, mmr_candidates=value)
+                             for value in (2, 7, 3.0, true, big(typemax(Int)) + 1))...)
+                @test_throws ArgumentError retrieve(; invalid...)
+                @test_throws ArgumentError LifeAI.search_agent_memory(
+                    fixture, index, "alpha"; top_k=3, max_length=32, invalid...,
+                )
+            end
+            @test isempty(fixture.batches)
+            vectors = Float32[1 0 1; 0 1 0]
+            groups = LifeAI.retrieve_agent_memory(index, vectors; top_k=3, min_score=0.5, options...)
+            searched = LifeAI.search_agent_memory(fixture, index, ["alpha", "beta", "alpha"];
+                top_k=3, min_score=0.5, options..., max_length=32, batch_size=2)
+            @test length.(fixture.batches) == [2, 1]
+            @test signature.(groups) == signature.(searched)
+            @test ids.(groups) == [ids(diverse), ["m3"], ids(diverse)]
+            groups[1][1].metadata["source"] = "edited"
+            @test groups[3][1].metadata["source"] == index.records[1].metadata["source"] == "notes"
+
+            # Rerank first, then apply both budgets to those three results.
+            # The longest hit is skipped and the other two retain their scores.
+            expected = LifeAI.render_agent_memory_context(diverse[2:3])
+            tokenizer = LifeAI.fit_byte_bpe(["},", "},"]; vocab_size=260)
+            budget = (; top_k=3, options..., tokenizer, max_context_bytes=ncodeunits(expected),
+                       max_context_tokens=length(LifeAI.encode(tokenizer, expected)))
+            vector = LifeAI.retrieve_agent_memory_context(index, "alpha", query; budget...)
+            text = LifeAI.search_agent_memory_context(fixture, index, "alpha"; max_length=32, budget...)
+            @test text.rendered == vector.rendered == expected
+            @test signature(vector.hits) == signature(text.hits)
+            @test [h.rank for h in vector.hits] == [1, 2]
+            @test [h.score for h in vector.hits] == [cutoff, cutoff]
+            @test LifeAI.validate_agent_memory_context(vector; store) === vector
+            @test LifeAI.validate_agent_memory_context(text; store) === text
+        end
+    end
+
     @testset "filtered memory matches a full scan for large and small top_k" begin
         # Many tied scores straddle the cutoff in both ranking algorithms.
         n = 256
