@@ -9,6 +9,23 @@ report(scores...) = (; ranking=:sum,
 # Test the decision at the proposed limit directly, without inverting a beta CDF.
 cdf(n, m, p) = sum(i -> binomial(n, i) * p^i * (1 - p)^(n - i), 0:m)
 
+@testset "Count-only audits reuse scratch across small multiple-choice questions" begin
+    fit = LifeAI.fit_continuation_margin(report(-2, 0), 2)
+    answer = report(-8, -8, -8, 0)
+    audit = LifeAI.audit_continuation_margin(fit, fill(answer, 12), fill(4, 12))
+    policy = LifeAI.fit_continuation_triage(audit, report(-8, -1.2, -8, 0), 2; coverage=0.5)
+    reports = repeat([answer, report(-8, -1, -8, 0), report(0, 0, 0, 0)], 4096)
+    # All visible predictions miss. The endpoint bound of one isolates
+    # per-row processing from numerical work on the binomial quantile.
+    targets = fill(nothing, length(reports))
+    margin = LifeAI.audit_continuation_margin(fit, reports, targets)
+    hints = LifeAI.audit_continuation_shortlists(policy, reports, targets)
+    @test margin.answered == margin.errors == hints.shortlisted == hints.misses == 4096
+    answer_bytes = @allocated LifeAI.audit_continuation_margin(fit, reports, targets)
+    hint_bytes = @allocated LifeAI.audit_continuation_shortlists(policy, reports, targets)
+    @test max(answer_bytes, hint_bytes) < 16 * length(reports)
+end
+
 @testset "Only displayed shortlists count towards the binomial audit" begin
     fit = LifeAI.fit_continuation_margin(report(-2, 0), 2)
     margin = LifeAI.audit_continuation_margin(fit, fill(report(-3, 0), 12), fill(2, 12))

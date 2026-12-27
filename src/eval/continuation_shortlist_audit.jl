@@ -25,12 +25,14 @@ struct ContinuationShortlistAudit <: _ContinuationTriageRule
         0 < c < 1 || throw(ArgumentError("confidence must be in (0, 1)"))
         n = _continuation_evaluation_length(reports, targets)
         # Validate all labels but retain only counts from the display rule.
+        buffers = _triage_buffers()
         shortlisted = misses = 0
         for i in 0:(n - 1)
-            r = _triage_result(policy, reports[begin + i], targets[begin + i])
-            if r.action === :shortlist
+            choice, _, hit = _triage_result!(
+                buffers, policy, reports[begin + i], targets[begin + i])
+            if choice.action === :shortlist
                 shortlisted += 1
-                misses += !r.hit
+                misses += !hit
             end
         end
         rate = iszero(shortlisted) ? nothing : misses / shortlisted
@@ -78,10 +80,11 @@ end
 
 _triage_ranking(audit::ContinuationShortlistAudit) = _triage_ranking(audit.policy)
 
-function _triage_row(audit::ContinuationShortlistAudit, report)
-    choice, row = _triage_row(audit.policy, report)
+function _triage_row!(buffers, audit::ContinuationShortlistAudit, report)
+    choice, row = _triage_row!(buffers, audit.policy, report)
     if !audit.passed && choice.action === :shortlist
-        return (; action=:review, reason=:shortlist_rejected, indices=Int[]), row
+        empty!(buffers.selected)
+        return (; action=:review, reason=:shortlist_rejected), row
     end
     return choice, row
 end

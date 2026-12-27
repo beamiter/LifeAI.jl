@@ -20,20 +20,22 @@ struct ContinuationTriage <: _ContinuationTriageRule
         n = _continuation_evaluation_length(reports, targets)
         # Route before looking at the answer. Coverage assumes exchangeability
         # within the fixed decision rule's abstentions.
+        buffers = _continuation_margin_buffers()
         rejected = Int[]
         for i in 0:(n - 1)
             report = reports[begin + i]
-            row = _continuation_margin_row(report, audit.fit.ranking)
+            row = _continuation_margin_row!(buffers, report, audit.fit.ranking)
             if _continuation_margin_choice(audit, row).reason === :accepted
                 _continuation_margin_target(report, row, targets[begin + i])
             else
-                push!(rejected, i)
+                push!(rejected, i + 1)
             end
         end
         calibration = if isempty(rejected)
             nothing
         else
-            subset(xs) = [xs[begin + i] for i in rejected]
+            subset(xs) = xs isa Vector ? view(xs, rejected) :
+                [xs[begin + (i - 1)] for i in rejected]
             fit_continuation_set(subset(reports), subset(targets); coverage=c, temperature=t)
         end
         return new(audit, n, length(rejected), c, t, calibration)
@@ -68,31 +70,36 @@ function fit_continuation_triage(audit, reports, targets; coverage=0.9, temperat
     return ContinuationTriage(audit, reports, targets, coverage, temperature)
 end
 
-function _triage_choice(policy, scores, row)
-    decision = _continuation_margin_choice(policy.audit, row)
-    if decision.reason === :accepted
-        return (; action=:answer, decision.reason, indices=[decision.best_index])
-    end
-    # Reuse the checked, deduplicated scores. Never expose scores, a
-    # singleton or the leading option as a side effect of an abstention.
-    calibration = policy.calibration
-    if !isnothing(calibration) && isfinite(calibration.threshold) && length(row.indices) > 2
-        logs = scores.scores
-        _normalize_continuations!(similar(logs), logs, logs, scores.winner, policy.temperature)
-        keep = .-logs .<= calibration.threshold
-        if 2 <= count(keep) < length(row.indices)
-            return (; action=:shortlist, decision.reason, indices=row.indices[keep])
-        end
-    end
-    return (; action=:review, decision.reason, indices=Int[])
-end
+# A decision borrows the selected indices until the next row. Public calls
+# return fresh vectors. Count-only audits never have to copy these indices.
+_triage_buffers() = (; _continuation_margin_buffers()..., probabilities=Float64[], selected=Int[])
 
 _triage_ranking(policy::ContinuationTriage) = policy.audit.fit.ranking
 
-function _triage_row(policy::ContinuationTriage, report)
-    scores = _continuation_scores(report)
-    row = _continuation_margin_from_scores(scores, _triage_ranking(policy))
-    return _triage_choice(policy, scores, row), row
+function _triage_row!(buffers, policy::ContinuationTriage, report)
+    (; indices, scores, probabilities, selected) = buffers
+    empty!(selected)
+    d = _continuation_scores!(indices, scores, report)
+    row = _continuation_margin_from_scores(d, _triage_ranking(policy))
+    decision = _continuation_margin_choice(policy.audit, row)
+    if decision.reason === :accepted
+        push!(selected, row.winner)
+        return (; action=:answer, decision.reason), row
+    end
+    # Never expose scores or a singleton as a side effect of abstention.
+    calibration = policy.calibration
+    if !isnothing(calibration) && isfinite(calibration.threshold) && length(indices) > 2
+        resize!(probabilities, length(scores))
+        _normalize_continuations!(probabilities, scores, scores, d.winner, policy.temperature)
+        for i in eachindex(scores)
+            -scores[i] <= calibration.threshold && push!(selected, indices[i])
+        end
+        if 2 <= length(selected) < length(indices)
+            return (; action=:shortlist, decision.reason), row
+        end
+        empty!(selected)
+    end
+    return (; action=:review, decision.reason), row
 end
 
 """
@@ -115,7 +122,11 @@ list. Unlike top-two decisions, prediction sets need all candidate scores.
 A nonempty batch returns a vector of independent decisions in input order.
 """
 function apply_continuation_triage(policy::_ContinuationTriageRule, report)
-    decide(r) = first(_triage_row(policy, r))
+    buffers = _triage_buffers()
+    function decide(r)
+        choice, _ = _triage_row!(buffers, policy, r)
+        return (; choice..., indices=copy(buffers.selected))
+    end
     if report isa Union{AbstractVector,Tuple}
         n = _sampling_length(report, "reports")
         return [decide(report[begin + i]) for i in 0:(n - 1)]
@@ -129,12 +140,23 @@ function apply_continuation_triage(policy::_ContinuationTriageRule,
     return apply_continuation_triage(policy, reports)
 end
 
-function _triage_result(policy, report, target)
-    choice, row = _triage_row(policy, report)
+function _triage_result!(buffers, policy, report, target)
+    choice, row = _triage_row!(buffers, policy, report)
     target_index = _continuation_margin_target(report, row, target)
-    hit = choice.action === :review ? nothing : target_index in choice.indices
-    return (; choice..., target_index, hit)
+    hit = choice.action === :review ? nothing : target_index in buffers.selected
+    return choice, target_index, hit
 end
+
+_triage_report(choice, indices, target_index, hit) =
+    (; choice.action, choice.reason, indices, target_index, hit)
+
+# As in margin evaluation, retain the concrete row types in a mixed batch.
+# Here a missing hit denotes review, independently of the target's presence.
+const _ContinuationTriageResult{T,H} = @NamedTuple{action::Symbol, reason::Symbol, indices::Vector{Int},
+    target_index::T, hit::H}
+const _ContinuationTriageResults = Vector{Union{
+    _ContinuationTriageResult{Int,Bool}, _ContinuationTriageResult{Nothing,Bool},
+    _ContinuationTriageResult{Int,Nothing}, _ContinuationTriageResult{Nothing,Nothing}}}
 
 """
     evaluate_continuation_triage(policy, reports, targets)
@@ -158,8 +180,12 @@ function evaluate_continuation_triage(policy::_ContinuationTriageRule, reports, 
         reports, targets = (reports,), (targets,)
     end
     n = _continuation_evaluation_length(reports, targets)
-    results = map(0:(n - 1)) do i
-        _triage_result(policy, reports[begin + i], targets[begin + i])
+    buffers = _triage_buffers()
+    results = _ContinuationTriageResults(undef, n)
+    for i in 0:(n - 1)
+        choice, target_index, hit = _triage_result!(
+            buffers, policy, reports[begin + i], targets[begin + i])
+        results[i + 1] = _triage_report(choice, copy(buffers.selected), target_index, hit)
     end
     answered = correct = shortlisted = shortlist_hits = total_size = 0
     for r in results

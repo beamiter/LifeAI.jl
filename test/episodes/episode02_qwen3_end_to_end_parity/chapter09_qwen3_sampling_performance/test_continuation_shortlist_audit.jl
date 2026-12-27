@@ -67,6 +67,37 @@ end
           evaluate_continuation_triage(policy, held, (1, 4, 2))
 end
 
+@testset "Variable candidate counts and independent result vectors" begin
+    (; policy, answer, hint, review) = fixture()
+    wide = report(0, -9, -9, 0, -9, -9, -9, -9, 0)
+    dup = merge(wide, (; results=[wide.results; wide.results[4]]))
+    binary = report(0, 0)
+    data = [dup, binary, answer, hint, review, dup]
+    targets = [10, 1, nothing, nothing, 3, 9]
+    rows = evaluate_continuation_triage(policy, data, targets).results
+    @test [r.indices for r in rows] == [[1, 4, 9], Int[], [4], [2, 4], Int[], [1, 4, 9]]
+    @test [r.hit for r in rows] == [true, nothing, false, false, nothing, true]
+    @test rows[1].target_index == 4
+    empty!(rows[1].indices)
+    push!(rows[2].indices, 1)
+    @test rows[6].indices == [1, 4, 9] && isempty(rows[5].indices)
+
+    # The same target may be absent on an answer but must exist when
+    # calibrating a declined question, including on non-one-based views.
+    reports = view(data, Base.IdentityUnitRange(3:4))
+    labels = view([1, nothing, 2], Base.IdentityUnitRange(2:3))
+    fit = fit_continuation_triage(policy.audit, reports, labels; coverage=0.5)
+    @test fit.calibration == fit_continuation_triage(policy.audit, hint, 2; coverage=0.5).calibration
+    @test_throws ArgumentError fit_continuation_triage(policy.audit, reports, [4, nothing])
+
+    veto = audit_continuation_shortlists(policy, data, targets)
+    @test !veto.passed && veto.shortlisted == 3 && veto.misses == 1
+    held = evaluate_continuation_triage(veto, data, targets)
+    @test held.answered == held.errors == 1 && held.reviewed == 5
+    @test [r.indices for r in held.results] == [Int[], Int[], [4], Int[], Int[], Int[]]
+    @test_throws ArgumentError evaluate_continuation_triage(veto, [answer, hint], [4, 5])
+end
+
 @testset "Duplicate targets and validation of all sample rows" begin
     (; policy, answer, hint, review) = fixture()
     dup = merge(hint, (; results=[hint.results; hint.results[2]]))

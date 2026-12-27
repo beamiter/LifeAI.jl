@@ -23,12 +23,14 @@ struct ContinuationMarginAudit
         n = _continuation_evaluation_length(reports, targets)
         # The audit only needs counts. Validate every question, including
         # abstentions, without retaining predictions or labels.
+        buffers = _continuation_margin_buffers()
         answered = errors = 0
         for i in 0:(n - 1)
-            row = _continuation_margin_result(fit, reports[begin + i], targets[begin + i])
-            if row.reason === :accepted
+            decision, _, correct = _continuation_margin_result!(
+                buffers, fit, reports[begin + i], targets[begin + i])
+            if decision.reason === :accepted
                 answered += 1
-                errors += !row.correct
+                errors += !correct
             end
         end
         risk = iszero(answered) ? nothing : errors / answered

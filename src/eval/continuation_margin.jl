@@ -1,7 +1,11 @@
 # The winner is selected before any temperature scaling. Duplicate token
 # sequences cannot become the runner-up or change a margin.
-_continuation_margin_row(report, ranking) =
-    _continuation_margin_from_scores(_continuation_scores(report), ranking)
+_continuation_margin_buffers() = (; indices=Int[], scores=Float64[])
+
+function _continuation_margin_row!(buffers, report, ranking)
+    d = _continuation_scores!(buffers.indices, buffers.scores, report)
+    return _continuation_margin_from_scores(d, ranking)
+end
 
 function _continuation_margin_from_scores(d, ranking)
     isnothing(ranking) || d.ranking === ranking ||
@@ -68,9 +72,10 @@ struct ContinuationMarginCalibration
         n = _continuation_evaluation_length(reports, targets)
         rows = sizehint!(Tuple{Float64,Bool}[], n)
         ranking = nothing
+        buffers = _continuation_margin_buffers()
         for i in 0:(n - 1)
             report = reports[begin + i]
-            row = _continuation_margin_row(report, ranking)
+            row = _continuation_margin_row!(buffers, report, ranking)
             ranking = row.ranking
             target = _continuation_margin_target(report, row, targets[begin + i])
             iszero(row.margin) || push!(rows, (row.margin, row.winner == target))
@@ -117,8 +122,8 @@ _checked_margin(::ContinuationMarginCalibration, decision) = decision
 function _continuation_margin_choice(policy, row)
     fit = _margin_calibration(policy)
     reason = _hf_margin_reason(row.margin, fit.min_margin)
-    best_index = reason === :accepted ? row.winner : nothing
-    return _checked_margin(policy, (; best_index, row.margin, reason))
+    reason === :accepted || return (; best_index=nothing, row.margin, reason)
+    return _checked_margin(policy, (; best_index=row.winner, row.margin, reason))
 end
 
 """
@@ -140,7 +145,8 @@ per input, in order. A batch of prompts shares the candidate list.
 """
 function apply_continuation_margin(policy, report)
     fit = _margin_calibration(policy)
-    decide(r) = _continuation_margin_choice(policy, _continuation_margin_row(r, fit.ranking))
+    buffers = _continuation_margin_buffers()
+    decide(r) = _continuation_margin_choice(policy, _continuation_margin_row!(buffers, r, fit.ranking))
     if report isa Union{AbstractVector,Tuple}
         n = _sampling_length(report, "reports")
         return [decide(report[begin + i]) for i in 0:(n - 1)]
@@ -167,13 +173,24 @@ function apply_continuation_margin(policy, prompts::Union{AbstractVector,Tuple},
     end
 end
 
-function _continuation_margin_result(policy, report, target)
-    row = _continuation_margin_row(report, _margin_calibration(policy).ranking)
+function _continuation_margin_result!(buffers, policy, report, target)
+    row = _continuation_margin_row!(buffers, report, _margin_calibration(policy).ranking)
     target_index = _continuation_margin_target(report, row, target)
     decision = _continuation_margin_choice(policy, row)
     correct = decision.reason === :accepted && decision.best_index == target_index
-    return (; decision..., target_index, correct)
+    return decision, target_index, correct
 end
+
+_continuation_margin_report(d, target_index, correct) =
+    (; d.best_index, d.margin, d.reason, target_index, correct)
+
+# Abstentions and absent targets are independent. Preserve each concrete
+# row type without widening a mixed batch to abstract NamedTuples.
+const _ContinuationMarginResult{I,T} = @NamedTuple{best_index::I, margin::Float64, reason::Symbol,
+    target_index::T, correct::Bool}
+const _ContinuationMarginResults = Vector{Union{
+    _ContinuationMarginResult{Int,Int}, _ContinuationMarginResult{Nothing,Int},
+    _ContinuationMarginResult{Int,Nothing}, _ContinuationMarginResult{Nothing,Nothing}}}
 
 """
     evaluate_continuation_margin(fit, reports, targets)
@@ -194,8 +211,12 @@ function evaluate_continuation_margin(policy, reports, targets)
         reports, targets = (reports,), (targets,)
     end
     n = _continuation_evaluation_length(reports, targets)
-    results = map(0:(n - 1)) do i
-        _continuation_margin_result(policy, reports[begin + i], targets[begin + i])
+    buffers = _continuation_margin_buffers()
+    results = _ContinuationMarginResults(undef, n)
+    for i in 0:(n - 1)
+        d, target_index, correct = _continuation_margin_result!(
+            buffers, policy, reports[begin + i], targets[begin + i])
+        results[i + 1] = _continuation_margin_report(d, target_index, correct)
     end
     answered = count(r -> r.reason === :accepted, results)
     stats = _continuation_margin_stats(n, answered, count(r -> r.correct, results))
