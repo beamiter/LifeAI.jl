@@ -182,6 +182,10 @@ end
     @test subjects[1].correct == 1
     @test subjects[2].subject == "logic"
     @test subjects[2].accuracy == 1.0
+    @test subjects[1].accuracy === 1 / 3
+    @test subject_report(reverse([results; result("e", "", false)])) == subjects
+    @test isempty(subject_report([result("e", "", true)]))
+    @test isempty(subject_report(EvalItemResult[]))
 
     @test_throws ArgumentError accuracy_report(EvalItemResult[])
 end

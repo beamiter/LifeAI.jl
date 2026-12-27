@@ -359,27 +359,33 @@ function paired_comparison(
     baseline::AbstractVector{EvalItemResult},
     variant::AbstractVector{EvalItemResult},
 )
-    by_id = Dict(result.id => result for result in baseline)
+    by_id = Dict(result.id => result.correct for result in baseline)
     length(by_id) == length(baseline) || throw(ArgumentError("baseline ids are not unique"))
-    paired = [(by_id[result.id], result) for result in variant if haskey(by_id, result.id)]
-    length(paired) == length(variant) || throw(ArgumentError(
-        "variant contains ids missing from the baseline",
-    ))
-    isempty(paired) && throw(ArgumentError("no paired items"))
-
-    both = count(pair -> first(pair).correct && last(pair).correct, paired)
-    neither = count(pair -> !first(pair).correct && !last(pair).correct, paired)
-    lost = count(pair -> first(pair).correct && !last(pair).correct, paired)
-    gained = count(pair -> !first(pair).correct && last(pair).correct, paired)
+    paired = length(variant)
+    paired > 0 || throw(ArgumentError("no paired items"))
+    both = neither = lost = gained = 0
+    for result in variant
+        correct = get(by_id, result.id, nothing)
+        correct === nothing && throw(ArgumentError(
+            "variant contains ids missing from the baseline",
+        ))
+        if correct
+            both += result.correct
+            lost += !result.correct
+        else
+            gained += result.correct
+            neither += !result.correct
+        end
+    end
     return (;
-        paired=length(paired),
+        paired,
         both,
         neither,
         baseline_only=lost,
         variant_only=gained,
         baseline_correct=both + lost,
         variant_correct=both + gained,
-        difference=(gained - lost) / length(paired),
+        difference=(gained - lost) / paired,
         p_value=mcnemar_exact(lost, gained),
     )
 end
@@ -393,24 +399,53 @@ is `Binomial(n, 0.5)`. Returns `1.0` when nothing changed.
 """
 function mcnemar_exact(lost::Integer, gained::Integer)
     lost >= 0 && gained >= 0 || throw(ArgumentError("counts must be non-negative"))
-    total = lost + gained
-    total == 0 && return 1.0
     extreme = min(lost, gained)
-    # Sum the binomial tail without a Distributions dependency; `total` is small here.
-    tail = sum(binomial(big(total), big(k)) for k in 0:extreme)
-    probability = 2 * Float64(tail / big(2)^total)
-    return min(1.0, probability)
+    max(lost, gained) - extreme <= 1 && return 1.0
+    total = Base.checked_add(Int(lost), Int(gained))
+    # For n <= 57 even the product before division fits in Int64 (n * 2^n).
+    unit = total <= 57 ? Int64(1) : big(1)
+    return _mcnemar_probability(total, Int(extreme), unit)
+end
+
+function _mcnemar_probability(n, extreme, unit)
+    # Either sum the lower tail directly or subtract the much shorter interval
+    # between the cutoff and the centre. For even n split the central mass evenly.
+    half = n ÷ 2
+    central = half - extreme < extreme + 1
+    start, stop = central ? (half, extreme + 1) : (extreme, 0)
+    term = binomial(unit * n, start)
+    mass = central && iseven(n) ? div(term, 2) : term
+    for k in start:-1:(stop + 1)
+        term = div(term * k, n - k + 1)
+        mass += term
+    end
+    # Double before rounding. Halving a subnormal p-value first can lose it.
+    denominator = unit << (n - 1)
+    tail = central ? denominator - mass : mass
+    return Float64(tail / denominator)
+end
+
+mutable struct _SubjectCounts
+    total::Int
+    correct::Int
 end
 
 """Per-subject breakdown, ordered by subject name."""
 function subject_report(results::AbstractVector{EvalItemResult})
-    subjects = sort(unique(result.subject for result in results))
+    counts = Dict{String,_SubjectCounts}()
+    for result in results
+        isempty(result.subject) && continue
+        group = get!(counts, result.subject) do
+            _SubjectCounts(0, 0)
+        end
+        group.total += 1
+        group.correct += result.correct
+    end
     return [
         begin
-            selected = filter(result -> result.subject == subject, results)
-            report = accuracy_report(selected)
-            (; subject, report.total, report.correct, report.accuracy)
+            (; total, correct) = counts[subject]
+            (; subject, total, correct, accuracy=correct / total)
         end
-        for subject in subjects if !isempty(subject)
+        for subject in sort!(collect(keys(counts)))
     ]
 end

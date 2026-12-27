@@ -86,6 +86,18 @@ end
     for lost in 0:6, gained in 0:6
         @test 0 < mcnemar_exact(lost, gained) <= 1
     end
+    # Exercise direct and complementary tails, including both sides of the
+    # fixed-width cutoff and the central coefficient for even totals.
+    for n in (56, 57, 58, 59, 200, 201), k in (0, n ÷ 4, n ÷ 4 + 1, n ÷ 2 - 2)
+        mass = sum(binomial(big(n), j) for j in 0:k)
+        expected = Float64(mass / big(2)^(n - 1))
+        @test mcnemar_exact(k, n - k) === expected
+        @test mcnemar_exact(big(n - k), k) === expected
+    end
+    @test mcnemar_exact(Int8(60), Int8(80)) === mcnemar_exact(60, 80)
+    @test mcnemar_exact(UInt8(100), UInt8(160)) === mcnemar_exact(100, 160)
+    @test mcnemar_exact(0, 1075) === nextfloat(0.0)
+    @test mcnemar_exact(1076, 0) === 0.0
     @test_throws ArgumentError mcnemar_exact(-1, 2)
 end
 
@@ -115,6 +127,11 @@ end
     @test improved.difference == 0.5
     @test improved.p_value ≈ 0.5
 
+    @test paired_comparison(baseline, reverse(variant)) === comparison
+    subset = paired_comparison(baseline, view(variant, [4, 2]))
+    @test subset.paired == 2 && subset.neither == subset.baseline_only == 1
+    @test subset.difference == -0.5
+    @test_throws ArgumentError paired_comparison(baseline, EvalItemResult[])
     @test_throws ArgumentError paired_comparison(baseline, [make("zz", true)])
     @test_throws ArgumentError paired_comparison(
         [make("a", true), make("a", false)], [make("a", true)])
