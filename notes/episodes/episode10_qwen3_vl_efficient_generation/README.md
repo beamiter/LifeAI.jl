@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录 Chapter 46–149、151–152、157–170、190–218
+> 收录 Chapter 46–149、151–152、157–170、190–219
 
 ## 本卷主题
 
@@ -167,6 +167,7 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 147. [Chapter 216 — 候选提示会漏掉正确答案吗](chapter216_qwen3_shortlist_audit.md)（展示后的遗漏率、独立审核与五组 MMLU 对照）
 148. [Chapter 217 — 审核候选提示要准备多少道题](chapter217_qwen3_shortlist_planning.md)（审核样本量、收齐概率与展示率假设）
 149. [Chapter 218 — 用先导样本估计展示率下界](chapter218_qwen3_shortlist_pilot.md)（独立先导计数、保守预算与离线报告）
+150. [Chapter 219 — 题数固定时，最多能遗漏几次](chapter219_qwen3_shortlist_budget.md)（可收齐的候选份数、遗漏次数与先导对照）
 
 ## 预期能力变化
 

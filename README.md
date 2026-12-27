@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 219 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter219_qwen3_shortlist_budget.md)支持按固定题数反推候选份数和最多允许的遗漏次数。运行 `julia --project=. scripts/plan_shortlist_audit.jl --questions 200,263,264 --pilot 13/40 --html > budget.html` 即可生成离线对照报告。
+
+[CPU 生成与检索](notes/cpu_generation_memory.md)减少了 GPT 滑窗生成的词表投影开销。`generate_cached` 可选 `cache=:static`，按请求长度预分配 KV 缓存。语义检索逐批排序，候选覆盖率曲线复用各档统计缓冲区。
+
 [第 218 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter218_qwen3_shortlist_pilot.md)用独立先导样本估算候选展示率。40 道题中 13 道会给出提示，观测展示率为 32.5%，95% 单侧下界为 20.41%。按 1 次遗漏规划，按下界准备 264 道新题，直接用观测值则需 164 道。[离线命令](scripts/plan_shortlist_audit.jl)新增 `--pilot 13/40`，可导出中文 HTML、JSON 和 CSV。
 
 [CPU 采样、检索和评估](notes/cpu_generation_memory.md)支持在同一次生成中复用采样缓冲区，按来源和任务筛选记忆，再做排名。候选评估复用分数缓冲区，并修正极小 Brier 分数的舍入问题。

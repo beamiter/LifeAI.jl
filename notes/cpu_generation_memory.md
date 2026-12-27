@@ -2,6 +2,55 @@
 
 第一、二轮使用同一台 Sapphire Rapids 云主机，第三轮使用 Zen 4 云主机。前三轮均使用 Julia 1.12.6，默认优化级别，OpenBLAS 单线程。前三轮的两版使用相同的[基准脚本](../benchmarks/cpu_generation_memory.jl)、固定输入和仓库小型分词器。测量时分别加载两版相关源码，先预热，再取 9 次调用的中位数，日志加载取 5 次。表中单位为每次调用 Julia 累计分配的字节，不表示峰值内存或显存。共享主机的计时波动较大，表格只比较分配量。
 
+## 第五轮，按请求分配的生成与检索缓冲区，以 `628665a` 为基线
+
+使用 Zen 4 云主机、Julia 1.12.6 和单线程 OpenBLAS。每个工作负载先预热，再取 9 次调用的中位数。表内为每次调用的累计分配量。共享 CPU 的时间会波动，结果不代表真实权重或 GPU 性能。
+
+| 工作负载 | 对照 (B) | 优化后 (B) | 减少 |
+|---|---:|---:|---:|
+| GPT 滑窗生成 8 个词元，全位置投影对比末位投影 | 77,437,368 | 25,583,736 | 66.96% |
+| GPT 缓存生成 64 个词元，动态缓存对比静态缓存 | 23,185,008 | 18,700,352 | 19.34% |
+| 智能体检索 1,024 条向量 | 4,793,488 | 603,536 | 87.41% |
+| 智能体分批检索 1,024 条文本，重放向量 | 9,127,216 | 761,648 | 91.66% |
+| 200 道 MMLU 题，100 档覆盖目标 | 2,063,528 | 53,928 | 97.39% |
+| 同一批题，500 档覆盖目标 | 2,181,880 | 108,280 | 95.04% |
+
+### GPT 滑窗与缓存生成
+
+[生成基准](../benchmarks/gpt_generation.jl)使用随机初始化的两层 GPT，隐藏维度 64，词表 16,384，窗口 512，提示词长 96，贪心解码。对比在同一进程内交替执行，包含完整请求的分配，并核对生成的词元和层状态。
+
+`generate` 仍会计算窗口中每个位置的 Transformer 隐状态。标准 GPT 输出层只对最后一个位置做归一化和词表投影。训练、直接调用模型和使用自定义末层的生成仍保留完整前向。第一个对照通过三参数模型包装器执行原来的全位置投影。改变矩阵乘法形状可能引起微小舍入差异，在接近并列的分数上可能影响选词。
+
+`generate_cached` 默认使用动态缓存。若已知输出长度上限，可设置 `cache=:static`。生成最后一个词元后无需再把它传回模型，所以本例只要 96 + 64 − 1 = 159 个缓存位置。提示词与需要送回模型的词元必须能装入模型窗口。生成长度为零时不分配缓存。
+
+```julia
+ids, state = generate_cached(model, ps, st, prompt_tokens;
+    cache=:static, max_new_tokens=64, temperature=0)
+```
+
+### 逐批检索与候选覆盖率
+
+[检索基准](../benchmarks/memory_query_batches.jl)使用 64 条记录和 1,024 维 Float32 向量。元数据过滤保留其中 8 条，每次取首名。32 条查询重复 32 次，文本路径每批重放相同的 32 列查询向量，以排除模型前向开销。两版返回的文档 ID 和分数摘要一致。新的查询路径在每批嵌入完成后立即排序，后续查询复用一列归一化缓冲区和一行文档分数。
+
+原生 Qwen3 文本检索在没有记录符合 `metadata_filter` 时保留分词、参数和形状检查，跳过模型前向。第三方 `embed_texts` 方法保留自己的输入与输出校验。
+
+[曲线基准](../benchmarks/continuation_curve.jl)使用仓库中已冻结的分数，把 200 道题分成 5 组轮换。表中比较两版的 `combined`，采用 `-O0`。每批题复用归一化缓冲区。计算覆盖曲线时，只累计各组的命中数和保留选项数，省去每一档的逐题报告与直方图。所有 15 个输出字段与对照一致。需要逐组明细时仍可调用 `evaluate_continuation_splits`。
+
+### 复现第五轮
+
+在已安装锁定依赖的仓库根目录运行。生成脚本在当前版本内切换两个计算路径。检索和曲线脚本分别加载两版源码，比较输出中的 `median_bytes` 或 `combined.bytes`。
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+baseline=$(mktemp -d)
+git archive 628665a | tar -x -C "$baseline"
+julia --startup-file=no --project=. -Cnative,-avx512bf16,-avx512fp16 benchmarks/gpt_generation.jl
+for project in "$baseline" .; do
+  julia --startup-file=no --project="$project" -Cnative,-avx512bf16,-avx512fp16 benchmarks/memory_query_batches.jl
+  julia --startup-file=no --project="$project" -Cnative,-avx512bf16,-avx512fp16 -O0 benchmarks/continuation_curve.jl
+done
+```
+
 ## 第四轮，采样、候选评估和任务记忆，以 `b6148dd` 为基线
 
 本轮在 Zen 4 云主机上使用 Julia 1.12.6 和单线程 OpenBLAS。两版使用同样的输入，分别加载相关源码，预热后比较每次调用累计分配的字节数。基准不包含模型前向，不能用来推算端到端推理速度。
