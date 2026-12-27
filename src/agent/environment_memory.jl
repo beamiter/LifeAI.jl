@@ -99,9 +99,17 @@ function _validate_environment_memory_spec(spec::GridWorldSpec)
     return spec
 end
 
+# JSON3's Dict{String,Any} decoder can round integers through Float64.
+# The object decoder preserves the original Int64 coordinates and budgets.
+function _environment_memory_object(text)
+    row = JSON3.read(text)
+    row isa JSON3.Object || throw(ArgumentError("expected a GridWorld JSON object"))
+    return row
+end
+
 function _environment_memory_gridworld_row(observation::AgentEnvironmentObservation)
     row = try
-        JSON3.read(observation.rendered, Dict{String,Any})
+        _environment_memory_object(observation.rendered)
     catch error
         throw(ArgumentError(
             "invalid GridWorld observation JSON: " * sprint(showerror, error),
@@ -120,7 +128,7 @@ function _environment_memory_gridworld_row(observation::AgentEnvironmentObservat
         "success",
         "state_sha256",
     ))
-    Set(keys(row)) == expected || throw(ArgumentError(
+    Set(String(k) for k in keys(row)) == expected || throw(ArgumentError(
         "GridWorld observation fields do not match environment schema version 1",
     ))
     return row
@@ -140,7 +148,7 @@ end
 
 function _environment_memory_coordinate(value, label::AbstractString)
     value isa AbstractDict || throw(ArgumentError("$label must be an object"))
-    Set(keys(value)) == Set(("x", "y")) || throw(ArgumentError(
+    Set(String(k) for k in keys(value)) == Set(("x", "y")) || throw(ArgumentError(
         "$label must contain exactly x and y",
     ))
     return (
@@ -676,7 +684,7 @@ function validate_agent_environment_memory_record(record::AgentMemoryRecord)
     end
 
     row = try
-        JSON3.read(record.text, Dict{String,Any})
+        _environment_memory_object(record.text)
     catch error
         throw(ArgumentError(
             "invalid environment memory event JSON: " * sprint(showerror, error),
@@ -694,7 +702,7 @@ function validate_agent_environment_memory_record(record::AgentMemoryRecord)
         "success",
         "summary",
     ))
-    Set(keys(row)) == expected_fields || throw(ArgumentError(
+    Set(String(k) for k in keys(row)) == expected_fields || throw(ArgumentError(
         "environment event text fields do not match schema version 1",
     ))
     get(row, "event_schema_version", nothing) == AGENT_ENVIRONMENT_MEMORY_EVENT_VERSION ||
@@ -772,7 +780,7 @@ function _verified_gridworld_replay(record, spec)
     record.metadata["spec_sha256"] == spec.sha256 || throw(ArgumentError(
         "environment memory spec digest does not match the active GridWorld spec",
     ))
-    row = JSON3.read(record.text, Dict{String,Any})
+    row = _environment_memory_object(record.text)
     start = _environment_memory_coordinate(row["start"], "environment event start")
     goal = _environment_memory_coordinate(row["goal"], "environment event goal")
     start == spec.start || throw(ArgumentError(
