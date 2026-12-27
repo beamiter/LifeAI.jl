@@ -4,6 +4,12 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-27 公开地图尺寸、分组检索和按预算评估
+
+[第 230 章](episodes/episode08_environment_action_loop/chapter230_gridworld_bounds.md)让探索器、历史观测辅助探索与重试支持显式传入 `known_size`。默认不提供尺寸。上章 6,000 张图中，切换重试策略后失去的 10 个成功案例有 6 个在公开尺寸后恢复。另取 6,000 张新图，始终权衡时成功数从 3,803 增至 3,806，累计动作从 88,892 降至 81,432，也有 16 张图用的动作更多。
+
+[CPU 记录](cpu_generation_memory.md)补充采样分配、每组保留一条记忆的分组排名，以及对已记录的任务按多档动作预算评分。第 42 章检索记忆组的 8 条轨迹中，前 4 步完成 4 条，前 8 步完成 7 条。改变预算后重新规划可能产生不同的轨迹。
+
 ## 2026-12-27 为重试探路、复用筛选和多档检索评估
 
 [第 229 章](episodes/episode08_environment_action_loop/chapter229_gridworld_scout.md)在 `run_gridworld_retries` 中加入可选的 `scout_steps` 与 `retry_strategy`。探路只用当前剩余步数，默认关闭。6,000 张新图上，绕行策略开启探路后总尝试从 8,168 降到 8,114，成功数从 3,746 增至 3,747。另一批 6,000 张图单独比较重试切换，首轮权衡、重试绕行比始终权衡少走 922 步，也少完成 6 张。两种设置都保留原默认值。

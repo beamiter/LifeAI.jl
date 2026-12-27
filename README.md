@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 230 章](notes/episodes/episode08_environment_action_loop/chapter230_gridworld_bounds.md)比较 GridWorld 在地图尺寸未知和公开时的决策。任务公开尺寸时可传入 `known_size=(宽, 高)`，默认仍只用局部观测。12,000 张图上，始终使用步数权衡策略时，公开尺寸后多完成 10 张，总动作减少 8.25%。运行 `julia --project=. scripts/compare_gridworld_bounds.jl --html > bounds.html` 可同步回放两边的首次分歧。
+
+[CPU 生成、记忆与评估](notes/cpu_generation_memory.md)减少了采样和每组取一条记忆时的分配。用 `gridworld_task_report(tasks, rows; action_budgets=(4,8,16))` 可按多档预算统计已记录的成功率和动作成本。
+
 [第 229 章](notes/episodes/episode08_environment_action_loop/chapter229_gridworld_scout.md)让 GridWorld 在本轮已无法到达时，用剩余步数为下次尝试探路。6,000 张新图上，绕行策略开启探路后少尝试 54 次，多完成 1 张。运行 `julia --project=. scripts/compare_gridworld_scout.jl --html > scout.html` 可查看额外探路的收益和代价。重试还可单独指定 `retry_strategy`，默认延续首轮策略。
 
 [生成、记忆与评估](notes/cpu_generation_memory.md)支持复用过滤后的抽样候选、用 `AgentMemoryFilter` 保存固定筛选结果，以及一次计算多个深度的召回率和平均倒数排名。
