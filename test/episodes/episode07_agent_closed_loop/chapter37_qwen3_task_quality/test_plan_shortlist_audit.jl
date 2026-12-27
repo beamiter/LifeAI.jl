@@ -115,4 +115,31 @@ end
         @test_throws ArgumentError output(invalid)
     end
 end
+
+@testset "Fixed budgets, pilot comparison and CLI validation" begin
+    args = ["--pilot", "13/40", "--questions", "264,164,263"]
+    rows = JSON3.read(output([args; "--json"]))
+    @test [p.questions for p in rows] == [264, 164, 263]
+    @test [p.shortlists for p in rows] == [46, 27, 45]
+    @test [p.miss_budget for p in rows] == [1, nothing, 0]
+    @test [p.observed_miss_budget for p in rows] == [3, 1, 3]
+    @test rows[2].status == "insufficient" && rows[2].zero_miss_upper > 0.1
+    @test plan(["--questions", "164"]).miss_budget == 1
+    @test occursin("Questions 264, shortlists 46", output(args))
+    csv = split(chomp(output([args; "--csv"])), '\n')
+    @test length(csv) == 4 && endswith(first(csv), "observed_shortlists,observed_miss_budget")
+    @test endswith(csv[2], ",76,3") && occursin(",,,0.105", csv[3])
+    html = output([args; "--html"])
+    @test all(x -> occursin(x, html), ("零遗漏也不足", "46 份", "按观测值 3 次", "9.9024%"))
+    @test !occursin(r"<script\b|\son\w+\s*=|javascript:|@import\b|(?:href|src)\s*=|url\("i, html)
+    @test occursin("无法确保收齐", output(["--questions", "1", "--pilot", "0/5", "--html"]))
+    @test occursin("无法证明零遗漏", output(["--questions", "164", "--max-miss", "0", "--html"]))
+    for bad in ("", "0", "-1", "1.5", "1,,2", ",1", "1,", "2,2", "x", "2,1000000001")
+        @test_throws ArgumentError output(["--questions", bad])
+    end
+    for flag in ("--questions", "--max-count", "--misses")
+        @test_throws ArgumentError output([args; flag; "1"])
+    end
+    @test_throws ArgumentError output(["--questions"])
+end
 end

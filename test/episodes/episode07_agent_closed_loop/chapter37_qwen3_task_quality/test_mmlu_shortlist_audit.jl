@@ -1,7 +1,7 @@
 module Chapter37MMLUShortlistAudit
 using Test
 using JSON3
-using LifeAI: MMLU_LETTERS, plan_continuation_shortlist_audit
+using LifeAI: MMLU_LETTERS, plan_continuation_shortlist_audit, continuation_shortlist_budget
 
 include(joinpath(@__DIR__, "..", "..", "..", "..", "scripts", "mmlu_shortlist_audit.jl"))
 
@@ -56,6 +56,9 @@ end
     @test plan_continuation_shortlist_audit(1, a) ==
         plan_continuation_shortlist_audit(1, 13, 40; max_miss=0.2, confidence=0.9)
     @test plan_continuation_shortlist_audit(1, a; max_miss=0.1, confidence=0.95).questions == 264
+    @test continuation_shortlist_budget(264, a) ==
+        continuation_shortlist_budget(264, 13, 40; max_miss=0.2, confidence=0.9)
+    @test continuation_shortlist_budget(264, a; max_miss=0.1, confidence=0.95).miss_budget == 1
 end
 
 @testset "Every group serves once as the final holdout" begin

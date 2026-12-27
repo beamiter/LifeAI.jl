@@ -98,3 +98,15 @@ function plan_continuation_shortlist_audit(misses, pilot::ContinuationShortlistA
     return plan_continuation_shortlist_audit(misses, pilot.shortlisted, pilot.count;
                                               max_miss, confidence, kwargs...)
 end
+
+"""
+    continuation_shortlist_budget(questions, pilot::ContinuationShortlistAudit; kwargs...)
+
+Budget a fresh sample using the previous audit's pre-veto display counts.
+The audit confidence and miss limit default to the previous settings.
+"""
+function continuation_shortlist_budget(questions, pilot::ContinuationShortlistAudit;
+        max_miss=pilot.max_miss, confidence=pilot.confidence, kwargs...)
+    return continuation_shortlist_budget(questions, pilot.shortlisted, pilot.count;
+                                         max_miss, confidence, kwargs...)
+end

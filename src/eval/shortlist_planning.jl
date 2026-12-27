@@ -26,6 +26,18 @@ function _planning_count(x, name, lower)
     return Int(x)
 end
 
+function _shortlist_parameters(max_miss, confidence, shortlist_rate, assurance)
+    limit = _continuation_float(max_miss, "max_miss")
+    0 <= limit <= 1 || throw(ArgumentError("max_miss must be in [0, 1]"))
+    c = _continuation_float(confidence, "confidence")
+    0 < c < 1 || throw(ArgumentError("confidence must be in (0, 1)"))
+    rate = _continuation_float(shortlist_rate, "shortlist_rate")
+    0 <= rate <= 1 || throw(ArgumentError("shortlist_rate must be in [0, 1]"))
+    a = _continuation_float(assurance, "assurance")
+    0 < a <= 1 || throw(ArgumentError("assurance must be in (0, 1]"))
+    return limit, c, rate, a
+end
+
 # At a fixed limit the audit passes iff P(X > misses) >= confidence.
 # Check one tail per trial instead of solving a new quantile at each n.
 # Recheck the final boundary with the actual audit. Numerical beta tails
@@ -89,14 +101,7 @@ function plan_continuation_shortlist_audit(misses; max_miss=0.1, confidence=0.95
                                           shortlist_rate=1.0, assurance=0.9, max_count=1_000_000)
     m = _planning_count(misses, "misses", 0)
     cap = _planning_count(max_count, "max_count", 1)
-    limit = _continuation_float(max_miss, "max_miss")
-    0 <= limit <= 1 || throw(ArgumentError("max_miss must be in [0, 1]"))
-    c = _continuation_float(confidence, "confidence")
-    0 < c < 1 || throw(ArgumentError("confidence must be in (0, 1)"))
-    rate = _continuation_float(shortlist_rate, "shortlist_rate")
-    0 <= rate <= 1 || throw(ArgumentError("shortlist_rate must be in [0, 1]"))
-    a = _continuation_float(assurance, "assurance")
-    0 < a <= 1 || throw(ArgumentError("assurance must be in (0, 1]"))
+    limit, c, rate, a = _shortlist_parameters(max_miss, confidence, shortlist_rate, assurance)
 
     result(status, required_shortlists=nothing, upper_miss=nothing, questions=nothing, probability=nothing) =
         (; misses=m, max_miss=limit, confidence=c, shortlist_rate=rate, assurance=a, max_count=cap,
@@ -124,6 +129,17 @@ function _shortlist_rate_lower(shown, total, confidence)
     return lo
 end
 
+function _shortlist_pilot(pilot_shortlisted, pilot_questions, pilot_confidence)
+    shown = _planning_count(pilot_shortlisted, "pilot_shortlisted", 0)
+    total = _planning_count(pilot_questions, "pilot_questions", 1)
+    shown <= total || throw(ArgumentError("pilot_shortlisted cannot exceed pilot_questions"))
+    c = _continuation_float(pilot_confidence, "pilot_confidence")
+    0 < c < 1 || throw(ArgumentError("pilot_confidence must be in (0, 1)"))
+    rate = _shortlist_rate_lower(shown, total, c)
+    return (; pilot_shortlisted=shown, pilot_questions=total, pilot_confidence=c,
+            observed_rate=shown / total, shortlist_rate=rate)
+end
+
 """
     plan_continuation_shortlist_audit(misses, pilot_shortlisted, pilot_questions;
         pilot_confidence=0.95, max_miss=0.1, confidence=0.95, assurance=0.9, max_count=1_000_000)
@@ -144,18 +160,11 @@ display rate, `assurance` concerns collecting enough hints at the bound, and
 """
 function plan_continuation_shortlist_audit(misses, pilot_shortlisted, pilot_questions;
         pilot_confidence=0.95, max_miss=0.1, confidence=0.95, assurance=0.9, max_count=1_000_000)
-    shown = _planning_count(pilot_shortlisted, "pilot_shortlisted", 0)
-    total = _planning_count(pilot_questions, "pilot_questions", 1)
-    shown <= total || throw(ArgumentError("pilot_shortlisted cannot exceed pilot_questions"))
-    c = _continuation_float(pilot_confidence, "pilot_confidence")
-    0 < c < 1 || throw(ArgumentError("pilot_confidence must be in (0, 1)"))
-    rate = _shortlist_rate_lower(shown, total, c)
-    plan = plan_continuation_shortlist_audit(misses; shortlist_rate=rate, max_miss,
+    pilot = _shortlist_pilot(pilot_shortlisted, pilot_questions, pilot_confidence)
+    plan = plan_continuation_shortlist_audit(misses; shortlist_rate=pilot.shortlist_rate, max_miss,
                                               confidence, assurance, max_count)
-    observed_rate = shown / total
     observed_questions = if !isnothing(plan.required_shortlists)
-        _shortlist_collection(plan.required_shortlists, observed_rate, plan.assurance, plan.max_count)[2]
+        _shortlist_collection(plan.required_shortlists, pilot.observed_rate, plan.assurance, plan.max_count)[2]
     end
-    return (; plan..., pilot_shortlisted=shown, pilot_questions=total, pilot_confidence=c,
-            observed_rate, observed_questions)
+    return (; plan..., pilot..., observed_questions)
 end

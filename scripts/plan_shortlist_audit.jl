@@ -6,19 +6,27 @@ using JSON3
 # Reuse the package's planning code without initializing model or GPU backends.
 include(joinpath(@__DIR__, "..", "src", "eval", "continuation_statistics.jl"))
 include(joinpath(@__DIR__, "..", "src", "eval", "shortlist_planning.jl"))
+include(joinpath(@__DIR__, "..", "src", "eval", "shortlist_budget.jl"))
 include("plan_shortlist_audit_report.jl")
 
-function plan_rows(; misses=nothing, pilot=nothing, shortlist_rate=nothing, pilot_confidence=nothing, kwargs...)
-    scenarios = isnothing(misses) ? (0:3) : (misses,)
+function plan_rows(; misses=nothing, questions=nothing, pilot=nothing, shortlist_rate=nothing,
+                    pilot_confidence=nothing, kwargs...)
+    if isnothing(questions)
+        compute = plan_continuation_shortlist_audit
+        scenarios = isnothing(misses) ? (0:3) : (misses,)
+    else
+        isnothing(misses) && !haskey(kwargs, :max_count) ||
+            throw(ArgumentError("--questions cannot be combined with --misses or --max-count"))
+        compute, scenarios = continuation_shortlist_budget, questions
+    end
     if isnothing(pilot)
         isnothing(pilot_confidence) || throw(ArgumentError("--pilot-confidence requires --pilot"))
         rate = something(shortlist_rate, 13/40)
-        return [plan_continuation_shortlist_audit(m; shortlist_rate=rate, kwargs...)
-                for m in scenarios]
+        return [compute(x; shortlist_rate=rate, kwargs...) for x in scenarios]
     end
     isnothing(shortlist_rate) || throw(ArgumentError("choose either --pilot or --shortlist-rate"))
-    return [plan_continuation_shortlist_audit(m, pilot...;
-                pilot_confidence=something(pilot_confidence, 0.95), kwargs...) for m in scenarios]
+    return [compute(x, pilot...; pilot_confidence=something(pilot_confidence, 0.95), kwargs...)
+            for x in scenarios]
 end
 
 function write_csv(io, plans)
@@ -30,7 +38,8 @@ end
 
 function write_summary(io, plans)
     p = first(plans)
-    println(io, "Miss rate limit $(p.max_miss), confidence $(p.confidence), question cap $(p.max_count)")
+    cap = haskey(p, :max_count) ? ", question cap $(p.max_count)" : ""
+    println(io, "Miss rate limit $(p.max_miss), confidence $(p.confidence)$cap")
     if haskey(p, :pilot_questions)
         println(io, "Pilot $(p.pilot_shortlisted)/$(p.pilot_questions), observed rate $(p.observed_rate)")
         println(io, "One-sided lower rate $(p.shortlist_rate) at confidence $(p.pilot_confidence), " *
@@ -40,6 +49,15 @@ function write_summary(io, plans)
     end
     println(io, "Probability refers to collecting enough shortlists. It does not predict audit success.")
     for row in plans
+        if haskey(row, :miss_budget)
+            comparison = haskey(row, :observed_shortlists) ?
+                ", at observed rate $(row.observed_shortlists) shortlists, miss budget $(something(row.observed_miss_budget, "N/A"))" : ""
+            println(io, "Questions $(row.questions), shortlists $(row.shortlists), " *
+                        "probability $(something(row.probability, "N/A")), miss budget $(something(row.miss_budget, "N/A")), " *
+                        "upper miss rate $(something(row.upper_miss, "N/A")), " *
+                        "zero-miss upper rate $(something(row.zero_miss_upper, "N/A")), status $(row.status)$comparison")
+            continue
+        end
         comparison = haskey(row, :observed_questions) ?
             ", questions at observed rate $(something(row.observed_questions, "N/A"))" : ""
         println(io, "Misses $(row.misses), required shortlists $(something(row.required_shortlists, "N/A")), " *
@@ -49,12 +67,14 @@ function write_summary(io, plans)
 end
 
 function main(args; io=stdout)
-    usage = "julia --project=. scripts/plan_shortlist_audit.jl [--misses M] [--max-miss R] " *
+    usage = "julia --project=. scripts/plan_shortlist_audit.jl [[--misses M] [--max-count N] | --questions N[,N...]] " *
+            "[--max-miss R] " *
             "[--confidence C] [--shortlist-rate Q | --pilot H/N [--pilot-confidence C]] " *
-            "[--assurance A] [--max-count N] [--json | --csv | --html]"
+            "[--assurance A] [--json | --csv | --html]"
     if args in (["-h"], ["--help"])
         println(io, usage)
         println(io, "Default scenarios assume 0 to 3 misses. Use --misses for one scenario.")
+        println(io, "For fixed budgets use --questions 164,264 to find the maximum tolerated misses.")
         println(io, "Defaults are miss rate limit 0.1, confidence 0.95 and assumed shortlist rate 0.325.")
         println(io, "Use --pilot 13/40 for a conservative rate from 13 displays in 40 independent pilot questions.")
         println(io, "The one-sided pilot confidence defaults to 0.95. Use fresh questions for the audit.")
@@ -66,6 +86,13 @@ function main(args; io=stdout)
         flag = args[i]
         if flag in ("--json", "--csv", "--html") && format === :summary
             format = Symbol(flag[3:end])
+        elseif flag == "--questions" && i < length(args)
+            haskey(options, :questions) && throw(ArgumentError("duplicate option --questions"))
+            i += 1
+            counts = [tryparse(Int, s) for s in split(args[i], ',')]
+            !any(isnothing, counts) && allunique(counts) ||
+                throw(ArgumentError("--questions expects distinct integer counts, e.g. 164,264"))
+            options = (; options..., questions=counts)
         elseif flag == "--pilot" && i < length(args)
             haskey(options, :pilot) && throw(ArgumentError("duplicate option --pilot"))
             i += 1

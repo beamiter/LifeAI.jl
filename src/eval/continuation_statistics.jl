@@ -37,22 +37,57 @@ function _margin_log_tail(n, k, x; complement=false)
     return logmass + log(total)
 end
 
+# For successive mass ratios r_i, return the product and the sum of
+# prefix products on [lo, hi] with a common denominator. Joining halves
+# avoids a full-width BigInt division per term near the middle of the CDF.
+function _audit_mass_ratios(n, u, v, lo, hi)
+    if lo == hi
+        numerator = (n - lo + 1) * u
+        return numerator, numerator, lo * v
+    end
+    mid = (lo + hi) ÷ 2
+    left, a, b = _audit_mass_ratios(n, u, v, lo, mid)
+    right, c, d = _audit_mass_ratios(n, u, v, mid + 1, hi)
+    return left * right, a * d + left * c, b * d
+end
+
 # Float64 rates are dyadic. Sum the shorter side of the distribution
 # with a shared integer denominator, then compare without rounding.
 function _exact_audit_tail(n, k, rate::Rational{BigInt})
     a, b = numerator(rate), denominator(rate)
     lower = k <= n - k + 1
     u, v = lower ? (a, b - a) : (b - a, a)
-    term = total = v^n
-    for i in 1:min(k - 1, n - k)
-        term = div(term * (n - i + 1) * u, i * v)
-        total += term
+    last_index = min(k - 1, n - k)
+    total = v^n
+    if last_index > 0 && !iszero(v)
+        _, partial, scale = _audit_mass_ratios(n, u, v, 1, last_index)
+        total += div(total * partial, scale)
     end
     mass = total // b^n
     return lower ? 1 - mass : mass
 end
 
-const _SMALL_AUDIT = 128
+# For n*x < 1 the inclusion-exclusion series for P(X >= k) has decreasing
+# terms C(n,i) C(i-1,k-1) x^i with alternating signs. Consecutive sums
+# bracket the true tail. This avoids raising a subnormal rate to power n.
+function _rare_audit_tail(n, k, rate, target, complement)
+    term = binomial(big(n), k) * rate^k
+    partial = term
+    for i in k:(n - 1)
+        term *= -rate * ((n - i) * i) / ((i + 1) * (i - k + 1))
+        next = partial + term
+        left, right = complement ? (1 - partial, 1 - next) : (partial, next)
+        if (left >= target) == (right >= target) && Float64(left) == Float64(right)
+            return Float64(left), left >= target
+        end
+        partial = next
+    end
+    value = complement ? 1 - partial : partial
+    return Float64(value), value >= target
+end
+
+const _EXACT_AUDIT_ROWS = 4096
+const _EXACT_AUDIT_BITS = 262_144
 
 # Return P(Binomial(n, x) >= k), or P(X < k) for a pilot lower bound,
 # and compare to the target on the smaller tail, including equality.
@@ -75,19 +110,27 @@ function _audit_binomial_tail(n, k, x, target; complement=false)
     end
     value, limit = target <= 0.5 ? (p, target) : (q, 1 - target)
     # Near a boundary, recompute rather than accepting within a tolerance.
-    # For larger n, only expand compact dyadics (at most 4096 fraction bits).
-    if n <= 4096 && abs(value - limit) <= max(256 * eps(limit), 1e-12 * limit)
+    # Bound both the number of terms and the bit length of the denominator.
+    # This includes every Float64 up to 128 rows and 64-bit dyadics up to 4096.
+    if n <= _EXACT_AUDIT_ROWS && abs(value - limit) <= max(256 * eps(limit), 1e-12 * limit)
         rate = Rational{BigInt}(x)
         bits = ndigits(denominator(rate); base=2) - 1
-        if n <= _SMALL_AUDIT || n * bits <= 4096
-            exact = _exact_audit_tail(n, k, rate)
-            complement && (exact = 1 - exact)
-            return Float64(exact), exact >= Rational{BigInt}(target)
+        goal = Rational{BigInt}(target)
+        if n * bits > _EXACT_AUDIT_BITS
+            # More than 64 fractional bits in a Float64 implies x < 2^-12.
+            # Then n*x < 1 and P(X >= k) <= 1/k!, below every positive
+            # Float64 for k >= 180, even before rounding to nearest.
+            k >= 180 && return complement ? (1.0, true) : (0.0, false)
+            return _rare_audit_tail(n, k, rate, goal, complement)
         end
+        exact = _exact_audit_tail(n, k, rate)
+        complement && (exact = 1 - exact)
+        return Float64(exact), exact >= goal
     end
     if target < 1e-280 && p < 1e-280 && (complement || k > 1)
         logp = _margin_log_tail(n, k, x; complement)
-        return exp(logp), logp >= log(target)
+        probability = exp(logp)
+        return probability, probability >= target && logp >= log(target)
     end
     return p, target <= 0.5 ? p >= target : q <= 1 - target
 end
@@ -99,10 +142,10 @@ function _margin_risk_upper(errors::Int, answered::Int, confidence::Float64)
     answered == 0 && return nothing
     errors == answered && return 1.0
     answered == 1 && return confidence
-    if answered > _SMALL_AUDIT && errors == 0
+    if answered > _EXACT_AUDIT_ROWS && errors == 0
         return max(nextfloat(0.0), -expm1(log1p(-confidence) / answered))
     end
-    answered > _SMALL_AUDIT && errors == answered - 1 && return exp(log(confidence) / answered)
+    answered > _EXACT_AUDIT_ROWS && errors == answered - 1 && return exp(log(confidence) / answered)
 
     # A symmetric beta distribution has median exactly 1/2. Rounding
     # at this point could otherwise reverse a decision at equality.
