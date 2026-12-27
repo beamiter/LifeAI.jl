@@ -9,7 +9,7 @@ end
 
 # Curves only need the total hits and retained candidates at each threshold.
 # Use the split sweep's intervals, but accumulate their endpoints directly
-# instead of materializing events, per-question reports and size histograms.
+# without per-question reports or size histograms.
 struct _ContinuationCurveDeltas
     hits::Vector{Int}
     sizes::Vector{Int}
@@ -29,7 +29,7 @@ function _continuation_curve_workspace(inputs)
     # One sentinel after the final group closes intervals ending there.
     deltas = _ContinuationCurveDeltas(zeros(Int, m + 1), zeros(Int, m + 1))
     positions = sizehint!(Dict{Int,Int}(), m)
-    total = sum(length, inputs.logprobs) * (m - 1)
+    total = length(inputs.logprobs) * (m - 1)
     return (; fits=Vector{Tuple{Float64,Int}}(undef, m), positions, total, deltas,
             thresholds=Vector{Float64}(undef, m), observed=Vector{Float64}(undef, m))
 end
@@ -58,7 +58,7 @@ function _continuation_curve_thresholds!(work, calibration, target)
 end
 
 function _continuation_curve_interval!(work, inputs, target)
-    (; n, calibration, logprobs, labels, losses) = inputs
+    (; n, calibration, labels, losses) = inputs
     (; fits, positions, thresholds, observed, deltas) = work
     through = _continuation_curve_thresholds!(work, calibration, target)
     fill!(deltas.hits, 0)
@@ -67,7 +67,7 @@ function _continuation_curve_interval!(work, inputs, target)
     always_hit = never_hit = size_changed = always_keep_all = always_narrow_hit = always_empty = 0
     for i in 1:n
         group = labels[i]
-        scores = logprobs[i]
+        scores = _continuation_split_scores(inputs, i)
         row = _continuation_split_row!(deltas, thresholds, positions[group], group, scores, losses[i])
         always_hit += row.hits == attempts
         never_hit += row.hits == 0

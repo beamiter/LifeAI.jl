@@ -1,5 +1,5 @@
 using Test
-using LifeAI: evaluate_continuation_splits
+using LifeAI: evaluate_continuation_splits, fit_continuation_set, evaluate_continuation_sets
 
 @testset "Calibrate on each group and evaluate only the other groups" begin
     row(id, p) = (; token_ids=[id], logprob=log(p))
@@ -93,4 +93,37 @@ end
         @test_throws ArgumentError evaluate_continuation_splits(pair, (1, 1), (0, 1); temperature=bad)
     end
     @test_throws ArgumentError evaluate_continuation_splits(pair, (1, 1), (0, 1); coverage=1.1)
+end
+
+@testset "Compact split reports preserve skipped sizes, ties and group exclusions" begin
+    # A short first row forces the packed score buffer to grow. The long
+    # rows have only two score levels, so large jumps in set size are normal.
+    function question(k)
+        rows = [(; token_ids=[i], logprob=i <= k ÷ 2 ? -1.0 : -8.0) for i in 1:k]
+        return (; ranking=:sum, results=[rows; first(rows)])
+    end
+    widths = [1, 513, 3, 16, 513, 3, 16, 1, 2]
+    reports = question.(widths)
+    targets = [2, 514, 2, 3, 513, 2, 3, 1, 2]
+    groups = [10, 10, 20, 20, 20, 30, 30, 40, 40]
+    snapshot = deepcopy(reports)
+    for coverage in (0.25, 0.5, 1.0)
+        full = evaluate_continuation_splits(reports, targets, groups; coverage)
+        compact = evaluate_continuation_splits(reports, targets, groups; coverage, summary_only=true)
+        @test isequal(compact, merge(full, (; results=nothing)))
+        for split in compact.splits
+            train = groups .== split.group
+            held = .!train
+            fit = fit_continuation_set(reports[train], targets[train]; coverage)
+            quality = evaluate_continuation_sets(fit, reports[held], targets[held])
+            sizes = length.(getproperty.(quality.results, :indices))
+            @test split.hits == quality.hits && split.mean_size == quality.mean_size
+            @test split.full_count == count(sizes .== widths[held])
+            @test split.size_counts == Dict(k => count(==(k), sizes) for k in unique(sizes))
+            @test split.singleton_accuracy === quality.singleton_accuracy
+        end
+    end
+    @test reports == snapshot
+    @test_throws ArgumentError evaluate_continuation_splits(reports, [targets[1:end-1]; 0], groups;
+                                                            summary_only=true)
 end

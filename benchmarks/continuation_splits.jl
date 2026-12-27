@@ -55,7 +55,15 @@ function compare(reports, targets, groups, rounds)
     end
     stats(data) = (; median_ms=round(1000 * median(first.(data)); digits=3),
                    bytes=Int(median(last.(data))))
-    println((; groups=length(expected.splits), separate=stats(first.(pairs)), sweep=stats(last.(pairs))))
+    summary = if hasmethod(evaluate_continuation_splits,
+                           Tuple{typeof(reports),typeof(targets),typeof(groups)}, (:summary_only,))
+        compact() = evaluate_continuation_splits(reports, targets, groups; summary_only=true)
+        counts = merge(expected, (; results=nothing))
+        sample(compact, counts)
+        stats([sample(compact, counts) for _ in 1:rounds])
+    end
+    println((; groups=length(expected.splits), separate=stats(first.(pairs)),
+             sweep=stats(last.(pairs)), summary))
 end
 
 function main()
