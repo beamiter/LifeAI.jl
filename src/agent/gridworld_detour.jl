@@ -23,7 +23,7 @@ end
 
 # Count shortest suffixes without enumerating paths. A full BFS layer is
 # finalized before any successor uses its count or minimum unknown count.
-function _gridworld_detour_distances(explorer, bounds)
+function _gridworld_detour_distances(explorer, bounds, stop=explorer.position)
     (; xmin, xmax, ymin, ymax) = bounds
     queue = [explorer.goal]
     nodes = Dict(explorer.goal => (distance=0, routes=1, unknown=0))
@@ -31,7 +31,7 @@ function _gridworld_detour_distances(explorer, bounds)
     while head <= length(queue)
         cell = queue[head]
         head += 1
-        cell == explorer.position && break
+        cell == stop && break
         source = nodes[cell]
         distance = source.distance + 1
         for direction in GRIDWORLD_DIRECTIONS

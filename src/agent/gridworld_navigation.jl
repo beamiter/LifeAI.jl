@@ -49,7 +49,7 @@ function _gridworld_guided_decision(explorer, prior, strategy, unknown_cost)
     return _gridworld_exploration_decision(explorer, prior)
 end
 
-function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing)
+function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing, scout_steps=0)
     env = GridWorldEnvironment(spec)
     # One key per move, including tasks longer than the default cache limit.
     policy = ActionSafetyPolicy(; max_idempotency_entries=spec.max_actions)
@@ -71,8 +71,16 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing
             isnothing(guidance) ? () : guidance.views)
         strategy = isnothing(guidance) ? :frontier : guidance.strategy
         unknown_cost = isnothing(guidance) ? nothing : guidance.unknown_cost
+        initial_budget = explorer.remaining
         while true
             decision = _gridworld_guided_decision(explorer, prior, strategy, unknown_cost)
+            if scout_steps > 0 && decision.status === :insufficient_budget
+                decision = _gridworld_scout_decision(explorer, decision, first(path),
+                                                       initial_budget, scout_steps)
+                if decision.status === :ready
+                    scout_steps -= 1
+                end
+            end
             isnothing(guidance) || push!(guidance.frames, decision)
             status = decision.status
             status === :ready || break

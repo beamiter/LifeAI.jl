@@ -508,6 +508,14 @@ end
             "test_gridworld_tradeoff.jl",
         ))
     end
+
+    @testset "Chapter 229 — Observe restart bottlenecks with unused moves" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter229_gridworld_scout",
+            "test_gridworld_scout.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

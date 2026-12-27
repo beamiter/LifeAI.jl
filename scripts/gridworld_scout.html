@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>剩下几步，留给下次 · LifeAI</title>
+<style>
+:root{color:#152f38;background:#f4f5ef;font:15px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;--teal:#096959;--gray:#546867;--line:#d5e0d9}
+*{box-sizing:border-box}
+body,p,h1,h2{margin:0}
+main{max-width:1010px;margin:auto;padding:26px}
+.brand{font:700 12px/1.6 ui-monospace,monospace;letter-spacing:2px;color:var(--teal)}
+h1{font-size:clamp(26px,4vw,39px);line-height:1.3;margin:5px 0;letter-spacing:-.6px}
+h2{font-size:18px}
+p,footer,.muted{font-size:14px;color:var(--gray)}
+nav,.line,.options,.bar,.legend,header{display:flex;align-items:center;gap:7px}
+nav{margin:16px 0;flex-wrap:wrap}
+button{font:inherit;font-size:14px;color:inherit;cursor:pointer;background:white;padding:8px 13px;border-radius:9px;border:1px solid #b9cbc3;line-height:1.45}
+button:hover:enabled{border-color:var(--teal);box-shadow:0 0 0 2px #b8d9cb}
+button[aria-pressed=true],#next{background:var(--teal);border-color:var(--teal);color:white}
+button:disabled{opacity:.46;cursor:default}
+:focus-visible{outline:3px solid #ed9230;outline-offset:2px}
+section{display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);gap:16px}
+article,aside{background:white;border:1px solid var(--line);border-radius:18px;padding:18px;min-width:0}
+header,.line{justify-content:space-between}
+#grid{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));grid-template-rows:repeat(9,minmax(0,1fr));gap:4px;aspect-ratio:1.12;margin:13px 0}
+.cell{border:1px solid #ccd9d4;border-radius:6px;display:grid;place-items:center;font-weight:700;line-height:1;position:relative}
+.cell[data-kind=unknown]{color:#758582;background:#eef2ef;border-color:transparent;font-weight:500}
+.cell[data-kind=wall],.wall{border-color:transparent;background:repeating-linear-gradient(-45deg,#385258,#385258 4px,#4b666c 4px,#4b666c 7px)}
+.cell.past{color:#617976;background:#e8eeeb}
+.cell.trail{color:var(--teal);background:#d9f1e7}
+.cell.goal{border:2px solid var(--teal);color:var(--teal)}
+.cell.via,.via{background:#c8e8ff;color:#0f4f80;border-color:#4b97c5}
+.cell.target[data-kind=unknown],.target{background:#ffe5b3;color:#894312;border:1px dashed #ae6218;font-weight:800}
+.cell.here{background:var(--teal);color:white;border-color:transparent;font-size:20px}
+.legend{font-size:13px;color:var(--gray);flex-wrap:wrap;justify-content:center;gap:6px 12px}
+.legend i{display:inline-block;width:12px;height:12px;vertical-align:-1px;border-radius:3px;margin-right:3px}
+input{width:100%;accent-color:var(--teal);margin:14px 0;cursor:pointer}
+.bar button,.options button{flex:1 1 auto;padding:7px 9px}
+#policy,#limit{margin:6px 0 14px}
+#limit button{flex:1}
+.note{padding:15px 16px;background:#e7f2eb;border-radius:13px;margin:14px 0}
+.note p{margin-top:6px;color:#345d52}
+#phase{color:#076252;font-size:13px;letter-spacing:.5px;font-weight:700}
+#decision{font-size:20px;margin:3px 0}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px;text-align:right;margin:6px 0 12px}
+th,td{padding:7px 0;border-bottom:1px solid var(--line)}
+th{font-weight:500;color:var(--gray);font-size:13px}
+th:first-child,td:first-child{text-align:left}
+tr:last-child td{color:var(--teal);font-weight:700}
+footer{margin-top:14px}
+@media(max-width:840px){
+ main{padding:16px}section{gap:10px}article,aside{padding:13px}
+ .bar button,.options button{padding:7px 5px}
+}
+@media(max-width:710px){
+ main{max-width:510px;padding:16px 12px}nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
+ nav button{padding:7px 2px}section{display:flex;flex-direction:column}
+ #grid{aspect-ratio:1.22;gap:3px;margin:10px 0}#decision{font-size:18px}
+ article,aside{border-radius:14px}input{margin:10px 0}
+ .note{margin:10px 0}.legend{font-size:12px;gap:4px 10px}
+ h2{font-size:16px}
+}
+@media(max-width:370px){main{padding:12px 8px}.bar button,.options button{font-size:13px;padding:7px 3px}.cell.here{font-size:15px;border:0}.cell{font-size:14px}}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">LIFEAI / GRIDWORLD 229</div>
+<h1>剩下几步，留给下次</h1>
+<p>每次最多 18 步，共有三次机会。当前走不到终点时，先看看下一次出发可能绕不开的格子。</p>
+<nav aria-label="实验地图"></nav>
+<section>
+<article>
+<header><h2 id="attempt"></h2><span class="muted" id="progress"></span></header>
+<div id="grid" aria-label="当前观测地图"></div>
+<div class="legend"><span>？未知</span><span><i class="wall"></i>不通</span><span>● 足迹</span><span><i class="via"></i>观察点</span><span><i class="target"></i>待确认</span></div>
+<input type="range" id="seek" aria-label="回放帧" min="0" value="0">
+<div class="bar"><button id="prev">上一步</button><button id="next">下一步</button><button id="focus">关键帧</button><button id="end">看结局</button></div>
+</article>
+<aside>
+<h2>选择重试方式</h2>
+<div class="options" id="policy" role="group" aria-label="重试方式"></div>
+<div class="line"><b>每轮探路上限</b><span id="amount" class="muted"></span></div>
+<div class="options" id="limit" role="group" aria-label="每轮探路步数上限"></div>
+<div class="note" aria-live="polite">
+<div id="phase"></div><h2 id="decision"></h2><p id="evidence"></p>
+</div>
+<h2>整场结果</h2>
+<table><thead><tr><th>设置</th><th>尝试</th><th>探路</th><th>总步数</th><th>结果</th></tr></thead><tbody></tbody></table>
+<p id="hint"></p>
+</aside>
+</section>
+<footer>“先权衡再绕行”首轮平衡步数与未知格数，重试时优先选最短路线。探路包含在总步数内，最后一轮不探路。地图只使用截至当前帧的观测，右侧和下方多画一格，显示智能体尚未确认的边界。</footer>
+</main>
+<script>
+const rows=__SCOUT_DATA__;
+const $=q=>document.querySelector(q);
+const policies=['detour','tradeoff','switch'],limits=[0,1,2,3,4,18];
+const dir={north:[0,-1,'北','↑'],east:[1,0,'东','→'],south:[0,1,'南','↓'],west:[-1,0,'西','←']};
+const reasons={succeeded:'到达终点',unreachable:'已无通路',insufficient_budget:'剩余步数不足',attempt_limit:'用完三次机会',exhausted:'预算用完'};
+let scene=0,mode=0,limit=5,frame=0;
+function buttons(q,labels,change){
+    labels.forEach((label,i)=>{
+        const b=document.createElement('button');
+        b.textContent=label;
+        b.onclick=()=>{change(i);loadScene()};
+        $(q).append(b);
+    });
+}
+buttons('nav',rows.map(r=>'地图 '+r.number),i=>{scene=i;mode=[1,5].includes(i)?2:0});
+buttons('#policy',['始终绕行','始终权衡','先权衡再绕行'],i=>mode=i);
+buttons('#limit',limits.map(v=>v||'关闭'),i=>limit=i);
+const runAt=k=>rows[scene].runs.find(r=>r.policy===policies[mode] && r.cap===limits[k]);
+function focusIndex(){
+    const frames=runAt(limit).frames;
+    const i=frames.findIndex(f=>f.scout);
+    if(i>=0)return i;
+    const restart=frames.findIndex(f=>f.attempt===2);
+    return restart>=0?restart:0;
+}
+function loadScene(){
+    for(const [q,n] of [['nav',scene],['#limit',limit],['#policy',mode]])
+        $(q).querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',i===n));
+    const run=runAt(limit);
+    $('#amount').textContent=limits[limit]?'最多 '+run.cap+' 步':'不探路';
+    $('tbody').replaceChildren();
+    for(const [name,r] of [['关闭',runAt(0)],['当前',run]]){
+        const tr=$('tbody').insertRow();
+        for(const val of [name,r.frames.at(-1).attempt,r.frames.filter(f=>f.scout).length,r.total,r.status==='succeeded'?'到达':'未到达'])
+            tr.insertCell().textContent=val;
+    }
+    $('#hint').textContent='种子 '+rows[scene].seed+' · 地图 '+rows[scene].number+'。'+(run.frames.some(f=>f.scout)?
+        '探路后仍需从起点重新出发。':'本次没有探路动作。切换策略或上限，可查看不同运行结果。');
+    frame=focusIndex();paint();
+}
+function paint(){
+    const r=runAt(limit), f=r.frames[frame], s=f.scout, end=r.frames.length-1;
+    const prefix=r.frames.slice(0,frame+1), seen=new Map([['8,8','open']]), trail=new Map();
+    for(const v of prefix){
+        const [x,y]=v.position;
+        seen.set(String(v.position),'open');
+        trail.set(String(v.position),v.attempt);
+        if(v.legal)for(const [d,[dx,dy]] of Object.entries(dir))
+            seen.set(String([x+dx,y+dy]),v.legal.includes(d)?'open':'wall');
+    }
+    const grid=$('#grid');
+    grid.replaceChildren();
+    for(let y=1;y<=9;y++)for(let x=1;x<=9;x++){
+        const key=String([x,y]),c=document.createElement('div');
+        c.className='cell';c.dataset.kind=seen.get(key)||'unknown';c.title='('+key+')';
+        if(c.dataset.kind==='unknown')c.textContent='?';
+        if(key==='1,1')c.textContent='起';
+        if(trail.has(key)){c.classList.add(trail.get(key)===f.attempt?'trail':'past');if(key!=='1,1')c.textContent='●'}
+        if(key==='8,8'){c.classList.add('goal');c.textContent='终'}
+        if(s && String(s.via)===key){c.classList.add('via');c.textContent='看'}
+        if(s && s.probes.some(p=>String(p.cell)===key)){c.classList.add('target');c.textContent='?'}
+        if(String(f.position)===key){c.classList.add('here');c.textContent=f.direction?dir[f.direction][3]:f.status==='succeeded'?'✓':'停'}
+        grid.append(c);
+    }
+    $('#attempt').textContent='第 '+f.attempt+' 次 · 已走 '+f.step+' 步';
+    $('#progress').textContent='第 '+(frame+1)+' / '+(end+1)+' 帧';
+    $('#seek').max=end;$('#seek').value=frame;
+    $('#prev').disabled=frame===0;$('#next').disabled=$('#end').disabled=frame===end;
+    $('#phase').textContent=(s?'为重试探路':f.method==='tradeoff'?'权衡步数与未知格':'绕开已知墙体')+' · 剩余 '+f.remaining_actions+' 步';
+    $('#decision').textContent=f.direction?'从 ('+f.position+') 向'+dir[f.direction][2]+'走':frame===end?reasons[r.status]:reasons[f.status]+'，准备重试';
+    const prior=r.frames[frame-1];
+    let info='';
+    if(prior?.scout && prior.attempt===f.attempt){
+        for(const p of prior.scout.probes)if(seen.has(String(p.cell)))
+            info+='刚确认 ('+p.cell+') '+(seen.get(String(p.cell))==='open'?'可走':'不通')+'。';
+    }
+    if(s){
+        const targets=s.probes.map(p=>'('+p.cell+')').join('、');
+        info+='终点至少还要 '+f.lower_bound+' 步。按当前观测，从起点出发的最短路线都经过 '+targets+'。走 '+s.distance+' 步到 ('+s.via+') 就能查看。';
+    }else if(f.status==='ready')info+='到终点至少还要 '+f.lower_bound+' 步。只执行眼前已确认可走的一步。';
+    else if(f.status==='succeeded')info+='本轮走了 '+f.step+' 步，累计 '+r.total+' 步。';
+    else if(f.lower_bound!==null)info+='到终点至少还要 '+f.lower_bound+' 步。';
+    else info+=reasons[f.status]+'。';
+    $('#evidence').textContent=info;
+}
+$('#seek').oninput=e=>{frame=Number(e.target.value);paint()};
+$('#prev').onclick=()=>{frame--;paint()};
+$('#next').onclick=()=>{frame++;paint()};
+$('#focus').onclick=()=>{frame=focusIndex();paint()};
+$('#end').onclick=()=>{frame=runAt(limit).frames.length-1;paint()};
+loadScene();
+</script>
+</body>
+</html>
