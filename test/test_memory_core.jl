@@ -589,6 +589,78 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "Per-query group limits fill the candidate pool before MMR" begin
+        mktempdir() do directory
+            store = load_agent_memory_store(joinpath(directory, "memory.jsonl"); create=true)
+            for (i, source) in enumerate(("notes", "notes", "notes", nothing, nothing, "", "other"))
+                metadata = isnothing(source) ? nothing : (; source)
+                append_agent_memory!(store, i == 1 ? "long "^80 : "row-$i"; id="m$i", metadata)
+            end
+            embeddings = Float32[1 1 4 4 0 3 -1; 0 0 3 -3 1 4 0]
+            index = LifeAI.build_agent_memory_index(store, embeddings)
+            query = Float32[1, 0]
+            options = (; top_k=4, group_by=:source, max_per_group=1)
+            retrieve(; kwargs...) = LifeAI.retrieve_agent_memory(index, query; options..., kwargs...)
+            ids(hits) = [h.id for h in hits]
+            signature(hits) = [(h.rank, h.id, reinterpret(UInt32, h.score), h.metadata) for h in hits]
+            raw = LifeAI.retrieve_agent_memory(index, query; top_k=7)
+            @test ids(raw)[1:4] == ["m1", "m2", "m3", "m4"]
+            grouped = retrieve(; group_by="source", max_per_group=big(1))
+            @test ids(grouped) == ["m1", "m4", "m6", "m7"]
+            @test [h.rank for h in grouped] == 1:4
+            @test [h.score for h in grouped] == [h.score for h in raw[[1, 4, 5, 7]]]
+            @test !haskey(grouped[2].metadata, "source")
+            @test grouped[3].metadata["source"] == ""
+            @test ids(retrieve(; max_per_group=2)) == ["m1", "m2", "m4", "m6"]
+            @test ids(retrieve(; max_per_group=typemax(Int))) == ids(raw)[1:4]
+            @test ids(retrieve(; group_by=:unknown)) == ["m1"]
+            @test ids(retrieve(; top_k=7, metadata_filter=(; source="notes"))) == ["m1"]
+            @test ids(retrieve(; metadata_filter=(; source=""))) == ["m6"]
+            @test isempty(retrieve(; metadata_filter=(; source="missing")))
+            @test ids(retrieve(; min_score=grouped[2].score)) == ["m1", "m4"]
+            @test ids(retrieve(; min_score=nextfloat(Float64(grouped[2].score)))) == ["m1"]
+            @test signature(retrieve(; mmr_lambda=1)) == signature(grouped)
+            diverse = retrieve(; top_k=3, mmr_lambda=0, mmr_candidates=4)
+            @test ids(diverse) == ["m1", "m7", "m6"]
+            @test ids(retrieve(; top_k=3, mmr_lambda=0, mmr_candidates=3)) == ["m1", "m6", "m4"]
+
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            for invalid in ((; group_by=:source), (; max_per_group=1),
+                            ((; group_by=value, max_per_group=1)
+                             for value in (true, 7, "", "文"^43, missing))...,
+                            ((; group_by=:source, max_per_group=value)
+                             for value in (true, 0, -1, 1.0, "1", missing, big(typemax(Int))+1))...)
+                @test_throws ArgumentError LifeAI.retrieve_agent_memory(index, query; invalid...)
+                @test_throws ArgumentError LifeAI.search_agent_memory(
+                    fixture, index, "alpha"; max_length=32, invalid...,
+                )
+            end
+            @test isempty(fixture.batches)
+            groups = LifeAI.retrieve_agent_memory(index, Float32[1 0 1; 0 1 0]; options...)
+            searched = LifeAI.search_agent_memory(fixture, index, ["alpha", "beta", "alpha"];
+                options..., max_length=32, batch_size=2)
+            @test length.(fixture.batches) == [2, 1]
+            @test ids.(groups) == [ids(grouped), ["m5", "m6", "m3", "m7"], ids(grouped)]
+            @test signature.(groups) == signature.(searched)
+            groups[1][1].metadata["source"] = "edited"
+            @test groups[3][1].metadata["source"] == index.records[1].metadata["source"] == "notes"
+
+            # Group and rerank first. A skipped record cannot re-open its group.
+            expected = LifeAI.render_agent_memory_context(diverse[2:3])
+            tokenizer = LifeAI.fit_byte_bpe(["},", "},"]; vocab_size=260)
+            budget = (; options..., top_k=3, mmr_lambda=0, mmr_candidates=4, tokenizer,
+                       max_context_bytes=ncodeunits(expected),
+                       max_context_tokens=length(LifeAI.encode(tokenizer, expected)))
+            vector = LifeAI.retrieve_agent_memory_context(index, "alpha", query; budget...)
+            text = LifeAI.search_agent_memory_context(fixture, index, "alpha"; max_length=32, budget...)
+            @test text.rendered == vector.rendered == expected
+            @test signature(vector.hits) == signature(text.hits)
+            @test [h.rank for h in vector.hits] == [1, 2]
+            @test LifeAI.validate_agent_memory_context(vector; store) === vector
+            @test LifeAI.validate_agent_memory_context(text; store) === text
+        end
+    end
+
     @testset "filtered memory matches a full scan for large and small top_k" begin
         # Many tied scores straddle the cutoff in both ranking algorithms.
         n = 256
