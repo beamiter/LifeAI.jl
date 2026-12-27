@@ -147,4 +147,36 @@ end
     tiny = plan(0, 1, 1_000_000_000; pilot_confidence=nextfloat(0.0))
     @test tiny.shortlist_rate ≈ -expm1(log(nextfloat(0.0)) / 1_000_000_000) rtol=1e-12
 end
+
+@testset "Pilot and audit decisions bracket exact dyadic tails" begin
+    # Count all outcomes directly, independently of the incomplete beta
+    # function and the bounded modal recurrence. Compare adjacent Float64s.
+    function tail(n, k, x)
+        r = Rational{BigInt}(x)
+        a, b = numerator(r), denominator(r)
+        mass = sum(i -> binomial(big(n), i) * a^i * (b - a)^(n - i), k:n)
+        return mass // b^n
+    end
+    for (n, k, x) in ((32, 1, 0.5), (128, 12, 0.1), (160, 93, 0.6),
+                      (257, 245, 0.95), (4096, 4095, 0.9995))
+        exact = tail(n, k, x)
+        for complement in (false, true)
+            value = complement ? 1 - exact : exact
+            mid = Float64(value)
+            for c in (prevfloat(mid), mid, nextfloat(mid))
+                expected = value >= Rational{BigInt}(c)
+                @test LifeAI._audit_binomial_pass(n, k, x, c; complement) == expected
+                @test LifeAI._audit_binomial_tail(n, k, x, c; complement) == (mid, expected)
+            end
+        end
+    end
+    for (n, k) in ((80, 1), (128, 53), (200, 197))
+        result = plan(0, k, n; max_miss=1)
+        rate = result.shortlist_rate
+        c = Rational{BigInt}(result.pilot_confidence)
+        @test 1 - tail(n, k, nextfloat(rate)) < c <= 1 - tail(n, k, rate)
+        limit = LifeAI._margin_risk_upper(k - 1, n, result.pilot_confidence)
+        @test tail(n, k, prevfloat(limit)) < c <= tail(n, k, limit)
+    end
+end
 end

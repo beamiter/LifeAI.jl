@@ -120,7 +120,7 @@ function _shortlist_rate_lower(shown, total, confidence)
     lo, hi = 0.0, 1.0
     while nextfloat(lo) < hi
         mid = lo + (hi - lo) / 2
-        if last(_audit_binomial_tail(total, shown, mid, confidence; complement=true))
+        if _audit_binomial_pass(total, shown, mid, confidence; complement=true)
             lo = mid
         else
             hi = mid

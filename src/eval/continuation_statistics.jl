@@ -89,9 +89,60 @@ end
 const _EXACT_AUDIT_ROWS = 4096
 const _EXACT_AUDIT_BITS = 262_144
 
+# For decisions alone, bound a binomial tail with small integers before
+# constructing the full dyadic probability. Scale the modal mass to 2^96.
+# Moving outwards, every consecutive mass ratio u/v is at most one, so
+# rounding down once per step loses less than j units after j steps.
+# For n <= 4096 and at most 64 fractional bits, u and v are below 2^76.
+# Long division in two 48-bit limbs keeps both intermediates below 2^125.
+@inline function _audit_scaled_step(term, u, v)
+    high, low = term >> 48, term & ((UInt128(1) << 48) - 1)
+    quotient, remainder = divrem(high * u, v)
+    return (quotient << 48) + (((remainder << 48) + low * u) ÷ v)
+end
+
+function _audit_tail_decision(n, k, rate, bits, goal, complement)
+    a = UInt128(numerator(rate))
+    b = (UInt128(1) << bits) - a
+    mode = Int(((n + 1) * a) >> bits)
+    unit = UInt128(1) << 96
+    total = unit
+    above = mode >= k ? unit : zero(unit)
+    term = unit
+    for i in mode:-1:1
+        term = _audit_scaled_step(term, i * b, (n - i + 1) * a)
+        iszero(term) && break
+        total += term
+        i > k && (above += term)
+    end
+    term = unit
+    for i in mode:(n - 1)
+        term = _audit_scaled_step(term, (n - i) * a, (i + 1) * b)
+        iszero(term) && break
+        total += term
+        i + 1 >= k && (above += term)
+    end
+    # The accumulated error on either side is bounded by 1+...+n,
+    # including terms skipped after reaching zero. Put all that error
+    # first outside and then inside the requested event. Fall back if
+    # these two rational bounds disagree at the exact confidence cutoff.
+    error_bound = n * (n + 1) ÷ 2
+    selected = complement ? total - above : above
+    cutoff = BigInt(total + error_bound) * numerator(goal)
+    BigInt(selected) * denominator(goal) >= cutoff && return true
+    BigInt(selected + error_bound) * denominator(goal) < cutoff && return false
+    return nothing
+end
+
 # Return P(Binomial(n, x) >= k), or P(X < k) for a pilot lower bound,
 # and compare to the target on the smaller tail, including equality.
-function _audit_binomial_tail(n, k, x, target; complement=false)
+_audit_binomial_tail(n, k, x, target; complement=false) =
+    _audit_binomial_test(n, k, x, target, complement, false)
+
+_audit_binomial_pass(n, k, x, target; complement=false) =
+    last(_audit_binomial_test(n, k, x, target, complement, true))
+
+function _audit_binomial_test(n, k, x, target, complement, decision_only)
     p, q = if n == 1
         (x, 1 - x)
     elseif x == 0.5 && k == n - k + 1
@@ -116,6 +167,10 @@ function _audit_binomial_tail(n, k, x, target; complement=false)
         rate = Rational{BigInt}(x)
         bits = ndigits(denominator(rate); base=2) - 1
         goal = Rational{BigInt}(target)
+        if decision_only && n <= 4096 && bits <= 64 && 0 < x < 1
+            passed = _audit_tail_decision(n, k, rate, bits, goal, complement)
+            isnothing(passed) || return p, passed
+        end
         if n * bits > _EXACT_AUDIT_BITS
             # More than 64 fractional bits in a Float64 implies x < 2^-12.
             # Then n*x < 1 and P(X >= k) <= 1/k!, below every positive
@@ -153,7 +208,7 @@ function _margin_risk_upper(errors::Int, answered::Int, confidence::Float64)
     lo, hi = 0.0, 1.0
     while nextfloat(lo) < hi
         mid = lo + (hi - lo) / 2
-        if last(_audit_binomial_tail(answered, errors + 1, mid, confidence))
+        if _audit_binomial_pass(answered, errors + 1, mid, confidence)
             hi = mid
         else
             lo = mid
