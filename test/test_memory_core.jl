@@ -519,6 +519,86 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "Reusable memory filters snapshot membership on one index" begin
+        n = 96
+        record(i) = AgentMemoryRecord("m$i", i, "row", Dict(
+            "source" => (isodd(i) ? "notes" : "report"),
+            "group" => string(i % 5)), _memory_test_hash("row"))
+        records = record.(1:n)
+        store = AgentMemoryStore("in-memory", records, Dict(r.id => r.sequence for r in records))
+        docs = repeat(Float32[1 -1 -4 3; 0 0 3 4], 1, n ÷ 4)
+        index = LifeAI.build_agent_memory_index(store, docs)
+        query = Float32[1, 0]
+        queries = Float32[1 -1 0; 0 0 1]
+        fixture = _MemoryEmbeddingFixture(Vector{String}[])
+        fields = Dict("source" => "notes")
+        exclusions = Set(["m1", "absent"])
+        prepared = LifeAI.AgentMemoryFilter(index; metadata_filter=fields, exclude_ids=exclusions)
+        empty!(fields)
+        empty!(exclusions)
+        fill!(prepared.mask, false)
+        @test count(prepared.mask) == 47
+        signature(hits) = [(h.rank, h.id, h.sequence, reinterpret(UInt32, h.score)) for h in hits]
+        routine = (; metadata_filter=(; source="notes"), exclude_ids=["m1", "m5"])
+        cached = (; metadata_filter=prepared, exclude_ids=("m5", "m5", "unknown"))
+        expected = LifeAI.retrieve_agent_memory(index, queries; top_k=n, routine...)
+        for options in ((; top_k=4, min_score=0),
+                        (; top_k=9, group_by=:group, max_per_group=2),
+                        (; top_k=9, group_by=:group, max_per_group=2,
+                           mmr_lambda=0.25, mmr_candidates=64),
+                        (; top_k=n))
+            batches = LifeAI.retrieve_agent_memory(index, queries; cached..., options...)
+            baseline = LifeAI.retrieve_agent_memory(index, queries; routine..., options...)
+            @test signature.(batches) == signature.(baseline)
+            @test signature.(LifeAI.retrieve_agent_memory(index, queries; cached..., top_k=n)) ==
+                  signature.(expected)
+        end
+        @test length(LifeAI.retrieve_agent_memory(index, query; metadata_filter=prepared, top_k=n)) == 47
+        @test length(first(expected)) == 46
+        text = LifeAI.search_agent_memory(fixture, index, ["alpha", "beta"];
+            batch_size=1, max_length=32, cached..., top_k=n)
+        @test signature.(text) == signature.(expected[[1, 3]])
+        context = LifeAI.retrieve_agent_memory_context(index, "alpha", query; cached..., top_k=3)
+        from_text = LifeAI.search_agent_memory_context(fixture, index, "alpha"; cached...,
+            top_k=3, max_length=32, max_context_bytes=sizeof(context.rendered))
+        @test from_text.rendered == context.rendered
+        @test LifeAI.validate_agent_memory_context(from_text; store) === from_text
+        all_rows = LifeAI.AgentMemoryFilter(index)
+        @test all(all_rows.mask)
+        @test signature(LifeAI.retrieve_agent_memory(index, query; metadata_filter=all_rows)) ==
+              signature(LifeAI.retrieve_agent_memory(index, query))
+        no_rows = LifeAI.AgentMemoryFilter(index; metadata_filter=prepared,
+            exclude_ids=collect(keys(store.by_id)))
+        @test LifeAI.retrieve_agent_memory_context(index, "alpha", query; metadata_filter=no_rows) === nothing
+        @test_throws ArgumentError LifeAI.retrieve_agent_memory(index, query;
+            metadata_filter=no_rows, exclude_ids=["bad id"])
+        @test_throws ArgumentError LifeAI.AgentMemoryFilter(index; exclude_ids=[false])
+        @test_throws ArgumentError LifeAI.AgentMemoryFilter(index; metadata_filter=(; source=1))
+
+        # Membership is fixed, even if someone edits the index's metadata in place.
+        index.records[3].metadata["source"] = "edited"
+        @test signature(LifeAI.retrieve_agent_memory(index, query; top_k=n, cached...)) ==
+              signature(first(expected))
+        index.records[3].metadata["source"] = "notes"
+        rebuilt = LifeAI.build_agent_memory_index(store, docs)
+        push!(store.records, record(n + 1))
+        store.by_id["m$(n+1)"] = n + 1
+        refreshed = LifeAI.refresh_agent_memory_index(index, store, reshape(query, :, 1))
+        empty!(fixture.batches)
+        for stale in (rebuilt, refreshed)
+            @test_throws ArgumentError LifeAI.retrieve_agent_memory(stale, query; cached...)
+            @test_throws ArgumentError LifeAI.search_agent_memory(fixture, stale, "alpha";
+                max_length=32, cached...)
+        end
+        @test isempty(fixture.batches)
+        reverse!(index.records)
+        @test_throws ArgumentError LifeAI.retrieve_agent_memory(index, query; cached...)
+        @test_throws ArgumentError LifeAI.AgentMemoryFilter(index)
+        empty!(index.records)
+        @test_throws ArgumentError LifeAI.retrieve_agent_memory(index, query; cached...)
+        @test_throws ArgumentError LifeAI.AgentMemoryFilter(index)
+    end
+
     @testset "Exclude consumed IDs before group quotas, MMR and context budgets" begin
         mktempdir() do directory
             store = load_agent_memory_store(joinpath(directory, "journal"); create=true)

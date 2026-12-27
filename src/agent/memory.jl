@@ -1109,7 +1109,7 @@ end
 function _agent_memory_eligible(index::AgentMemoryIndex, metadata_filter, exclude_ids=nothing)
     excluded = _agent_memory_exclusions(exclude_ids)
     metadata_filter isa Union{Nothing,NamedTuple,AbstractDict} || throw(ArgumentError(
-        "metadata_filter must be a dictionary, named tuple, or nothing",
+        "metadata_filter must be a dictionary, named tuple, AgentMemoryFilter, or nothing",
     ))
     fields = metadata_filter === nothing ? nothing : _agent_memory_metadata(metadata_filter)
     if fields === nothing || isempty(fields)
@@ -1140,6 +1140,65 @@ function _agent_memory_eligible(index::AgentMemoryIndex, metadata_filter, exclud
             get(record.metadata, key, nothing) == value && continue
             eligible[i] = false
             break
+        end
+    end
+    return eligible
+end
+
+# The semantic columns already carry the original ID order independently
+# of the journal vector, so the filter need not store another ID table.
+function _check_agent_memory_filter_rows(index)
+    ids = getfield(index.semantic, :metadata)
+    !isempty(ids) && length(index.records) == length(ids) || throw(ArgumentError(
+        "memory filters require a nonempty index with one record per embedding",
+    ))
+    for (i, record) in enumerate(index.records)
+        record.sequence == i && record.id === ids[i] || throw(ArgumentError(
+            "memory record $i does not match the indexed ID order",
+        ))
+    end
+end
+
+"""
+    AgentMemoryFilter(index; metadata_filter=nothing, exclude_ids=nothing)
+
+Snapshot matching rows for repeated queries against the same `AgentMemoryIndex`.
+Pass the result as `metadata_filter` to the vector, text or context retrieval APIs.
+For example, `notes = AgentMemoryFilter(index; metadata_filter=(; source="notes"))`
+can be reused with `retrieve_agent_memory(index, query; metadata_filter=notes)`.
+Per-request `exclude_ids` remove additional rows before group limits and MMR.
+
+The filter retains its index. Each request verifies the record ID order, copies
+the membership mask and computes fresh scores and hits.
+Treat the index as immutable. In-place edits to metadata do not recompute
+membership. A rebuilt index or a refresh with new rows requires a new filter.
+"""
+struct AgentMemoryFilter
+    index::AgentMemoryIndex
+    mask::BitVector
+
+    function AgentMemoryFilter(index::AgentMemoryIndex; metadata_filter=nothing, exclude_ids=nothing)
+        _check_agent_memory_filter_rows(index)
+        mask = _agent_memory_eligible(index, metadata_filter, exclude_ids)
+        return new(index, isnothing(mask) ? trues(length(index.records)) : mask)
+    end
+end
+
+# Grouped ranking can update the mask in place. Expose a private copy
+# for each request, including when callers inspect the snapshot directly.
+function Base.getproperty(filter::AgentMemoryFilter, name::Symbol)
+    name === :mask && return copy(getfield(filter, :mask))
+    return getfield(filter, name)
+end
+
+function _agent_memory_eligible(index::AgentMemoryIndex, filter::AgentMemoryFilter, exclude_ids=nothing)
+    filter.index === index || throw(ArgumentError("memory filter belongs to a different index"))
+    excluded = _agent_memory_exclusions(exclude_ids)
+    _check_agent_memory_filter_rows(index)
+    eligible = filter.mask
+    if excluded !== nothing
+        for i in eachindex(eligible)
+            eligible[i] && index.records[i].id in excluded && (eligible[i] = false)
         end
     end
     return eligible
@@ -1370,6 +1429,8 @@ to rank only records matching every supplied field exactly. Keys can be symbols
 or strings and values must be strings. A missing key never matches, even for an
 empty value. An empty filter includes all records. `top_k` is checked against
 the full index, and fewer matches yield a shorter list with contiguous ranks.
+For repeated calls on the same index, pass an [`AgentMemoryFilter`](@ref) as
+`metadata_filter` to reuse its membership snapshot.
 Sparse matches share a list of journal positions across queries. Scoring keeps
 the full matrix product so filtering cannot alter Float32 rounding at a cutoff.
 

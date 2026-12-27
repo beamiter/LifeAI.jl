@@ -203,7 +203,7 @@ export MAX_AGENT_MEMORY_METADATA_ENTRIES, MAX_AGENT_MEMORY_METADATA_KEY_BYTES
 export MAX_AGENT_MEMORY_METADATA_VALUE_BYTES, MAX_AGENT_MEMORY_METADATA_BYTES
 export AgentMemoryRecord, AgentMemoryStore
 export load_agent_memory_store, append_agent_memory!, agent_memory_fingerprint
-export AgentMemoryIndex, AgentMemoryHit, AgentMemoryContext
+export AgentMemoryIndex, AgentMemoryFilter, AgentMemoryHit, AgentMemoryContext
 export build_agent_memory_index, refresh_agent_memory_index
 export retrieve_agent_memory, search_agent_memory
 export render_agent_memory_context, agent_memory_context
