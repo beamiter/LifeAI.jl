@@ -444,6 +444,14 @@ end
             "test_gridworld_memory_routes.jl",
         ))
     end
+
+    @testset "Chapter 221 — Exploration from local GridWorld observations" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter221_gridworld_exploration",
+            "test_gridworld_exploration.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

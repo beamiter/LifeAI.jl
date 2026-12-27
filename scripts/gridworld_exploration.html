@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>LifeAI · 陌生地图探索</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5f2;color:#152f35;font:16px/1.65 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1040px;margin:auto;padding:36px 24px}
+header,section,.row,.controls,nav{display:flex;align-items:center;gap:18px;justify-content:space-between}
+header{padding:0 0 24px;border-bottom:1px solid #ccd6d3}
+b{font-size:13px;letter-spacing:.09em;color:#08725f}
+h1,h2,p,dl,dd{margin:0}h1{font-size:clamp(26px,4vw,36px);margin:4px 0}
+p,dt,footer,label,.legend{font-size:14px;color:#4e6569}
+header aside{flex:none;border-left:3px solid #168474;padding:1px 14px}
+aside strong{display:block;font-size:24px}
+nav{margin:21px 0 14px;flex-wrap:wrap;gap:10px}
+select,button{font:inherit;color:inherit;background:white;border:1px solid #bccdc8;border-radius:9px;padding:9px 14px;cursor:pointer;max-width:100%}
+:focus-visible{outline:3px solid #c26022;outline-offset:3px}
+button:disabled{opacity:.45;cursor:default}
+section{border-radius:18px;background:white;box-shadow:0 4px 16px #213e460a;overflow:hidden;align-items:stretch;gap:0}
+figure{flex:1.18;margin:0;padding:28px 26px;background:#15353d;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#map{display:grid;gap:5px;width:min(100%,365px);margin:6px auto 22px}
+.cell{aspect-ratio:1;background:#23444d;border-radius:11%;display:grid;place-items:center;color:#a2bbb9;font-weight:600;font-size:clamp(13px,3.3vw,20px)}
+.wall{background:repeating-linear-gradient(-45deg,#516872 0 4px,#445d65 4px 8px)}
+.free{background:#edece2;color:#51626a}
+.visited{background:#95d3bf;color:#165547}
+.frontier{box-shadow:inset 0 0 0 3px #febf67;color:#955520}
+.goal{color:#ffe6aa;background:#6f5935}
+.here{background:#14aa8e;color:white;border-radius:50%;box-shadow:0 0 0 2px #94f2d6 inset}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;color:#deecec;font-size:13px}
+.legend span:before{content:"";display:inline-block;width:11px;height:11px;background:var(--c);border-radius:3px;margin-right:6px}
+article{flex:1;min-width:0;padding:28px}
+h2{font-size:24px;margin:8px 0}
+#reason{min-height:4.95em}
+dl{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:18px 0;border-block:1px solid #dee7e5;padding:14px 0}
+dd{font-size:24px;font-weight:650}
+#route{color:#146657;margin-top:4px;min-height:3.3em;overflow-wrap:anywhere}
+.controls{margin-top:16px;gap:14px}
+button{flex:none}#next{background:#096d60;color:white;border-color:#096d60}
+input{flex:1;min-width:40px;accent-color:#08725f;cursor:pointer}
+footer{margin:18px 0}
+@media(max-width:760px){
+main{padding:18px 13px}section,header{flex-direction:column;align-items:stretch}
+figure{padding:18px 12px}#map{max-width:320px}article{padding:16px}header{gap:12px;padding-bottom:14px}
+header aside{display:flex;gap:12px;align-items:center;padding:0 10px}aside strong{font-size:19px}
+#reason,#route{min-height:auto}dl{margin:12px 0}nav{margin-top:14px}select{width:100%}
+.controls{gap:8px}button{padding:8px 11px}h2{font-size:21px}
+}
+</style>
+</head>
+<body>
+<main>
+<header><div><b>LifeAI　 /　GRIDWORLD　 221</b><h1>看不见全图，怎样绕开死路？</h1>
+<p>每走一步，智能体只能看到当前位置、目标、剩余步数和相邻的可走方向。</p></div>
+<aside><strong id="score"></strong><p id="audit"></p></aside></header>
+<nav><label for="task">选择一段探索记录</label><select id="task"></select></nav>
+<section>
+<figure>
+<div id="map" role="img"></div>
+<figcaption class="legend"><span style="--c:#14aa8e">当前位置</span><span style="--c:#95d3bf">走过</span>
+<span style="--c:#edece2">可走</span><span style="--c:#647a82">障碍</span><span style="--c:#febf67">下一处探索点</span></figcaption>
+</figure>
+<article aria-live="polite">
+<b id="counter"></b><h2 id="decision"></h2><p id="reason"></p>
+<dl><div><dt>剩余步数</dt><dd id="remaining"></dd></div><div><dt>步数下界</dt><dd id="bound"></dd></div>
+<div><dt>走过格数</dt><dd id="visited"></dd></div></dl>
+<p>已执行的动作</p><div id="route"></div>
+</article>
+</section>
+<div class="controls"><button id="prev">上一步</button>
+<input type="range" min="0" id="step" aria-label="回放步数">
+<button id="next">下一步</button></div>
+<footer>拖动滑块查看当时的已知信息。问号表示尚未观察的格子，地图边界仅供读者定位。步数下界按已知路径与剩余曼哈顿距离估算，实际可能需要更多步。上方统计仅含第 40 章的 8 个任务，岔路和隔墙示例单独演示。全部动作在本地模拟器中执行。</footer>
+</main>
+<script type="application/json" id="data">__EXPLORATION_DATA__</script>
+<script>
+const report = JSON.parse(document.getElementById("data").textContent);
+const rows = [...report.examples, ...report.trials];
+const $ = id => document.getElementById(id);
+const text = (id, value) => $(id).textContent = value;
+const dir = {north:"北", east:"东", south:"南", west:"西"};
+const delta = {north:[0,-1], east:[1,0], south:[0,1], west:[-1,0]};
+const key = xy => xy.join(",");
+text("score", report.successes + " / " + report.total + " 到达目标");
+text("audit", "第 40 章 · " + report.verified_outcomes + " 步通过审计");
+rows.forEach((row, i) => {
+  const title = ["遇到死路后折返", "同一岔路，预算不足", "隔墙阻断，目标不可达"][i] || row.task;
+  $("task").add(new Option(title + "　·　预算 " + row.frames[0].remaining_actions + " 步", i));
+});
+function draw(row, frames, f) {
+  const map = $("map"), known = new Map(), visited = new Set();
+  for (const frame of frames) {
+    const [x,y] = frame.position;
+    visited.add(key(frame.position));
+    if (frame.status === "succeeded" || frame.status === "exhausted") continue;
+    for (const [name,[dx,dy]] of Object.entries(delta)) {
+      known.set(key([x+dx,y+dy]), frame.legal_actions.includes(name));
+    }
+  }
+  map.replaceChildren();
+  map.style.gridTemplateColumns = "repeat(" + row.width + ",1fr)";
+  map.setAttribute("aria-label", "位置 " + key(f.position) + "，目标 " + key(row.goal));
+  for (let y=1; y<=row.height; y++) for (let x=1; x<=row.width; x++) {
+    const pos = key([x,y]), el = document.createElement("div");
+    el.className = "cell";
+    if (known.has(pos)) el.classList.add(known.get(pos) ? "free" : "wall");
+    else el.textContent = "?";
+    if (visited.has(pos)) { el.classList.add("visited"); el.textContent = "·"; }
+    if (pos === key(row.goal)) { el.classList.add("goal"); el.textContent = "终"; }
+    if (f.frontier && pos === key(f.frontier)) { el.classList.add("frontier"); if (!el.textContent) el.textContent = "◇"; }
+    if (pos === key(f.position)) { el.classList.add("here"); el.textContent = f.status === "succeeded" ? "✓" : "我"; }
+    map.append(el);
+  }
+}
+function render() {
+  const row = rows[+$("task").value], i = +$("step").value;
+  const frames = row.frames.slice(0,i+1), f = frames[i];
+  draw(row, frames, f);
+  text("counter", "已走 " + i + " 步　/　共 " + row.actions + " 步");
+  text("visited", f.visited_cells);
+  text("bound", f.lower_bound ?? "—");
+  text("remaining", f.remaining_actions);
+  text("route", frames.slice(0,-1).map(p => dir[p.direction]).join(" → ") || "尚未出发");
+  const back = f.direction && frames.slice(0,-1).some(p =>
+    p.position.every((n,k) => n === f.position[k] + delta[f.direction][k]));
+  if (f.status === "succeeded") {
+    text("decision", "已到达目标");
+    text("reason", "共执行 " + row.verified_outcomes + " 个动作，全部通过安全审计。每次移动都使用了当时可见的合法方向。");
+  } else if (f.status === "unreachable") {
+    text("decision", "探索完毕，目标不可达");
+    text("reason", "所有能到达的格子都已走过，周围找不到新的出口。智能体停止探索。");
+  } else if (f.status === "exhausted") {
+    text("decision", "步数已用完");
+    text("reason", "本回合已经结束，智能体未到达目标。");
+  } else if (f.status === "insufficient_budget") {
+    text("decision", "步数不足，停止行动");
+    text("reason", "到达目标至少还需 " + f.lower_bound + " 步，只剩 " + f.remaining_actions + " 步。智能体保留剩余预算。");
+  } else {
+    text("decision", (back ? "折返，向" : "下一步向") + dir[f.direction] + "走");
+    text("reason", (back ? "沿已走过的路径返回，换一条路探索。" : "当前可向" + f.legal_actions.map(d=>dir[d]).join("、") + "移动。") +
+      "下一处探索点在 (" + key(f.frontier) + ")，抵达后再看周围的路。");
+  }
+  $("prev").disabled = !i;
+  $("next").disabled = i === row.actions;
+}
+function selectRow(i=0) {
+  $("step").max = rows[+$("task").value].actions;
+  $("step").value = i;
+  render();
+}
+$("task").onchange = () => selectRow();
+$("step").oninput = render;
+$("prev").onclick = () => { $("step").stepDown(); render(); };
+$("next").onclick = () => { $("step").stepUp(); render(); };
+selectRow(2);
+</script>
+</body>
+</html>

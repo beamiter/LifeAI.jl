@@ -224,6 +224,7 @@ export gridworld_tool_registry, gridworld_system_prompt, gridworld_user_prompt
 export run_qwen3_environment_loop, agent_environment_summary
 export agent_environment_trace_payload, replay_qwen3_environment_trace
 export gridworld_shortest_actions, replay_gridworld_actions
+export GridWorldExplorer, update_gridworld_explorer!, plan_gridworld_exploration
 
 # Explicit environment-event memory writeback
 export AGENT_ENVIRONMENT_MEMORY_EVENT_VERSION
