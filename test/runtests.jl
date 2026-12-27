@@ -500,6 +500,14 @@ end
             "test_gridworld_detour.jl",
         ))
     end
+
+    @testset "Chapter 228 — Trade off GridWorld steps against unknown cells" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter228_gridworld_tradeoff",
+            "test_gridworld_tradeoff.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

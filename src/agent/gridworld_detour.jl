@@ -16,6 +16,11 @@ function _gridworld_detour_bounds(explorer)
     return (; xmin, xmax, ymin, ymax)
 end
 
+function _gridworld_detour_fits(bounds)
+    (; xmin, xmax, ymin, ymax) = bounds
+    return widen(xmax - xmin + 1) * (ymax - ymin + 1) <= 65_536
+end
+
 # Count shortest suffixes without enumerating paths. A full BFS layer is
 # finalized before any successor uses its count or minimum unknown count.
 function _gridworld_detour_distances(explorer, bounds)
@@ -69,8 +74,7 @@ plan_gridworld_detour(explorer::GridWorldExplorer) = _gridworld_detour_decision(
 function _gridworld_detour_decision(explorer, prior)
     obs = explorer.observation
     bounds = _gridworld_detour_bounds(explorer)
-    (; xmin, xmax, ymin, ymax) = bounds
-    if widen(xmax - xmin + 1) * (ymax - ymin + 1) > 65_536
+    if !_gridworld_detour_fits(bounds)
         plan = _gridworld_exploration_decision(explorer, prior)
         return (; plan..., method=:frontier, choices=nothing)
     end

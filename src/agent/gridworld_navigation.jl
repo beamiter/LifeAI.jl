@@ -42,7 +42,8 @@ function _gridworld_seeded_explorer(initial, spec_sha256, views)
     return explorer
 end
 
-function _gridworld_guided_decision(explorer, prior, strategy)
+function _gridworld_guided_decision(explorer, prior, strategy, unknown_cost)
+    strategy === :tradeoff && return _gridworld_tradeoff_decision(explorer, prior, unknown_cost)
     strategy === :detour && return _gridworld_detour_decision(explorer, prior)
     strategy === :lookahead && return plan_gridworld_lookahead(explorer)
     return _gridworld_exploration_decision(explorer, prior)
@@ -69,8 +70,9 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing
         explorer = _gridworld_seeded_explorer(initial, spec.sha256,
             isnothing(guidance) ? () : guidance.views)
         strategy = isnothing(guidance) ? :frontier : guidance.strategy
+        unknown_cost = isnothing(guidance) ? nothing : guidance.unknown_cost
         while true
-            decision = _gridworld_guided_decision(explorer, prior, strategy)
+            decision = _gridworld_guided_decision(explorer, prior, strategy, unknown_cost)
             isnothing(guidance) || push!(guidance.frames, decision)
             status = decision.status
             status === :ready || break
@@ -96,7 +98,7 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing
 end
 
 """
-    run_gridworld_guided_exploration(spec, context; store, source_specs, strategy=:frontier)
+    run_gridworld_guided_exploration(spec, context; store, source_specs, strategy=:frontier, unknown_cost=nothing)
 
 Explore a fresh static GridWorld with local observations from verified prior
 tasks on the same grid. Supply the same journal and original task mapping as
@@ -104,6 +106,10 @@ for [`plan_gridworld_transfer`](@ref). A recorded open exit can guide a move
 even if nobody previously took it. This opt-in policy may explore when a
 route consisting of traversed edges is missing or too expensive. It never
 consults unseen exits, writes memory or operates a caller-owned environment.
+
+Use `strategy=:tradeoff` to compare steps against unknown cells with
+[`plan_gridworld_tradeoff`](@ref). Only this strategy accepts a nonnegative
+integer `unknown_cost` (default 1).
 
 Return the audited navigation result with `mode=:guided`, `plan=nothing`,
 source and journal identities, deduplicated nonterminal `views` and one
@@ -127,9 +133,11 @@ function run_gridworld_guided_exploration(
     store::AgentMemoryStore,
     source_specs::AbstractDict,
     strategy::Symbol=:frontier,
+    unknown_cost=nothing,
 )
-    strategy in (:frontier, :lookahead, :detour) ||
-        throw(ArgumentError("strategy must be :frontier, :lookahead or :detour"))
+    strategy in (:frontier, :lookahead, :detour, :tradeoff) ||
+        throw(ArgumentError("strategy must be :frontier, :lookahead, :detour or :tradeoff"))
+    unknown_cost = _gridworld_unknown_cost(strategy, unknown_cost)
     views = NamedTuple[]
     lookup = Dict{_GridCell,Int}()
     sources = _visit_gridworld_sources(spec, context, store, source_specs) do id, source, replay
@@ -145,7 +153,7 @@ function run_gridworld_guided_exploration(
         end
     end
     frames = NamedTuple[]
-    run = _run_gridworld_navigation(spec, nothing, true; guidance=(; views, lookup, frames, strategy))
+    run = _run_gridworld_navigation(spec, nothing, true; guidance=(; views, lookup, frames, strategy, unknown_cost))
     return (; run..., context.store_sha256, context_sha256=context.rendered_sha256,
             sources, views, frames)
 end
