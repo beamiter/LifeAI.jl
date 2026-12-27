@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 209 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter209_qwen3_continuation_calibration.md)新增 `fit_continuation_temperature`，复用候选分数，按负对数似然或 Brier 分数选择温度。[离线脚本](scripts/calibrate_mmlu_scores.jl)分开读取校准集和评估集，检查题目是否重叠。用仓库内的 40 道题选温度后，其余 160 道题的平均负对数似然从 1.905 降到 1.373，答对题数仍为 52。
+
 [第 208 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter208_qwen3_continuation_quality.md)新增 `evaluate_continuations(reports, targets)`。用标准答案评估候选覆盖率、总体准确率、负对数似然和 Brier 分数。正确答案缺席时仍计入总题数。[离线脚本](scripts/evaluate_mmlu_scores.jl)可以直接复算仓库内 200 道 MMLU 题的参考分数，也能读取已有评测的 JSONL 文件。
 
 [第 207 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter207_qwen3_continuation_distribution.md)新增 `continuation_distribution(reports; temperature=1)`。一次打分后，可以调整温度，查看每条提示词下不同答案的相对权重和熵。重复候选只计一次。[Qwen3-0.6B 示例](examples/qwen3_continuation_distribution.jl)还演示了正确答案缺席时，为什么不能用最高权重判断答案是否正确。

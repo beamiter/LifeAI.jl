@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录 Chapter 46–149、151–152、157–170、190–208
+> 收录 Chapter 46–149、151–152、157–170、190–209
 
 ## 本卷主题
 
@@ -157,6 +157,7 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 137. [Chapter 206 — 多条提示词共用候选打分与前 K 名筛选](chapter206_qwen3_prompt_batch.md)（CPU 真实权重核对）
 138. [Chapter 207 — 候选答案的相对权重与熵](chapter207_qwen3_continuation_distribution.md)（CPU 真实权重核对）
 139. [Chapter 208 — 候选覆盖率与答题质量](chapter208_qwen3_continuation_quality.md)（MMLU 分数复算与 CPU 真实权重核对）
+140. [Chapter 209 — 在独立题集上检验温度校准](chapter209_qwen3_continuation_calibration.md)（MMLU 分集评估与 CPU 真实权重核对）
 
 ## 预期能力变化
 

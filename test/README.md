@@ -150,6 +150,7 @@ test/
 | 10 | 206 | 多提示词预检、排序复用、重复输入与输出独立性。文本见第 9、10 章，BF16、MoE 和视觉分别见第 19、25 和 204 章。另有[逐条对照压力测试](episodes/episode10_qwen3_vl_efficient_generation/chapter206_qwen3_prompt_batch/stress_prompt_batch.jl) |
 | 10 | 207 | 候选分布的去重、首选下标、温度和独立批处理见[第 9 章接口测试](episodes/episode02_qwen3_end_to_end_parity/chapter09_qwen3_sampling_performance/test_continuation_distribution.jl)。另有[高精度对照及内存检查](episodes/episode10_qwen3_vl_efficient_generation/chapter207_qwen3_continuation_distribution/stress_continuation_distribution.jl) |
 | 10 | 208 | [候选覆盖率与答题质量](episodes/episode02_qwen3_end_to_end_parity/chapter09_qwen3_sampling_performance/test_continuation_quality.jl)、[MMLU 参考分数和 JSONL 复算](episodes/episode07_agent_closed_loop/chapter37_qwen3_task_quality/test_mmlu_score_replay.jl)、[NLL 与 Brier 高精度对照](episodes/episode10_qwen3_vl_efficient_generation/chapter208_qwen3_continuation_quality/stress_continuation_quality.jl) |
+| 10 | 209 | [温度校准、并列选择与分数复用](episodes/episode02_qwen3_end_to_end_parity/chapter09_qwen3_sampling_performance/test_continuation_calibration.jl)、[MMLU 分集及交叉重复检查](episodes/episode07_agent_closed_loop/chapter37_qwen3_task_quality/test_mmlu_calibration.jl)、[极端分数和随机批次对照](episodes/episode10_qwen3_vl_efficient_generation/chapter209_qwen3_continuation_calibration/stress_continuation_calibration.jl) |
 | 12 | 171 | ViT 分块、逐头注意力数值对照、位置插值、分类与反向传播 |
 | 13 | 172 | AE 和 VAE 的向量及空间表示、高斯重参数化、KL、随机状态、重建项与训练梯度 |
 | 13 | 173 | 码本最近邻分块、重复编号梯度、直通估计、VQ-VAE 离散编解码与训练 |

@@ -21,15 +21,43 @@ function _continuation_quality_row(report, target, temperature)
     target_index = d.indices[slot]
     correct = d.best_index == target_index
     probability = d.probabilities[slot]
-    logp = d.logprobs[slot]
+    (; nll, brier) = _continuation_losses(d.probabilities, d.logprobs, slot)
+    return (; d.best_index, target_index, correct, probability, nll, brier)
+end
+
+function _continuation_losses(probabilities, logprobs, slot)
+    logp = logprobs[slot]
     nll = iszero(logp) ? 0.0 : -logp
     # The target probability can round to one while its log still resolves
     # the small residual. All other classes have a target weight of zero.
     residual = expm1(logp)
-    brier = sum(eachindex(d.probabilities)) do i
-        abs2(i == slot ? residual : d.probabilities[i])
+    brier = sum(eachindex(probabilities)) do i
+        abs2(i == slot ? residual : probabilities[i])
     end
-    return (; d.best_index, target_index, correct, probability, nll, brier)
+    return (; nll, brier)
+end
+
+function _continuation_evaluation_length(reports, targets)
+    reports isa Union{AbstractVector,Tuple} && targets isa Union{AbstractVector,Tuple} ||
+        throw(ArgumentError("expected a report and target or two vectors or tuples"))
+    n = _sampling_length(reports, "reports")
+    n == _sampling_length(targets, "targets") ||
+        throw(ArgumentError("each report must have exactly one target"))
+    return n
+end
+
+function _continuation_mean_losses(results, covered)
+    mean_brier = sum(row -> something(row.brier, 0.0), results) / covered
+    # Even a finite mean can overflow if the unscaled losses are summed.
+    # Keep zero and infinite maxima unchanged to avoid 0/0 and Inf/Inf.
+    peak = maximum(row -> something(row.nll, 0.0), results)
+    mean_nll = if iszero(peak) || isinf(peak)
+        peak
+    else
+        scaled = sum(row -> something(row.nll, 0.0) / peak, results)
+        (scaled / covered) * peak
+    end
+    return (; mean_nll, mean_brier)
 end
 
 """
@@ -53,7 +81,8 @@ The result also includes `temperature` and a `results` vector in input order.
 Each row gives `best_index`, `target_index`, `correct`, target `probability`,
 `nll` and `brier`. Absent answers have `nothing` for the target index and
 all three scores. Probabilities are relative to each report's candidates
-under [`continuation_distribution`](@ref).
+under [`continuation_distribution`](@ref). To choose a temperature from
+separate calibration reports, use [`fit_continuation_temperature`](@ref).
 """
 function evaluate_continuations(report::NamedTuple, target; temperature=1)
     return evaluate_continuations((report,), (target,); temperature)
@@ -61,11 +90,7 @@ end
 
 function evaluate_continuations(reports, targets; temperature=1)
     t = _continuation_temperature(temperature)
-    reports isa Union{AbstractVector,Tuple} && targets isa Union{AbstractVector,Tuple} ||
-        throw(ArgumentError("expected a report and target or two vectors or tuples"))
-    n = _sampling_length(reports, "reports")
-    n == _sampling_length(targets, "targets") ||
-        throw(ArgumentError("each report must have exactly one target"))
+    n = _continuation_evaluation_length(reports, targets)
 
     # Pair by position even when the two input vectors have different axes.
     results = map(0:(n - 1)) do i
@@ -76,16 +101,7 @@ function evaluate_continuations(reports, targets; temperature=1)
     covered_accuracy = mean_nll = mean_brier = nothing
     if covered > 0
         covered_accuracy = correct / covered
-        mean_brier = sum(row -> something(row.brier, 0.0), results) / covered
-        # Even a finite mean can overflow if the unscaled losses are summed.
-        # Keep zero and infinite maxima unchanged to avoid 0/0 and Inf/Inf.
-        peak = maximum(row -> something(row.nll, 0.0), results)
-        mean_nll = if iszero(peak) || isinf(peak)
-            peak
-        else
-            scaled = sum(row -> something(row.nll, 0.0) / peak, results)
-            (scaled / covered) * peak
-        end
+        (; mean_nll, mean_brier) = _continuation_mean_losses(results, covered)
     end
     return (; count=n, covered, correct, coverage=covered / n, accuracy=correct / n,
             covered_accuracy, mean_nll, mean_brier, temperature=t, results)

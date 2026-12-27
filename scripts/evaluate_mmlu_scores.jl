@@ -22,7 +22,7 @@ function frozen_items()
         index = pop!(answers, row.id, nothing)
         index !== nothing && index == row.answer_index ||
             throw(ArgumentError("unknown, repeated or mismatched MMLU item $(row.id)"))
-        (row.logprobs, index + 1)
+        (; row.id, row.prompt_sha256, scores=row.logprobs, target=index + 1)
     end
 end
 
@@ -42,14 +42,14 @@ function saved_items(io)
         detail = get(row, :detail, nothing)
         detail isa JSON3.Object && haskey(detail, :logprobs) ||
             throw(ArgumentError("missing logprobs for $id"))
-        (detail.logprobs, target)
+        (; id, prompt_sha256=get(row, :prompt_sha256, nothing), scores=detail.logprobs, target)
     end
 end
 
-function evaluate(path=nothing; temperature=1)
-    items = isnothing(path) ? frozen_items() : open(saved_items, path)
+function score_inputs(items)
     isempty(items) && throw(ArgumentError("no MMLU items to evaluate"))
-    reports = map(items) do (scores, _)
+    reports = map(items) do item
+        scores = item.scores
         scores isa AbstractVector && length(scores) == length(LifeAI.MMLU_LETTERS) ||
             throw(ArgumentError("expected four MMLU log probabilities per question"))
         # The four labels are distinct. Use local IDs for A through D since
@@ -57,7 +57,12 @@ function evaluate(path=nothing; temperature=1)
         rows = [(; token_ids=[i], logprob=score) for (i, score) in enumerate(scores)]
         (; ranking=:sum, results=rows)
     end
-    return LifeAI.evaluate_continuations(reports, last.(items); temperature)
+    return reports, [item.target for item in items]
+end
+
+function evaluate(path=nothing; temperature=1)
+    items = isnothing(path) ? frozen_items() : open(saved_items, path)
+    return LifeAI.evaluate_continuations(score_inputs(items)...; temperature)
 end
 
 function main(args)
