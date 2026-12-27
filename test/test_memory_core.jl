@@ -179,6 +179,103 @@ if isdefined(@__MODULE__, :LifeAI)
             ).rendered == context.rendered
         end
     end
+
+    @testset "agent memory filters records before ranking" begin
+        mktempdir() do directory
+            store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
+            for (i, metadata) in enumerate((
+                (; source="notes", room="west"),
+                (; source="notes", room="east", tag=""),
+                (; source="notes", room="east"),
+                (; source="events", room="east"),
+            ))
+                append_agent_memory!(store, "item $i"; id="id-$i", metadata)
+            end
+            index = LifeAI.build_agent_memory_index(store, Float32[1 3 3 1; 0 4 4 0])
+            query = Float32[1, 0]
+            queries = Float32[1 -1 1; 0 0 0]
+            fields = (; source="notes", room="east")
+            options = (; metadata_filter=fields, top_k=3)
+            full = LifeAI.retrieve_agent_memory(index, query; top_k=4)
+            cutoff = full[3].score
+            hits = LifeAI.retrieve_agent_memory(index, query; options..., min_score=cutoff)
+            @test [h.id for h in hits] == ["id-2", "id-3"]
+            @test [h.rank for h in hits] == [1, 2]
+            @test [h.score for h in hits] == [h.score for h in full[3:4]]
+            @test only(LifeAI.retrieve_agent_memory(
+                index, query; top_k=1, metadata_filter=Dict("source"=>"notes", "room"=>"east"),
+            )).id == "id-2"
+            @test only(LifeAI.retrieve_agent_memory(
+                index, query; top_k=4, metadata_filter=(; tag=""),
+            )).id == "id-2"
+            @test isempty(LifeAI.retrieve_agent_memory(
+                index, query; options..., min_score=nextfloat(Float64(cutoff)),
+            ))
+            @test [h.id for h in LifeAI.retrieve_agent_memory(
+                index, query; top_k=4, metadata_filter=Dict(),
+            )] == [h.id for h in full]
+
+            groups = LifeAI.retrieve_agent_memory(index, queries; options..., min_score=0)
+            @test [length(group) for group in groups] == [2, 0, 2]
+            groups[1][1].metadata["room"] = "changed"
+            @test groups[3][1].metadata["room"] == index.records[2].metadata["room"] == "east"
+            absent = (; top_k=1, metadata_filter=(; room="EAST"))
+            @test all(isempty, LifeAI.retrieve_agent_memory(index, queries; absent...))
+            @test_throws ArgumentError LifeAI.retrieve_agent_memory(index, zeros(2); absent...)
+            @test LifeAI.retrieve_agent_memory_context(index, "alpha", query; absent...) === nothing
+
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            for invalid in ("notes", [1], (; room=1), Dict("" => "east"),
+                            Dict{Any,String}("room"=>"east", :room=>"west"))
+                @test_throws ArgumentError LifeAI.search_agent_memory(
+                    fixture, index, "alpha"; top_k=1, metadata_filter=invalid, max_length=32,
+                )
+            end
+            @test isempty(fixture.batches)
+            searched = LifeAI.search_agent_memory(
+                fixture, index, ["alpha", "beta"]; options..., max_length=32, batch_size=1,
+            )
+            @test [first(group).id for group in searched] == ["id-2", "id-2"]
+            @test first(searched[1]).score == cutoff
+            @test length.(fixture.batches) == [1, 1]
+            @test LifeAI.search_agent_memory_context(
+                fixture, index, "alpha"; absent..., max_length=32,
+            ) === nothing
+            context = LifeAI.search_agent_memory_context(
+                fixture, index, "alpha"; options..., max_length=32,
+            )
+            @test LifeAI.validate_agent_memory_context(context; store) === context
+            @test context.rendered == LifeAI.retrieve_agent_memory_context(
+                index, "alpha", query; options...,
+            ).rendered
+            @test [h.id for h in context.hits] == ["id-2", "id-3"]
+        end
+    end
+
+    @testset "filtered memory matches a full scan for large and small top_k" begin
+        # Many tied scores straddle the cutoff in both ranking algorithms.
+        n = 256
+        records = [
+            AgentMemoryRecord("row-$i", i, "row", Dict("group" => string(i % 3)),
+                              _memory_test_hash("row"))
+            for i in 1:n
+        ]
+        store = AgentMemoryStore("in-memory", records, Dict(r.id => r.sequence for r in records))
+        embeddings = repeat(Float32[1 -1 3 -3; 0 0 4 4], 1, n ÷ 4)
+        index = LifeAI.build_agent_memory_index(store, embeddings)
+        queries = Float32[1 -1 0; 0 0 -1]
+        full = LifeAI.retrieve_agent_memory(index, queries; top_k=n)
+        for k in (1, 16, 17, 64, n)
+            groups = LifeAI.retrieve_agent_memory(
+                index, queries; top_k=k, metadata_filter=(; group="1"),
+            )
+            for (all_hits, hits) in zip(full, groups)
+                expected = first(filter(h -> h.metadata["group"] == "1", all_hits), k)
+                @test [(h.id, h.score) for h in hits] == [(h.id, h.score) for h in expected]
+                @test [h.rank for h in hits] == collect(1:length(expected))
+            end
+        end
+    end
 end
 
 @testset "memory resource and persistence contracts" begin

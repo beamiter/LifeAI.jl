@@ -869,9 +869,8 @@ function select_gridworld_memory_context(
 end
 
 """
-Retrieve semantic candidates, filter them to validated events for the exact active
-spec, and then freeze a safe context. Cross-spec records can remain in the shared
-index but can never cross this injection boundary.
+Rank only events claiming the exact active spec, then validate every selected
+route by replay. A malformed selected event fails the entire request.
 """
 function retrieve_gridworld_memory_context(
     index::AgentMemoryIndex,
@@ -880,33 +879,23 @@ function retrieve_gridworld_memory_context(
     query_embedding::AbstractVector;
     top_k::Integer=1,
 )
-    count = Int(top_k)
+    count = _strict_host_int(top_k, "top_k")
     count > 0 || throw(ArgumentError("top_k must be positive"))
-    candidates = retrieve_agent_memory(
+    selected = retrieve_agent_memory(
         index,
         query_embedding;
-        top_k=length(index.records),
+        top_k=min(count, length(index.records)),
+        metadata_filter=(;
+            record_kind="environment_event",
+            task_id=spec.id,
+            spec_sha256=spec.sha256,
+        ),
     )
-    selected = AgentMemoryHit[]
-    for hit in candidates
-        get(hit.metadata, "record_kind", "") == "environment_event" || continue
-        get(hit.metadata, "task_id", "") == spec.id || continue
-        get(hit.metadata, "spec_sha256", "") == spec.sha256 || continue
-        validate_agent_environment_memory_record(_environment_memory_record(hit), spec)
-        push!(selected, AgentMemoryHit(
-            length(selected) + 1,
-            hit.id,
-            hit.sequence,
-            hit.text,
-            hit.score,
-            copy(hit.metadata),
-        ))
-        length(selected) == count && break
-    end
     isempty(selected) && throw(ArgumentError(
         "memory index contains no validated event for GridWorld spec $(repr(spec.id))",
     ))
-    return agent_memory_context(query, selected; store_sha256=index.store_sha256)
+    context = agent_memory_context(query, selected; store_sha256=index.store_sha256)
+    return _validated_gridworld_memory_context(context, spec)
 end
 
 """Return and validate every environment-event record in a mixed memory store."""

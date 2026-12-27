@@ -68,6 +68,43 @@ groups = retrieve_qwen3_semantic_memory(memory, queries; top_k=3, min_score=0.8)
 
 阈值比较发生在排名后、复制元数据前，使用返回的 Float32 分数直接与给定阈值比较。它能减少低分条目的元数据复制，计算相似度时仍需遍历全部文档。
 
+## 按来源和任务检索持久记忆
+
+同一份日志可以记录多个任务。用 `metadata_filter` 指定需要的字段后，只有每个字段都匹配的记录才参与前 `top_k` 名的竞争。下面查询东区的笔记。西区记录的余弦分数是 1，东区记录为 0.6，设置 `top_k=1` 仍能找到东区记录。
+
+```julia
+using LifeAI
+
+mktempdir() do directory
+    store = load_agent_memory_store(joinpath(directory, "memory.jsonl"); create=true)
+    append_agent_memory!(store, "西区入口"; id="west", metadata=(; source="notes", room="west"))
+    append_agent_memory!(store, "东区入口"; id="east", metadata=(; source="notes", room="east"))
+    index = build_agent_memory_index(store, Float32[1 3; 0 4])
+    query = Float32[1, 0]
+    filter = (; source="notes", room="east")
+    hits = retrieve_agent_memory(index, query; top_k=1, metadata_filter=filter)
+    @assert only(hits).id == "east"
+    @assert retrieve_agent_memory_context(
+        index, "入口", query; top_k=1, metadata_filter=filter, min_score=0.7,
+    ) === nothing
+end
+```
+
+`retrieve_agent_memory`、`search_agent_memory` 和各自的 `_context` 接口都接受这个参数。可传字典或命名元组，键为字符串或符号，值为字符串，区分大小写。缺少字段与字段值为空串不同。空字典或 `nothing` 表示不限制来源。`top_k` 的上限仍是索引总条数，匹配不足时只返回实际命中。日志、指纹和上下文渲染格式保持不变。
+
+每批查询共用一份按记录排列的位掩码。有匹配时仍然对完整向量库计算 Float32 相似度，再屏蔽不匹配的分数，以保持原有精度和同分顺序。GridWorld 按事件类型、任务 ID 和环境规格摘要限定候选，逐条重放入选路线。无匹配事件或重放失败时继续报错。
+
+### GridWorld 混合日志基准
+
+[基准脚本](../benchmarks/gridworld_memory.jl)将第 42 章的 8 条真实事件与 9,992 条普通记录写入临时日志，为每条记录生成固定的 256 维向量。用第二个任务的向量查询第一个任务，检查相似度最高的跨任务事件会被排除，并核对返回文本与按 ID 指定的路线完全一致。测量包括检索、重放校验和上下文构造，不含日志加载、建库或模型前向。
+
+在 Zen 4 云主机上使用 Julia 1.12.6 和单线程 OpenBLAS，分别加载两版相关源码。预热后执行 9 次，单次调用累计分配量的中位数从 `b6148dd` 的 11,305,136 字节降至 165,880 字节，减少 98.53%。两版返回的得分均为 0.07730645，上下文文本摘要一致。这项收益来自避免为整库构造命中对象和复制元数据。该实验使用合成向量，不衡量模型检索准确率。
+
+```sh
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=. benchmarks/gridworld_memory.jl
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=/path/to/b6148dd benchmarks/gridworld_memory.jl
+```
+
 ## 复现
 
 在本轮代码的仓库根目录运行。要对照基线，保留当前脚本路径，将 `--project` 指向已安装锁定依赖的基线检出目录。脚本自动识别是否支持矩阵检索。两次运行须使用相同的 Julia、编译选项和线程数。

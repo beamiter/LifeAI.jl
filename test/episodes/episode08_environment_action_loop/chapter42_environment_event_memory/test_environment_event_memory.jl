@@ -429,6 +429,43 @@ end
         "ArgumentError: agent loop step :valid validity requires calls and no invalid blocks"
 end
 
+@testset "Chapter 42 — exact-spec ranking precedes replay" begin
+    tasks = load_gridworld_tasks(CHAPTER42_TASKS).tasks
+    policy = gridworld_successful_episode_memory_policy()
+    mktempdir() do directory
+        store = load_agent_memory_store(joinpath(directory, "memory.jsonl"); create=true)
+        ids = String[]
+        for (i, task) in enumerate((tasks[2], tasks[1], tasks[1]))
+            trace = _chapter42_trace(task, gridworld_shortest_actions(task.spec))
+            report = append_agent_environment_events!(
+                store, trace, task.spec; run_id="chapter42/filter/$i", policy,
+            )
+            push!(ids, only(report.event_ids))
+        end
+        # The strongest raw match belongs to another task. The two matching
+        # routes tie, so the first journal entry must win even at top_k=1.
+        index = build_agent_memory_index(store, Float32[1 0 0; 0 1 1])
+        spec = tasks[1].spec
+        query = Float32[1, 0]
+        select(k) = retrieve_gridworld_memory_context(index, spec, "route", query; top_k=k)
+        @test only(select(1).hits).id == ids[2]
+        context = select(4)
+        @test [h.id for h in context.hits] == ids[2:3]
+        @test [h.rank for h in context.hits] == [1, 2]
+        @test all(iszero(h.score) for h in context.hits)
+        @test validate_agent_memory_context(context; store) === context
+        for k in (true, 0, big(typemax(Int)) + 1)
+            @test_throws ArgumentError select(k)
+        end
+        @test_throws ArgumentError retrieve_gridworld_memory_context(
+            index, tasks[3].spec, "route", query,
+        )
+        # A corrupt selected route must fail, even with a valid runner-up.
+        index.records[2].metadata["transition_chain_sha256"] = "0"^64
+        @test_throws ArgumentError select(1)
+    end
+end
+
 @testset "Chapter 42 — delayed context injection and tokenizer-only replay" begin
     tasks = load_gridworld_tasks(CHAPTER42_TASKS).tasks
     policy = gridworld_successful_episode_memory_policy()
