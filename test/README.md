@@ -148,6 +148,7 @@ test/
 | 10 | 204 | 在图像、视频和批量生成之间共用候选，核对打分、缓存与游标隔离。文本见第 9、10 章，BF16 和 MoE 见第 19、25 章。另有[候选打分](episodes/episode10_qwen3_vl_efficient_generation/chapter204_qwen3_candidate_reuse/stress_candidate_reuse.jl)和[生成约束](episodes/episode10_qwen3_vl_efficient_generation/chapter204_qwen3_candidate_reuse/stress_candidate_constraints.jl)两套压力测试 |
 | 10 | 205 | 去重后取前 K 名，核对首次出现的下标、并列和预检失败。文本见第 9、10 章，BF16、MoE 和视觉分别见第 19、25 和 204 章。另有[穷举对照](episodes/episode10_qwen3_vl_efficient_generation/chapter205_qwen3_distinct_top/stress_distinct_top.jl)和[单词元内存检查](episodes/episode10_qwen3_vl_efficient_generation/chapter205_qwen3_distinct_top/stress_single_token_top.jl) |
 | 10 | 206 | 多提示词预检、排序复用、重复输入与输出独立性。文本见第 9、10 章，BF16、MoE 和视觉分别见第 19、25 和 204 章。另有[逐条对照压力测试](episodes/episode10_qwen3_vl_efficient_generation/chapter206_qwen3_prompt_batch/stress_prompt_batch.jl) |
+| 10 | 207 | 候选分布的去重、首选下标、温度和独立批处理见[第 9 章接口测试](episodes/episode02_qwen3_end_to_end_parity/chapter09_qwen3_sampling_performance/test_continuation_distribution.jl)。另有[高精度对照及内存检查](episodes/episode10_qwen3_vl_efficient_generation/chapter207_qwen3_continuation_distribution/stress_continuation_distribution.jl) |
 | 12 | 171 | ViT 分块、逐头注意力数值对照、位置插值、分类与反向传播 |
 | 13 | 172 | AE 和 VAE 的向量及空间表示、高斯重参数化、KL、随机状态、重建项与训练梯度 |
 | 13 | 173 | 码本最近邻分块、重复编号梯度、直通估计、VQ-VAE 离散编解码与训练 |

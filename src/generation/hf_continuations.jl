@@ -169,8 +169,9 @@ Only the final prompt position is projected to vocabulary logits.
 The prompt is processed once. Each distinct nonempty proper prefix is
 decoded once, counted in `decode_steps`. Duplicate candidates and candidates
 that are prefixes of others are supported. Both `:dynamic` and `:static`
-caches are local to the call. Use [`continuation_consensus`](@ref) to
-check whether different prompts favor the same candidate. For repeated
+caches are local to the call. Use [`continuation_distribution`](@ref) for
+relative weights over distinct candidates or [`continuation_consensus`](@ref)
+to check whether different prompts favor the same candidate. For repeated
 scoring of one prompt, pass the result of [`prepare_hf_scoring`](@ref)
 and a new candidate list to `score_hf_continuations`. For repeated answer
 lists, use [`prepare_hf_candidates`](@ref). Use [`top_hf_continuations`](@ref)

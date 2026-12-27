@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 207 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter207_qwen3_continuation_distribution.md)新增 `continuation_distribution(reports; temperature=1)`。一次打分后，可以调整温度，查看每条提示词下不同答案的相对权重和熵。重复候选只计一次。[Qwen3-0.6B 示例](examples/qwen3_continuation_distribution.jl)还演示了正确答案缺席时，为什么不能用最高权重判断答案是否正确。
+
 [第 206 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter206_qwen3_prompt_batch.md)让 `score_hf_continuations` 和 `top_hf_continuations` 接受一组已预填充的提示词。共用候选分词和排序，每条提示词分别返回完整分数或前 K 名。[Qwen3-0.6B CPU 基准](benchmarks/hf_prompt_batch.jl)中，三条预填充提示词从 63 个单词元标签中各取前 5 个不同答案，逐条传入字符串需要 318.19 微秒，整组传入需要 120.64 微秒。
 
 [第 205 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter205_qwen3_distinct_top.md)为 `top_hf_continuations` 增加 `distinct=true`。相同词元序列只占一个名额，返回首次出现的下标，默认仍保留重复项。[Qwen3-0.6B 示例](examples/qwen3_distinct_top.jl)对照两种排名。[单词元筛选基准](benchmarks/hf_distinct_top.jl)中，复用含 65,536 个不同答案的候选集取前 8 名，单次分配从 526,024 降到 1,728 字节。
