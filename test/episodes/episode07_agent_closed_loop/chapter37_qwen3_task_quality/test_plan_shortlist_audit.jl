@@ -1,0 +1,92 @@
+module Chapter37PlanShortlistAudit
+using Test
+using JSON3
+
+include(joinpath(@__DIR__, "..", "..", "..", "..", "scripts", "plan_shortlist_audit.jl"))
+
+function output(args)
+    io = IOBuffer()
+    PlanShortlistAudit.main(args; io)
+    return String(take!(io))
+end
+
+plan(args) = only(JSON3.read(output([args; "--json"])))
+
+@testset "Plan fixed shortlist audits from the Chapter 216 example rate" begin
+    rows = JSON3.read(output(["--json"]))
+    @test [p.misses for p in rows] == collect(0:3)
+    @test all(p -> p.shortlist_rate == 13/40 && p.assurance == 0.9, rows)
+    @test all(p -> p.max_miss == 0.1 && p.confidence == 0.95 && p.max_count == 1_000_000, rows)
+    @test all(p -> p.status == "ready" && p.upper_miss <= p.max_miss, rows)
+    @test [p.required_shortlists for p in rows] == [29, 46, 61, 76]
+    @test [p.questions for p in rows] == [107, 164, 213, 263]
+    @test [p.probability for p in rows] ≈ [0.904002058516742, 0.904567901365272,
+                                           0.900145541753088, 0.906478865669398] rtol=1e-12
+    summary = output(String[])
+    @test occursin("collecting enough shortlists", summary) && occursin("questions 164", summary)
+    csv = split(chomp(output(["--csv"])), '\n')
+    @test length(csv) == 5
+    @test first(csv) == "misses,max_miss,confidence,shortlist_rate,assurance,max_count,status," *
+                        "required_shortlists,upper_miss,questions,probability"
+    for (line, row) in zip(csv[2:end], rows)
+        fields = split(line, ',')
+        @test length(fields) == length(row)
+        @test fields[7] == row.status
+        @test parse(Int, fields[8]) == row.required_shortlists
+        @test parse(Int, fields[10]) == row.questions
+        @test parse(Float64, fields[11]) ≈ row.probability
+    end
+end
+
+@testset "One scenario, exact boundaries, and missing values" begin
+    args = ["--misses", "1", "--confidence", "0.5", "--max-miss", "0.5",
+            "--shortlist-rate", "0.5", "--assurance", "0.5"]
+    p = plan([args; "--max-count"; "5"])
+    @test p.status == "ready" && p.required_shortlists == 3 && p.questions == 5
+    @test p.upper_miss == 0.5 && p.probability ≈ 0.5
+    capped = plan([args; "--max-count"; "4"])
+    @test capped.status == "limit" && capped.required_shortlists == 3
+    @test isnothing(capped.questions) && isnothing(capped.probability)
+    @test endswith(chomp(output(["--csv"; args; "--max-count"; "4"])), ",limit,3,0.5,,")
+    zero = ["--misses", "0"]
+    short = plan([zero; "--max-count"; "28"])
+    @test short.status == "limit" && isnothing(short.required_shortlists) && isnothing(short.upper_miss)
+    for (flag, value, status) in (("--shortlist-rate", "0", "no_shortlists"),
+                                  ("--assurance", "1", "unattainable"),
+                                  ("--max-miss", "0", "impossible"))
+        result = plan([zero; flag; value])
+        @test result.status == status && isnothing(result.questions) && isnothing(result.probability)
+    end
+    certain = plan([zero; "--shortlist-rate"; "1"; "--assurance"; "1"])
+    @test certain.status == "ready" && certain.questions == 29 && certain.probability == 1
+end
+
+@testset "CLI validation and offline report" begin
+    @test output(["-h"]) == output(["--help"])
+    @test occursin("--shortlist-rate", output(["--help"]))
+    for args in (["--csv", "--html"], ["--json", "--csv"], ["--html", "--html"],
+                 ["--unknown"], ["file.jsonl"], ["--help", "--csv"])
+        @test_throws ArgumentError output(args)
+    end
+    for key in ("--misses", "--max-miss", "--confidence", "--shortlist-rate", "--assurance", "--max-count")
+        @test_throws ArgumentError output([key])
+        for bad in ("-1", "NaN", "Inf", "bad")
+            @test_throws ArgumentError output([key, bad])
+        end
+        value = key in ("--misses", "--max-count") ? "2" : "0.5"
+        @test_throws ArgumentError output([key, value, key, value])
+    end
+    for args in (["--max-miss", "1.1"], ["--confidence", "0"], ["--confidence", "1"],
+                 ["--shortlist-rate", "1.01"], ["--assurance", "0"], ["--assurance", "1.001"],
+                 ["--misses", "1.5"], ["--misses", "1000000001"], ["--max-count", "1000000001"],
+                 ["--max-count", "0"], ["--max-count", "10.5"])
+        @test_throws ArgumentError output(args)
+    end
+    for args in (["--html"], ["--shortlist-rate", "0", "--html"])
+        html = output(args)
+        @test occursin("lang=\"zh-CN\"", html) && occursin("候选", html)
+        @test !occursin(r"<script\b|\son\w+\s*=|javascript:|@import\b|(?:href|src)\s*=|url\("i, html)
+    end
+end
+
+end

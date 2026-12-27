@@ -16,14 +16,55 @@ function _margin_log_tail(n, k, x)
     return logmass + log(total)
 end
 
-function _margin_bound_reached(n, k, x, confidence)
-    # Leave headroom for intermediate underflow before the subnormal range.
-    if confidence < 1e-280
-        return _margin_log_tail(n, k, x) >= log(confidence)
+# Float64 rates are dyadic. Sum the shorter side of the distribution
+# with a shared integer denominator, then compare without rounding.
+function _exact_audit_tail(n, k, rate::Rational{BigInt})
+    a, b = numerator(rate), denominator(rate)
+    lower = k <= n - k + 1
+    u, v = lower ? (a, b - a) : (b - a, a)
+    term = total = v^n
+    for i in 1:min(k - 1, n - k)
+        term = div(term * (n - i + 1) * u, i * v)
+        total += term
     end
-    p, q = beta_inc(k, n - k + 1, x)
+    mass = total // b^n
+    return lower ? 1 - mass : mass
+end
+
+const _SMALL_AUDIT = 128
+
+# Return P(Binomial(n, x) >= k) and compare it to the target using the
+# smaller tail. Both the audit and its prospective plan include equality.
+function _audit_binomial_tail(n, k, x, target)
+    p, q = if n == 1
+        return x, x >= target
+    elseif x == 0.5 && k == n - k + 1
+        return 0.5, 0.5 >= target
+    elseif k == 1
+        lognone = n * log1p(-x)
+        (-expm1(lognone), exp(lognone))
+    elseif k == n
+        (x^n, -expm1(n * log(x)))
+    else
+        beta_inc(k, n - k + 1, x)
+    end
     isfinite(p) && isfinite(q) || error("nonfinite binomial tail")
-    return confidence <= 0.5 ? p >= confidence : q <= 1 - confidence
+    value, limit = target <= 0.5 ? (p, target) : (q, 1 - target)
+    # Near a boundary, recompute rather than accepting within a tolerance.
+    # For larger n, only expand compact dyadics (at most 4096 fraction bits).
+    if n <= 4096 && abs(value - limit) <= max(256 * eps(limit), 1e-12 * limit)
+        rate = Rational{BigInt}(x)
+        bits = ndigits(denominator(rate); base=2) - 1
+        if n <= _SMALL_AUDIT || n * bits <= 4096
+            exact = _exact_audit_tail(n, k, rate)
+            return Float64(exact), exact >= Rational{BigInt}(target)
+        end
+    end
+    if target < 1e-280 && p < 1e-280 && k > 1
+        logp = _margin_log_tail(n, k, x)
+        return exp(logp), logp >= log(target)
+    end
+    return p, target <= 0.5 ? p >= target : q <= 1 - target
 end
 
 # One-sided Clopper-Pearson upper endpoint, conditional on answering.
@@ -33,10 +74,10 @@ function _margin_risk_upper(errors::Int, answered::Int, confidence::Float64)
     answered == 0 && return nothing
     errors == answered && return 1.0
     answered == 1 && return confidence
-    if errors == 0
+    if answered > _SMALL_AUDIT && errors == 0
         return max(nextfloat(0.0), -expm1(log1p(-confidence) / answered))
     end
-    errors == answered - 1 && return exp(log(confidence) / answered)
+    answered > _SMALL_AUDIT && errors == answered - 1 && return exp(log(confidence) / answered)
 
     # A symmetric beta distribution has median exactly 1/2. Rounding
     # at this point could otherwise reverse a decision at equality.
@@ -44,7 +85,7 @@ function _margin_risk_upper(errors::Int, answered::Int, confidence::Float64)
     lo, hi = 0.0, 1.0
     while nextfloat(lo) < hi
         mid = lo + (hi - lo) / 2
-        if _margin_bound_reached(answered, errors + 1, mid, confidence)
+        if last(_audit_binomial_tail(answered, errors + 1, mid, confidence))
             hi = mid
         else
             lo = mid

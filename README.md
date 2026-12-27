@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 217 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter217_qwen3_shortlist_planning.md)在采集前估算审核需要的样本量。按 1 次遗漏、遗漏率上限 10% 和 95% 单侧置信水平规划，至少需要 46 份候选。若展示率固定为 32.5%，准备 164 道题有约 90.46% 的概率收齐候选。[离线脚本](scripts/plan_shortlist_audit.jl)可比较不同假设并导出中文报告。
+
 [第 216 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter216_qwen3_shortlist_audit.md)独立审核候选提示漏掉正确答案的风险。13 份候选中有 1 份遗漏，观测遗漏率为 7.69%，95% 单侧置信上界为 31.63%，超过 10% 的限制。[离线脚本](scripts/mmlu_shortlist_audit.jl)可比较审核前后的提示数量和命中情况。
 
 [第 215 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter215_qwen3_continuation_triage.md)评估模型拒答后能否帮人缩小选择范围。80 道 MMLU 留出题全部需要人工判断，其中 27 道能缩小到两三个选项，24 道保留了正确答案。[离线脚本](scripts/mmlu_triage.jl)可导出中文报告和不含标准答案的逐题记录。

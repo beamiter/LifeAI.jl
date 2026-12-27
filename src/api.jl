@@ -266,6 +266,7 @@ export apply_continuation_margin, evaluate_continuation_margin
 export ContinuationMarginAudit, audit_continuation_margin
 export ContinuationTriage, fit_continuation_triage, apply_continuation_triage, evaluate_continuation_triage
 export ContinuationShortlistAudit, audit_continuation_shortlists
+export plan_continuation_shortlist_audit
 export MMLUItem, GSM8KItem, EvalTaskSet, EvalItemResult, load_eval_tasks
 export mmlu_loglikelihood_prompt, mmlu_chat_messages, gsm8k_chat_messages
 export mmlu_loglikelihood_scores, extract_mmlu_letter, extract_gsm8k_answer
