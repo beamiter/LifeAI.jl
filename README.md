@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 224 章](notes/episodes/episode08_environment_action_loop/chapter224_gridworld_guidance.md)让智能体用旧任务沿途看到的出口探索新路线。穷举固定起终点的 2,048 种 5×3 布局，6 步内从零探索到达 544 次，带着旧观测到达 681 次。运行 `julia --project=. scripts/guide_gridworld_exploration.jl --html > guidance.html` 可同步查看双方当时知道的地图，包括旧观测导致绕路的反例。
+
+[生成、记忆与评估](notes/cpu_generation_memory.md)支持用 `return_details=true` 获取停止原因与实际词元数，用 `mmr_lambda` 减少相似记忆重复入选。分差和分流评估新增仅统计模式。
+
 [第 223 章](notes/episodes/episode08_environment_action_loop/chapter223_gridworld_transfer.md)让智能体把同一地图上不同任务的旧路线接起来，缺少通路时再探索。在 512 种固定端点的 4×3 布局中，5 步内从零探索到达 208 次，仅复用记忆到达 232 次，结合两者到达全部 239 个可达目标。运行 `julia --project=. scripts/transfer_gridworld_routes.jl --html > transfer.html` 可回放六种条件。
 
 [生成、记忆与评估](notes/cpu_generation_memory.md)新增跨词元的文本停止标记 `stop_strings`，支持用读取记忆的模型分词器设置 `max_context_tokens`。分组评估可用 `summary_only=true` 只保留统计量。

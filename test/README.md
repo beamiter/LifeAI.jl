@@ -43,7 +43,8 @@ test/
     │   ├── chapter220_gridworld_memory_routes/
     │   ├── chapter221_gridworld_exploration/
     │   ├── chapter222_gridworld_revisits/
-    │   └── chapter223_gridworld_transfer/
+    │   ├── chapter223_gridworld_transfer/
+    │   └── chapter224_gridworld_guidance/
     ├── episode09_qwen3_vl_multimodal_perception/
     │   ├── chapter43_qwen3_vl_vision_architecture/
     │   ├── chapter44_qwen3_vl_multimodal_prefill/
@@ -129,6 +130,7 @@ test/
 | 08 | 221 | [局部探索、折返、不可达判断与观察一致性](episodes/episode08_environment_action_loop/chapter221_gridworld_exploration/test_gridworld_exploration.jl) |
 | 08 | 222 | [探索记忆写入、审计核验和只读复访](episodes/episode08_environment_action_loop/chapter222_gridworld_revisits/test_gridworld_revisits.jl) |
 | 08 | 223 | [跨任务路段拼接、来源核验、按需探索与预算不足时停止](episodes/episode08_environment_action_loop/chapter223_gridworld_transfer/test_gridworld_transfer.jl) |
+| 08 | 224 | [历史出口观测、未知区域、绕路反例与步数预算](episodes/episode08_environment_action_loop/chapter224_gridworld_guidance/test_gridworld_guidance.jl) |
 | 09 | 43 | Qwen3-VL checkpoint/vision architecture、raw processor 与真实 vision parity |
 | 09 | 44 | content-list chat、placeholder、mRoPE、DeepStack 与 decoder prefill |
 | 09 | 45 | dynamic K/V、cached decode、单图 greedy generation、HF DynamicCache oracle 与独立 attention projection width |

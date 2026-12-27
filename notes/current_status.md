@@ -4,6 +4,12 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-27 历史观测辅助探索、生成统计与多样性检索
+
+[第 224 章](episodes/episode08_environment_action_loop/chapter224_gridworld_guidance.md)把已验证的旧观测用于局部探索。固定四个端点的 2,048 种 5×3 布局中，6 步预算内可达 712 次。从零探索成功 544 次，带旧观测成功 681 次。64 步预算下两者都完成 724 个可达任务，带旧观测的路线有 152 条缩短、2 条变长。只比较新任务的移动步数。
+
+[CPU 对照](cpu_generation_memory.md)新增生成停止原因和词元数统计、可选的最大边际相关性重排、分差和分流评估仅统计模式。15,000 个不同分差的合成题拟合累计分配减少 96.09%。在近重复记忆样本中，重排提高了主题覆盖数，也降低了平均查询相似度。
+
 ## 2026-12-27 跨任务路线复用、文本停止标记和按词元选记忆
 
 [第 223 章](episodes/episode08_environment_action_loop/chapter223_gridworld_transfer.md)按来源规格验证每条旧轨迹，在同一静态地图上连接不同任务走过的路。对固定三个位置的 512 种 4×3 布局，新任务预算为 5 步。从零探索成功 208 次，仅复用记忆成功 232 次，先查记忆、缺路再探索成功 239 次，覆盖这组实验的全部可达任务。预算不包含采集旧轨迹的成本。
