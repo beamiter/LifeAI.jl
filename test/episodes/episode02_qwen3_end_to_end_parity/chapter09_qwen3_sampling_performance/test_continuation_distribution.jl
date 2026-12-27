@@ -53,6 +53,8 @@ end
     @test only_path.probabilities == [1.0] && only_path.logprobs == [0.0]
     @test iszero(only_path.entropy)
     @test continuation_distribution((a,)) == [continuation_distribution(a)]
+    shifted = view([b, a, b], Base.IdentityUnitRange(2:3))
+    @test continuation_distribution(shifted) == continuation_distribution([a, b])
     for group in ((a, b, a), Any[a, b, a])
         snapshot = deepcopy(group)
         batch = continuation_distribution(group; temperature=2f0)

@@ -126,6 +126,7 @@ include("agent/mujoco_push_policy.jl")
 
 # Task-level quality evaluation.
 include("eval/task_quality.jl")
+include("eval/continuation_quality.jl")
 include("eval/memory_quality.jl")
 include("eval/environment_quality.jl")
 

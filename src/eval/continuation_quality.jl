@@ -1,0 +1,92 @@
+function _continuation_target_slot(rows, indices, target)
+    target isa Integer && !(target isa Bool) && 1 <= target <= length(rows) ||
+        throw(ArgumentError("target must be a one-based candidate index or nothing"))
+    index = Int(target)
+    slot = searchsortedfirst(indices, index)
+    slot <= length(indices) && indices[slot] == index && return slot
+
+    # A later occurrence was removed by normalization. Report indices count
+    # from one even if the supplied results vector has a different first axis.
+    ids = rows[begin + (index - 1)].token_ids
+    return findfirst(i -> rows[begin + (i - 1)].token_ids == ids, indices)
+end
+
+function _continuation_quality_row(report, target, temperature)
+    d = _continuation_distribution(report, temperature)
+    if isnothing(target)
+        return (; d.best_index, target_index=nothing, correct=false,
+                probability=nothing, nll=nothing, brier=nothing)
+    end
+    slot = _continuation_target_slot(report.results, d.indices, target)
+    target_index = d.indices[slot]
+    correct = d.best_index == target_index
+    probability = d.probabilities[slot]
+    logp = d.logprobs[slot]
+    nll = iszero(logp) ? 0.0 : -logp
+    # The target probability can round to one while its log still resolves
+    # the small residual. All other classes have a target weight of zero.
+    residual = expm1(logp)
+    brier = sum(eachindex(d.probabilities)) do i
+        abs2(i == slot ? residual : d.probabilities[i])
+    end
+    return (; d.best_index, target_index, correct, probability, nll, brier)
+end
+
+"""
+    evaluate_continuations(report, target; temperature=1)
+    evaluate_continuations(reports, targets; temperature=1)
+
+Evaluate complete [`score_hf_continuations`](@ref) reports against one-based
+indices in the original candidate lists. Supply one report and its target,
+or equally long nonempty vectors or tuples. Reports may have different
+rankings and choices. Use `nothing` when the correct answer is absent.
+Duplicate token sequences count once, and a target at any occurrence maps
+to its first input index.
+
+Return `count`, `covered`, `correct`, `coverage` and overall `accuracy`.
+An absent answer counts as incorrect. Only covered questions contribute to
+`covered_accuracy`, `mean_nll` (negative log likelihood in nats) and
+`mean_brier` (sum of squared errors across distinct classes per question).
+These three fields are `nothing` when no answer is covered.
+
+The result also includes `temperature` and a `results` vector in input order.
+Each row gives `best_index`, `target_index`, `correct`, target `probability`,
+`nll` and `brier`. Absent answers have `nothing` for the target index and
+all three scores. Probabilities are relative to each report's candidates
+under [`continuation_distribution`](@ref).
+"""
+function evaluate_continuations(report::NamedTuple, target; temperature=1)
+    return evaluate_continuations((report,), (target,); temperature)
+end
+
+function evaluate_continuations(reports, targets; temperature=1)
+    t = _continuation_temperature(temperature)
+    reports isa Union{AbstractVector,Tuple} && targets isa Union{AbstractVector,Tuple} ||
+        throw(ArgumentError("expected a report and target or two vectors or tuples"))
+    n = _sampling_length(reports, "reports")
+    n == _sampling_length(targets, "targets") ||
+        throw(ArgumentError("each report must have exactly one target"))
+
+    # Pair by position even when the two input vectors have different axes.
+    results = map(0:(n - 1)) do i
+        _continuation_quality_row(reports[begin + i], targets[begin + i], t)
+    end
+    covered = count(row -> !isnothing(row.target_index), results)
+    correct = count(row -> row.correct, results)
+    covered_accuracy = mean_nll = mean_brier = nothing
+    if covered > 0
+        covered_accuracy = correct / covered
+        mean_brier = sum(row -> something(row.brier, 0.0), results) / covered
+        # Even a finite mean can overflow if the unscaled losses are summed.
+        # Keep zero and infinite maxima unchanged to avoid 0/0 and Inf/Inf.
+        peak = maximum(row -> something(row.nll, 0.0), results)
+        mean_nll = if iszero(peak) || isinf(peak)
+            peak
+        else
+            scaled = sum(row -> something(row.nll, 0.0) / peak, results)
+            (scaled / covered) * peak
+        end
+    end
+    return (; count=n, covered, correct, coverage=covered / n, accuracy=correct / n,
+            covered_accuracy, mean_nll, mean_brier, temperature=t, results)
+end

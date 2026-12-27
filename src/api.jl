@@ -257,6 +257,7 @@ export EmbodiedVLAStep, EmbodiedVLATrace
 export qwen3_vl_embodied_policy, run_embodied_vla_episode, verify_embodied_vla_trace
 
 # Task-level quality evaluation
+export evaluate_continuations
 export MMLUItem, GSM8KItem, EvalTaskSet, EvalItemResult, load_eval_tasks
 export mmlu_loglikelihood_prompt, mmlu_chat_messages, gsm8k_chat_messages
 export mmlu_loglikelihood_scores, extract_mmlu_letter, extract_gsm8k_answer

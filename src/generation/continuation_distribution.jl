@@ -10,6 +10,12 @@ function _continuation_float(value, name)
     return x
 end
 
+function _continuation_temperature(temperature)
+    t = _continuation_float(temperature, "temperature")
+    t > 0 || throw(ArgumentError("temperature must be positive"))
+    return t
+end
+
 function _continuation_scaled_gap(score, peak, temperature)
     gap = score - peak
     isfinite(gap) && return gap / temperature
@@ -92,7 +98,8 @@ Shannon `entropy` in nats, `ranking` and `temperature`. Read the winning
 weight as `d.probabilities[findfirst(==(d.best_index), d.indices)]`.
 Duplicate sequences must agree on their selected score. One distinct candidate
 has probability one. The weights describe relative preference within the choices
-and do not measure absolute confidence or factual accuracy.
+and do not measure absolute confidence or factual accuracy. To evaluate the
+original scoring reports against known answers, use [`evaluate_continuations`](@ref).
 
 A nonempty vector or tuple of reports returns a vector of independent
 distributions in order. Reports may use different candidates and rankings.
@@ -100,11 +107,11 @@ Each batch accepts up to 1,000,000 reports. As in scoring, each report
 accepts up to 1,000,000 candidate token IDs, including repeats.
 """
 function continuation_distribution(report; temperature=1)
-    t = _continuation_float(temperature, "temperature")
-    t > 0 || throw(ArgumentError("temperature must be positive"))
+    t = _continuation_temperature(temperature)
     if report isa Union{AbstractVector,Tuple}
-        _sampling_length(report, "reports")
-        return [_continuation_distribution(r, t) for r in report]
+        n = _sampling_length(report, "reports")
+        # Return a plain vector even for views that preserve offset axes.
+        return [_continuation_distribution(report[begin + i], t) for i in 0:(n - 1)]
     end
     return _continuation_distribution(report, t)
 end

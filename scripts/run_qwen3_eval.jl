@@ -10,8 +10,6 @@
 # Every accuracy is printed with its Wilson 95% interval, and unparseable
 # completions are counted separately from wrong ones.
 
-using LuxCUDA
-using CUDA
 using JSON3
 using SHA: sha256
 using LifeAI
@@ -144,6 +142,9 @@ label = options[:label] === nothing ? default_label(model_dir) : String(options[
 to_device = identity
 device_label = "cpu"
 if !options[:cpu]
+    # CPU scoring and --help do not need the GPU backend.
+    import LuxCUDA
+    import CUDA
     CUDA.functional() || error("CUDA.jl is not functional; pass --cpu to run on the CPU")
     to_device = CUDA.cu
     device_label = CUDA.name(CUDA.device())
@@ -253,7 +254,7 @@ if "mmlu_generative" in protocols
         # obeyed is a separate property from whether it was right, so it is recorded
         # rather than folded into the accuracy.
         trimmed = strip(generated.completion)
-        compliant = letter !== nothing && startswith(trimmed, letter)
+        follows_format = letter !== nothing && startswith(trimmed, letter)
         push!(results, EvalItemResult(
             item.id,
             item.subject,
@@ -267,7 +268,7 @@ if "mmlu_generative" in protocols
             letter !== nothing,
             (; stop_reason=String(generated.stop_reason),
                generated_tokens=length(generated.generated_ids),
-               format_compliant=compliant),
+               format_compliant=follows_format),
         ))
         position % 50 == 0 && println(stderr, "  generative $position/$(length(items))")
     end
