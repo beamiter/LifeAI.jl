@@ -661,6 +661,52 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "Group quotas preserve journal ties across the candidate pool boundary" begin
+        n = 192
+        records = [
+            AgentMemoryRecord("row-$i", i, "row", Dict("group" => string(i % 19),
+                               "half" => string(i % 2)), _memory_test_hash("row")) for i in 1:n
+        ]
+        store = AgentMemoryStore("in-memory", records, Dict(r.id => r.sequence for r in records))
+        # Later entries beat some members of both full and partially filled groups.
+        # Interleaved, repeated scores force ties at local and global cutoffs.
+        docs = repeat(Float32[-1 -4 -3 0 3 4 1 1; 0 3 4 1 4 3 0 0], 1, n ÷ 8)
+        index = LifeAI.build_agent_memory_index(store, docs)
+        queries = Float32[1 -1 0; 0 0 1]
+        full = LifeAI.retrieve_agent_memory(index, queries; top_k=n)
+        for k in (5, 16, 17, 32, 33), limit in (1, 2, 4), field in ("group", "half")
+            result = LifeAI.retrieve_agent_memory(index, queries; top_k=k, group_by=field,
+                max_per_group=limit, min_score=-0.5)
+            for (all_hits, hits) in zip(full, result)
+                expected = Int[]
+                counts = Dict{String,Int}()
+                for h in all_hits
+                    h.score < -0.5 && break
+                    key = h.metadata[field]
+                    count = get(counts, key, 0)
+                    count >= limit && continue
+                    counts[key] = count + 1
+                    push!(expected, h.sequence)
+                    length(expected) == k && break
+                end
+                @test [h.sequence for h in hits] == expected
+            end
+        end
+
+        # Synthetic score rows exercise the sign of zero without a BLAS
+        # multiplication first reducing it to positive zero.
+        groups = LifeAI._agent_memory_groups(index, nothing, 5, :half, 1)
+        scores = fill(-0.0f0, n)
+        scores[[6, 7, 11]] .= 0.0f0
+        workspace = LifeAI._qwen3_semantic_workspace(index.semantic, 5, 0, groups)
+        order = LifeAI._qwen3_semantic_order!(scores, workspace.k, workspace.workspace, 0, groups)
+        @test order == [6, 7]
+        scores[end] = NaN32
+        @test_throws ArgumentError LifeAI._qwen3_semantic_order!(
+            scores, workspace.k, workspace.workspace, 0, groups,
+        )
+    end
+
     @testset "filtered memory matches a full scan for large and small top_k" begin
         # Many tied scores straddle the cutoff in both ranking algorithms.
         n = 256

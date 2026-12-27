@@ -1110,6 +1110,15 @@ function _agent_memory_eligible(index::AgentMemoryIndex, metadata_filter)
     return eligible
 end
 
+# Small candidate pools can enforce the quota during stable insertion.
+# Snapshot only the group keys, once for all query columns and text batches.
+struct _AgentMemoryGroupKeys
+    keys::Vector{Union{String,Nothing}}
+    mask::BitVector
+    limit::Int
+    capacity::Int
+end
+
 # Group journal positions once per call. Only oversubscribed groups need
 # reranking. Their bits in the per-call mask are reset for each query.
 struct _AgentMemoryGroups
@@ -1128,6 +1137,29 @@ function _agent_memory_groups(index, eligible, pool, group_by, max_per_group)
     limit > 0 || throw(ArgumentError("max_per_group must be positive"))
     limit >= pool && return eligible
 
+    # For sparse filters keep positions of matches only. For wide pools
+    # use partial sorting to avoid scanning a long list on each insertion.
+    if pool <= 32 && (isnothing(eligible) || count(eligible) > length(eligible) ÷ 16)
+        mask = isnothing(eligible) ? trues(length(index.records)) : eligible
+        keys = Vector{Union{String,Nothing}}(undef, length(mask))
+        # Stop counting as soon as the pool can be filled. Otherwise the
+        # smaller capacity gives an effective cutoff even for one source.
+        counts = Dict{Union{String,Nothing},Int}()
+        capacity = 0
+        for i in eachindex(mask)
+            mask[i] || continue
+            value = get(index.records[i].metadata, key, nothing)
+            keys[i] = value
+            capacity < pool || continue
+            previous = get(counts, value, 0)
+            if previous < limit
+                counts[value] = previous + 1
+                capacity += 1
+            end
+        end
+        return _AgentMemoryGroupKeys(keys, mask, limit, capacity)
+    end
+
     groups = Dict{Union{String,Nothing},Vector{Int}}()
     for (i, record) in enumerate(index.records)
         eligible === nothing || eligible[i] || continue
@@ -1140,14 +1172,58 @@ function _agent_memory_groups(index, eligible, pool, group_by, max_per_group)
     return _AgentMemoryGroups(positions, mask, limit)
 end
 
-function _qwen3_semantic_workspace(memory, top_k, min_score, groups::_AgentMemoryGroups)
+function _qwen3_semantic_workspace(memory, top_k, min_score,
+                                    groups::Union{_AgentMemoryGroups,_AgentMemoryGroupKeys})
     embeddings = getfield(memory, :embeddings)
     length(groups.mask) == size(embeddings, 2) || throw(DimensionMismatch(
         "memory record count does not match the embedding index",
     ))
     limit = _qwen3_semantic_limits(memory, top_k, min_score)
-    capacity = count(groups.mask) - sum(length(rows) - groups.limit for rows in groups.positions)
+    capacity = if groups isa _AgentMemoryGroupKeys
+        groups.capacity
+    else
+        count(groups.mask) - sum(length(rows) - groups.limit for rows in groups.positions)
+    end
     return _qwen3_semantic_buffers(embeddings, min(limit, capacity), min_score, groups)
+end
+
+function _qwen3_semantic_order!(scores, k, order, min_score, groups::_AgentMemoryGroupKeys)
+    all(isfinite, scores) || throw(ArgumentError(
+        "semantic memory similarity scores must be finite",
+    ))
+    used = 0
+    for i in eachindex(scores)
+        score = scores[i]
+        used == k && !isless(scores[order[k]], score) && continue
+        groups.mask[i] || continue
+        min_score !== nothing && score < min_score && continue
+
+        # A full group can only replace its own worst entry. Otherwise
+        # append or displace the global worst. Strict comparisons preserve
+        # journal order for ties and Julia's signed-zero ranking.
+        key = groups.keys[i]
+        matches = slot = 0
+        for j in 1:used
+            groups.keys[order[j]] == key || continue
+            matches += 1
+            if matches == groups.limit
+                slot = j
+                break
+            end
+        end
+        if iszero(slot)
+            used = min(k, used + 1)
+            slot = used
+        elseif !isless(scores[order[slot]], score)
+            continue
+        end
+        while slot > 1 && isless(scores[order[slot - 1]], score)
+            order[slot] = order[slot - 1]
+            slot -= 1
+        end
+        order[slot] = i
+    end
+    return view(order, 1:used)
 end
 
 function _qwen3_semantic_order!(scores, k, workspace, min_score, groups::_AgentMemoryGroups)
@@ -1156,7 +1232,9 @@ function _qwen3_semantic_order!(scores, k, workspace, min_score, groups::_AgentM
     # dropping below-cutoff scores at the end gives the same result.
     for rows in groups.positions
         order = _stable_topk_order!(workspace, view(scores, rows), groups.limit)
-        groups.mask[rows] .= false
+        for row in rows
+            groups.mask[row] = false
+        end
         for i in order
             groups.mask[rows[i]] = true
         end
