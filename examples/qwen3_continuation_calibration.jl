@@ -23,7 +23,8 @@ function mmlu_calibration_reports(bundle)
     end
     target_indices(group) = [item.answer_index + 1 for item in group]
     return (; calibration_reports=map(score, calibration), calibration_targets=target_indices(calibration),
-            reports=map(score, held_out), targets=target_indices(held_out))
+            reports=map(score, held_out), targets=target_indices(held_out),
+            calibration_subjects=[x.subject for x in calibration], subjects=[x.subject for x in held_out])
 end
 
 function calibration_demo(bundle)

@@ -5,6 +5,31 @@ function _continuation_set_distribution(report, temperature, ranking)
     return d
 end
 
+function _continuation_set_coverage(coverage)
+    c = _continuation_float(coverage, "coverage")
+    0 < c <= 1 || throw(ArgumentError("coverage must be in (0, 1]"))
+    return c
+end
+
+function _continuation_set_example(report, target, temperature, ranking)
+    isnothing(target) && throw(ArgumentError(
+        "every calibration question must include its correct answer"))
+    d = _continuation_set_distribution(report, temperature, ranking)
+    slot = _continuation_target_slot(report.results, d.indices, target)
+    logp = d.logprobs[slot]
+    return d, iszero(logp) ? 0.0 : -logp
+end
+
+function _continuation_set_cutoff!(losses, c)
+    n = length(losses)
+    # Find the first k with k / (n + 1) >= c. Multiplication alone
+    # can round e.g. 3 * nextfloat(2 / 3) down to exactly 2.
+    rank = floor(Int, (n + 1) * c)
+    rank / (n + 1) < c && (rank += 1)
+    threshold = rank == n + 1 ? Inf : partialsort!(losses, rank)
+    return rank, threshold
+end
+
 """
     ContinuationSetCalibration
 
@@ -21,27 +46,18 @@ struct ContinuationSetCalibration
     threshold::Float64
 
     function ContinuationSetCalibration(reports, targets, coverage, temperature)
-        c = _continuation_float(coverage, "coverage")
-        0 < c <= 1 || throw(ArgumentError("coverage must be in (0, 1]"))
+        c = _continuation_set_coverage(coverage)
         t = _continuation_temperature(temperature)
         n = _continuation_evaluation_length(reports, targets)
         losses = Vector{Float64}(undef, n)
         ranking = nothing
         for i in 0:(n - 1)
             report, target = reports[begin + i], targets[begin + i]
-            isnothing(target) && throw(ArgumentError(
-                "every calibration question must include its correct answer"))
-            d = _continuation_set_distribution(report, t, ranking)
+            d, loss = _continuation_set_example(report, target, t, ranking)
             ranking = d.ranking
-            slot = _continuation_target_slot(report.results, d.indices, target)
-            logp = d.logprobs[slot]
-            losses[i + 1] = iszero(logp) ? 0.0 : -logp
+            losses[i + 1] = loss
         end
-        # Find the first k with k / (n + 1) >= c. Multiplication alone
-        # can round e.g. 3 * nextfloat(2 / 3) down to exactly 2.
-        rank = floor(Int, (n + 1) * c)
-        rank / (n + 1) < c && (rank += 1)
-        threshold = rank == n + 1 ? Inf : partialsort!(losses, rank)
+        rank, threshold = _continuation_set_cutoff!(losses, c)
         return new(n, c, t, ranking, rank, threshold)
     end
 end
