@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 226 章](notes/episodes/episode08_environment_action_loop/chapter226_gridworld_retries.md)让 GridWorld 在重试时保留失败途中见过的路口。49,152 个布局与预算组合中，第一次完成 9,584 个，最多三次完成 11,317 个，额外移动 45,058 步。运行 `julia --project=. scripts/retry_gridworld.jl --html > retries.html`，可改变尝试上限并逐步回放。
+
+[生成、记忆与评估](notes/cpu_generation_memory.md)新增 `repetition_penalty`，普通和缓存生成都可以调整已出现词元的分数。每个主题限取一条的检索基准中，累计分配减少 75.5%。密集覆盖率评估也减少了临时存储。
+
 [第 225 章](notes/episodes/episode08_environment_action_loop/chapter225_gridworld_lookahead.md)给 GridWorld 增加可选的前瞻策略。沿已知通路比较下一处未知格，6 步和 8 步预算下分别多完成 12 个和 20 个任务。运行 `julia --project=. scripts/compare_gridworld_lookahead.jl --html > lookahead.html`，切换一格隐藏的墙，看同一个决定何时能避开死路、何时会多走两步。
 
 [生成、记忆与评估](notes/cpu_generation_memory.md)可用 `min_new_tokens` 推迟显式停止词元，用 `group_by` 与 `max_per_group` 限制每组入选的记忆条数。密集覆盖率评估复用同一批排序结果。
