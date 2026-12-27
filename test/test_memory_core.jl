@@ -889,18 +889,53 @@ if isdefined(@__MODULE__, :LifeAI)
             end
         end
 
+        # Cross both the sparse cutoff and the 32-candidate boundary.
+        # Each column should select new winners without changing the filter.
+        for keep in (n ÷ 16, n ÷ 16 + 1, n - 1)
+            excluded = ["row-$i" for i in (keep + 1):n]
+            prepared = LifeAI.AgentMemoryFilter(index; exclude_ids=excluded)
+            for k in (32, 33, 64)
+                result = LifeAI.retrieve_agent_memory(index, queries; top_k=k,
+                    metadata_filter=prepared, group_by=:half, max_per_group=1)
+                for (all_hits, hits) in zip(full, result)
+                    matching = filter(h -> h.sequence <= keep, all_hits)
+                    winners = unique(h -> h.metadata["half"], matching)
+                    @test [(h.sequence, h.score) for h in hits] ==
+                          [(h.sequence, h.score) for h in winners]
+                end
+                @test count(prepared.mask) == keep
+            end
+        end
+        fixture = _MemoryEmbeddingFixture(Vector{String}[])
+        opts = (; top_k=9, group_by=:group, max_per_group=1,
+                  mmr_lambda=0.5, mmr_candidates=64)
+        searched = LifeAI.search_agent_memory(fixture, index, ["alpha", "beta", "alpha"];
+            max_length=32, batch_size=1, opts...)
+        retrieved = LifeAI.retrieve_agent_memory(index, queries[:, [1, 3, 1]]; opts...)
+        signature(hits) = [(h.id, reinterpret(UInt32, h.score)) for h in hits]
+        @test signature.(searched) == signature.(retrieved)
+        @test signature(searched[1]) == signature(searched[3])
+
         # Synthetic score rows exercise the sign of zero without a BLAS
         # multiplication first reducing it to positive zero.
-        groups = LifeAI._agent_memory_groups(index, nothing, 5, :half, 1)
-        scores = fill(-0.0f0, n)
-        scores[[6, 7, 11]] .= 0.0f0
-        workspace = LifeAI._qwen3_semantic_workspace(index.semantic, 5, 0, groups)
-        order = LifeAI._qwen3_semantic_order!(scores, workspace.k, workspace.workspace, 0, groups)
-        @test order == [6, 7]
-        scores[end] = NaN32
-        @test_throws ArgumentError LifeAI._qwen3_semantic_order!(
-            scores, workspace.k, workspace.workspace, 0, groups,
-        )
+        for k in (5, 33)
+            groups = LifeAI._agent_memory_groups(index, nothing, k, :half, 1)
+            scores = fill(-0.0f0, n)
+            scores[[6, 7, 11]] .= 0.0f0
+            workspace = LifeAI._qwen3_semantic_workspace(index.semantic, k, 0, groups)
+            order = LifeAI._qwen3_semantic_order!(scores, workspace.k, workspace.workspace, 0, groups)
+            @test order == [6, 7]
+            fill!(scores, -0.0f0)
+            @test LifeAI._qwen3_semantic_order!(scores, workspace.k, workspace.workspace, 0, groups) ==
+                  [1, 2]
+            for invalid in (NaN32, Inf32, -Inf32)
+                fill!(scores, 0.0f0)
+                scores[end] = invalid
+                @test_throws ArgumentError LifeAI._qwen3_semantic_order!(
+                    scores, workspace.k, workspace.workspace, 0, groups,
+                )
+            end
+        end
     end
 
     @testset "filtered memory matches a full scan for large and small top_k" begin

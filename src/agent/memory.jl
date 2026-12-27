@@ -1213,6 +1213,14 @@ struct _AgentMemoryGroupKeys
     capacity::Int
 end
 
+# For wide pools with a one-record quota, each eligible row maps
+# directly to a winner slot. Zero marks rows removed by earlier filters.
+struct _AgentMemoryGroupWinners
+    slots::Vector{Int}
+    winners::Vector{Int}
+    mask::BitVector
+end
+
 # Group journal positions once per call. Only oversubscribed groups need
 # reranking. Their bits in the per-call mask are reset for each query.
 struct _AgentMemoryGroups
@@ -1233,7 +1241,8 @@ function _agent_memory_groups(index, eligible, pool, group_by, max_per_group)
 
     # For sparse filters keep positions of matches only. For wide pools
     # use partial sorting to avoid scanning a long list on each insertion.
-    if pool <= 32 && (isnothing(eligible) || count(eligible) > length(eligible) ÷ 16)
+    dense = isnothing(eligible) || count(eligible) > length(eligible) ÷ 16
+    if pool <= 32 && dense
         mask = isnothing(eligible) ? trues(length(index.records)) : eligible
         keys = Vector{Union{String,Nothing}}(undef, length(mask))
         # Stop counting as soon as the pool can be filled. Otherwise the
@@ -1254,6 +1263,20 @@ function _agent_memory_groups(index, eligible, pool, group_by, max_per_group)
         return _AgentMemoryGroupKeys(keys, mask, limit, capacity)
     end
 
+    if limit == 1 && dense
+        # Avoid a separately allocated vector and local sort per source.
+        sources = Dict{Union{String,Nothing},Int}()
+        slots = zeros(Int, length(index.records))
+        for (i, record) in enumerate(index.records)
+            eligible === nothing || eligible[i] || continue
+            value = get(record.metadata, key, nothing)
+            slots[i] = get!(sources, value, length(sources) + 1)
+        end
+        length(sources) == (isnothing(eligible) ? length(slots) : count(eligible)) && return eligible
+        mask = isnothing(eligible) ? trues(length(slots)) : eligible
+        return _AgentMemoryGroupWinners(slots, Vector{Int}(undef, length(sources)), mask)
+    end
+
     groups = Dict{Union{String,Nothing},Vector{Int}}()
     for (i, record) in enumerate(index.records)
         eligible === nothing || eligible[i] || continue
@@ -1267,7 +1290,8 @@ function _agent_memory_groups(index, eligible, pool, group_by, max_per_group)
 end
 
 function _qwen3_semantic_workspace(memory, top_k, min_score,
-                                    groups::Union{_AgentMemoryGroups,_AgentMemoryGroupKeys})
+                                    groups::Union{_AgentMemoryGroups,_AgentMemoryGroupKeys,
+                                                  _AgentMemoryGroupWinners})
     embeddings = getfield(memory, :embeddings)
     length(groups.mask) == size(embeddings, 2) || throw(DimensionMismatch(
         "memory record count does not match the embedding index",
@@ -1275,6 +1299,8 @@ function _qwen3_semantic_workspace(memory, top_k, min_score,
     limit = _qwen3_semantic_limits(memory, top_k, min_score)
     capacity = if groups isa _AgentMemoryGroupKeys
         groups.capacity
+    elseif groups isa _AgentMemoryGroupWinners
+        length(groups.winners)
     else
         count(groups.mask) - sum(length(rows) - groups.limit for rows in groups.positions)
     end
@@ -1318,6 +1344,24 @@ function _qwen3_semantic_order!(scores, k, order, min_score, groups::_AgentMemor
         order[slot] = i
     end
     return view(order, 1:used)
+end
+
+function _qwen3_semantic_order!(scores, k, workspace, min_score, groups::_AgentMemoryGroupWinners)
+    # Traverse journal order once. Strict improvement keeps the first tie
+    # and isless preserves the signed-zero ordering of the global sort.
+    fill!(groups.winners, 0)
+    for (i, slot) in enumerate(groups.slots)
+        iszero(slot) && continue
+        best = groups.winners[slot]
+        if iszero(best) || isless(scores[best], scores[i])
+            groups.winners[slot] = i
+        end
+    end
+    fill!(groups.mask, false)
+    for i in groups.winners
+        groups.mask[i] = true
+    end
+    return _qwen3_semantic_order!(scores, k, workspace, min_score, groups.mask)
 end
 
 function _qwen3_semantic_order!(scores, k, workspace, min_score, groups::_AgentMemoryGroups)
