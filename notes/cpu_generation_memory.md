@@ -2,6 +2,71 @@
 
 第一、二轮使用同一台 Sapphire Rapids 云主机，第三轮使用 Zen 4 云主机。前三轮均使用 Julia 1.12.6，默认优化级别，OpenBLAS 单线程。前三轮的两版使用相同的[基准脚本](../benchmarks/cpu_generation_memory.jl)、固定输入和仓库小型分词器。测量时分别加载两版相关源码，先预热，再取 9 次调用的中位数，日志加载取 5 次。表中单位为每次调用 Julia 累计分配的字节，不表示峰值内存或显存。共享主机的计时波动较大，表格只比较分配量。
 
+## 第六轮，生成停止、稀疏筛选与候选决策，以 `f4fcdb8` 为基线
+
+### 收到目标词元后停止
+
+`generate` 和 `generate_cached` 可通过 `stop_token_ids` 指定一个或多个一基词元 ID，或在 `on_token(id)` 中返回 `:stop` 主动结束。以下示例在收到结束词元或生成 16 个新词元时停止。假定提示词和请求的完整长度上限可以装入模型窗口。
+
+```julia
+seen = Int[]
+function receive_token(id)
+    push!(seen, id)
+    return length(seen) >= 16 ? :stop : nothing
+end
+ids, state = generate_cached(model, ps, st, prompt_tokens;
+    cache=:static, max_new_tokens=64, temperature=0,
+    stop_token_ids=eos_id, on_token=receive_token)
+@assert ids[length(prompt_tokens)+1:end] == seen
+```
+
+- 只检查新生成的词元。省略停止条件时保留原来的固定长度行为。停止集合在生成前复制，支持整数、向量、元组和集合。
+- 回调同步运行，停止词元也会传给回调并保留在返回的 ID 中。回调异常传给调用方。使用字符串入口时，最终文本仍受 `skip_special_tokens` 影响。
+- 命中后不会多运行一次前向或抽样。KV 路径仍按完整预算检查容量。静态缓存会预先分配，无法预知实际停止时刻。本轮仅涉及普通和 KV 缓存生成。
+
+[停止测试](../test/episodes/episode01_transformer_and_training_foundations/chapter02_gpt_xla_kv_cache/test_kv_cache.jl)为输出层添加计数器，并检查回调顺序、层状态和下一次随机抽样。随机小型 GPT 的滑窗、动态缓存和静态缓存分别进行贪心与随机采样，6 组未设置停止条件的结果均与基线一致。
+
+### 只给匹配记录排名
+
+[稀疏筛选基准](../benchmarks/memory_sparse_filters.jl)在合成的 4,096 条记录中按元数据筛选，取前 5 名。筛选命中比例不超过 1/32 时，同一批查询共用一份按文档顺序排列的匹配下标。在 64 位主机上，这些下标的有效载荷最多相当于一行 Float32 分数的 1/16。筛选全部命中时省略掩码操作。
+
+缩小矩阵乘法有时会改变浮点归约顺序，所以仍计算完整相似度，只缩小排名范围。两版 48 组命中文档与 Float32 分数的原始比特摘要一致。下表取 `bucket="7"` 的 16 条匹配记录、32 条查询，预热后交替运行两版 9 次，列出中位数。
+
+| 向量维度 | 基线耗时 | 本轮耗时 | 变化 |
+|---:|---:|---:|---:|
+| 16 | 930.7 μs | 676.3 μs | 减少 27.3% |
+| 64 | 3,020.2 μs | 2,679.0 μs | 减少 11.3% |
+| 1,024 | 58.98 ms | 62.89 ms | 增加 6.6% |
+
+高维时，完整矩阵乘法占主导，耗时也受共享主机负载影响。同为 1,024 维，加上所有记录都满足的 `source="notes"` 条件时，耗时从 70.40 ms 降至 61.95 ms。稀疏索引本身会分配空间，例如 16 维、128 条匹配记录时，累计分配从 103,400 B 增至 104,264 B。
+
+### 评分后的作答、分流与审核
+
+[决策基准](../benchmarks/continuation_triage.jl)使用 15,000 道合成题，每题 5 个候选，其中 1 个与前面的词元序列重复。每 11 题有 1 题缺少正确选项。自动作答、给出候选和交给人工复核各占 5,000 题。两版预热后各运行 9 次，表内为每批的中位数。
+
+| 工作负载 | 基线耗时 | 本轮耗时 | 基线分配 (B) | 本轮分配 (B) |
+|---|---:|---:|---:|---:|
+| 分差评估 | 59.873 ms | 2.957 ms | 21,999,264 | 827,400 |
+| 作答审核 | 53.893 ms | 1.734 ms | 17,780,112 | 1,312 |
+| 分流评估 | 73.376 ms | 4.347 ms | 28,437,216 | 1,713,848 |
+| 候选提示审核 | 54.112 ms | 3.611 ms | 19,599,424 | 528 |
+
+批量调用复用去重和分数缓冲区。审核只保留计数，返回逐题报告时仍复制每行可变的候选下标。两种评估的 `results` 向量显式使用联合元素类型，逐行字段、取值和顺序不变。按具体 `eltype` 分派的调用方需核对兼容性。候选数超过 8 时仍可能为字典去重分配内存。这里的计时从已有候选分数开始，未包含模型前向。
+
+### 复现第六轮
+
+使用 Zen 4、Julia 1.12.6 和单线程 OpenBLAS。下面的检索命令分开运行两版，便于比较每行的命中摘要。与交替测量相比，单独运行时 16 维的同一组从 1,036.32 μs 降至 760.59 μs，64 维和 1,024 维的耗时变化方向均发生过反转。请在目标机器上重测。
+
+```sh
+export OPENBLAS_NUM_THREADS=1
+baseline=$(mktemp -d)
+git archive f4fcdb8 | tar -x -C "$baseline"
+for project in "$baseline" .; do
+  julia --threads=1 --startup-file=no --project="$project" -Cnative,-avx512bf16,-avx512fp16 benchmarks/memory_sparse_filters.jl
+  julia --threads=1 --startup-file=no --project="$project" -Cnative,-avx512bf16,-avx512fp16 benchmarks/continuation_triage.jl
+done
+```
+
 ## 第五轮，按请求分配的生成与检索缓冲区，以 `628665a` 为基线
 
 使用 Zen 4 云主机、Julia 1.12.6 和单线程 OpenBLAS。每个工作负载先预热，再取 9 次调用的中位数。表内为每次调用的累计分配量。共享 CPU 的时间会波动，结果不代表真实权重或 GPU 性能。

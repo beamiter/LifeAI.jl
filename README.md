@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 220 章](notes/episodes/episode08_environment_action_loop/chapter220_gridworld_memory_routes.md)让 GridWorld 智能体从当前位置规划已验证的记忆路线。在第 42 章的 8 道旧任务上，确定性规划器全部到达目标，44 次动作通过审计。运行 `julia --project=. scripts/replay_gridworld_memory_routes.jl --task grid/08 --after 12 --html > recovery.html` 可以查看一次预算刚好够用的离线纠偏。
+
+[生成、检索与决策](notes/cpu_generation_memory.md)新增 `stop_token_ids` 和 `on_token`，支持逐词元接收输出和提前停止。稀疏记忆检索缩小排名范围，批量审核复用候选缓冲区。
+
 [第 219 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter219_qwen3_shortlist_budget.md)支持按固定题数反推候选份数和最多允许的遗漏次数。运行 `julia --project=. scripts/plan_shortlist_audit.jl --questions 200,263,264 --pilot 13/40 --html > budget.html` 即可生成离线对照报告。
 
 [CPU 生成与检索](notes/cpu_generation_memory.md)减少了 GPT 滑窗生成的词表投影开销。`generate_cached` 可选 `cache=:static`，按请求长度预分配 KV 缓存。语义检索逐批排序，候选覆盖率曲线复用各档统计缓冲区。
