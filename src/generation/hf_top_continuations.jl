@@ -238,6 +238,7 @@ end
 
 """
     top_hf_continuations(prompt::HFScoringPrompt, candidates; k=1, ranking=:sum, distinct=false)
+    top_hf_continuations(prompts, candidates; k=1, ranking=:sum, distinct=false)
     top_hf_continuations(bundle, prompt, candidates; k=1, ranking=:sum, distinct=false, cache=:dynamic)
 
 Select the exact top `k` answers from a prepared prompt or a Qwen3 or GPT-2
@@ -253,6 +254,11 @@ Return `prompt_ids`, one-based input `indices` in rank order, corresponding
 `results` as in [`score_hf_continuations`](@ref), `ranking`, and the actual
 number of `decode_steps`. A branch is skipped only if its best possible score
 is below the current cutoff. The worst case visits every proper prefix.
+
+A nonempty vector or tuple of prepared prompts returns a vector of
+independent reports in input order. The prompts share candidate validation,
+ordering and optional deduplication as for [`score_hf_continuations`](@ref).
+Each prompt keeps its own scores and pruning cutoff.
 """
 function top_hf_continuations(prompt::HFScoringPrompt, candidates;
                               k=1, ranking=:sum, distinct=false)
@@ -270,4 +276,17 @@ function top_hf_continuations(bundle, prompt, candidates; k=1, ranking=:sum, dis
     top = _hf_top_from_context(advance, prompt_ids, choices, _hf_logprob_context(column),
                                root, count)
     return _hf_restore_top_indices!(top, original)
+end
+
+function top_hf_continuations(prompts::Union{AbstractVector,Tuple}, candidates;
+                              k=1, ranking=:sum, distinct=false)
+    return _hf_top_group(identity, prompts, candidates, k, ranking, distinct)
+end
+
+function _hf_top_group(f, prompts, candidates, k, ranking, distinct)
+    group, prepared = _hf_prompt_group(prompts, candidates, ranking)
+    choices, count, original = _hf_top_choices(prepared, k, distinct)
+    return _hf_map_prompts(group, choices) do prompt, inputs
+        f(_hf_top_prepared(prompt, inputs, count, original))
+    end
 end

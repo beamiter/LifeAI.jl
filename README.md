@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 206 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter206_qwen3_prompt_batch.md)让 `score_hf_continuations` 和 `top_hf_continuations` 接受一组已预填充的提示词。共用候选分词和排序，每条提示词分别返回完整分数或前 K 名。[Qwen3-0.6B CPU 基准](benchmarks/hf_prompt_batch.jl)中，三条预填充提示词从 63 个单词元标签中各取前 5 个不同答案，逐条传入字符串需要 318.19 微秒，整组传入需要 120.64 微秒。
+
 [第 205 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter205_qwen3_distinct_top.md)为 `top_hf_continuations` 增加 `distinct=true`。相同词元序列只占一个名额，返回首次出现的下标，默认仍保留重复项。[Qwen3-0.6B 示例](examples/qwen3_distinct_top.jl)对照两种排名。[单词元筛选基准](benchmarks/hf_distinct_top.jl)中，复用含 65,536 个不同答案的候选集取前 8 名，单次分配从 526,024 降到 1,728 字节。
 
 [第 204 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter204_qwen3_candidate_reuse.md)新增 `prepare_hf_candidates`。分类标签或选项固定时，可以在不同提示词之间复用候选集，用于完整打分、前 K 名筛选、分差决策和受限生成。[Qwen3-0.6B 实测](benchmarks/qwen3_candidate_reuse.jl)中，提示词预填充后对 63 个单词元选项取前 5 名，每次调用的分配量从 138,656 降到 3,536 字节。一次性准备开销和[长前缀基准](benchmarks/hf_candidate_reuse.jl)另计。

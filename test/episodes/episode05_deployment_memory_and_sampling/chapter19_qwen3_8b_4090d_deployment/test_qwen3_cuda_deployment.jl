@@ -1221,6 +1221,9 @@ end
         @test unique_top.indices == decision.indices
         @test unique_top.results == decision.results
         @test unique_top.decode_steps == decision.decode_steps
+        @test LifeAI.score_hf_continuations((prepared, prepared), plan) == [expected, expected]
+        @test LifeAI.top_hf_continuations([prepared, prepared], paths; k=2, distinct=true) ==
+            [unique_top, unique_top]
         @test LifeAI.decide_hf_continuation(prepared, plan) == decision
         fill!(first_batch.prompt_ids, 2)
         fill!(first(first_batch.results).token_logprobs, NaN)

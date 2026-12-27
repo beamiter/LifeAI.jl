@@ -958,6 +958,8 @@ end
         unique_top = top_hf_continuations(prepared, plan; k=4, ranking, distinct=true)
         @test unique_top.indices == unique(i -> paths[i], order)[1:4]
         @test unique_top.results == expected.results[unique_top.indices]
+        @test top_hf_continuations((prepared, prepared), plan; k=4, ranking, distinct=true) ==
+            [unique_top, unique_top]
     end
     # Interrupt a branch after its first KV write, then reuse the saved root.
     fail[] = true

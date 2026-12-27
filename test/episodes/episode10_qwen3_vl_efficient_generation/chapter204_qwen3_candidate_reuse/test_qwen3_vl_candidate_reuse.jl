@@ -57,6 +57,12 @@ end
     for ranking in (:sum, :mean)
         joint = decide_hf_continuation(prompts, plan; ranking)
         @test joint == decide_hf_continuation(prompts, labels; ranking)
+        full = score_hf_continuations(prompts, labels; ranking)
+        @test full == [score_hf_continuations(p, plan; ranking) for p in prompts]
+        @test continuation_consensus(full).winners == joint.winners
+        top = top_hf_continuations(prompts, plan; ranking, k=2, distinct=true)
+        @test [r.indices for r in top] == [r.indices for r in joint.reports]
+        @test [r.results for r in top] == [r.results for r in joint.reports]
         for (prompt, report) in zip(prompts, joint.reports)
             @test report == decide_hf_continuation(prompt, labels; ranking)
             unique_top = top_hf_continuations(prompt, plan; k=4, ranking, distinct=true)

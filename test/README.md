@@ -147,6 +147,7 @@ test/
 | 10 | 203 | 图像与视频候选的去重、并列、分差阈值和多提示词一致性。缓存容量与 XLA 见第 2 章，文本见第 9、10 章，BF16 和 MoE 见第 19、25 章。另有[多提示词压力测试](episodes/episode10_qwen3_vl_efficient_generation/chapter203_qwen3_continuation_decisions/stress_continuation_decisions.jl) |
 | 10 | 204 | 在图像、视频和批量生成之间共用候选，核对打分、缓存与游标隔离。文本见第 9、10 章，BF16 和 MoE 见第 19、25 章。另有[候选打分](episodes/episode10_qwen3_vl_efficient_generation/chapter204_qwen3_candidate_reuse/stress_candidate_reuse.jl)和[生成约束](episodes/episode10_qwen3_vl_efficient_generation/chapter204_qwen3_candidate_reuse/stress_candidate_constraints.jl)两套压力测试 |
 | 10 | 205 | 去重后取前 K 名，核对首次出现的下标、并列和预检失败。文本见第 9、10 章，BF16、MoE 和视觉分别见第 19、25 和 204 章。另有[穷举对照](episodes/episode10_qwen3_vl_efficient_generation/chapter205_qwen3_distinct_top/stress_distinct_top.jl)和[单词元内存检查](episodes/episode10_qwen3_vl_efficient_generation/chapter205_qwen3_distinct_top/stress_single_token_top.jl) |
+| 10 | 206 | 多提示词预检、排序复用、重复输入与输出独立性。文本见第 9、10 章，BF16、MoE 和视觉分别见第 19、25 和 204 章。另有[逐条对照压力测试](episodes/episode10_qwen3_vl_efficient_generation/chapter206_qwen3_prompt_batch/stress_prompt_batch.jl) |
 | 12 | 171 | ViT 分块、逐头注意力数值对照、位置插值、分类与反向传播 |
 | 13 | 172 | AE 和 VAE 的向量及空间表示、高斯重参数化、KL、随机状态、重建项与训练梯度 |
 | 13 | 173 | 码本最近邻分块、重复编号梯度、直通估计、VQ-VAE 离散编解码与训练 |

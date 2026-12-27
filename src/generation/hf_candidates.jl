@@ -113,6 +113,7 @@ end
 
 _hf_path_order(prepared) = haskey(prepared, :order) ? prepared.order : sortperm(prepared.paths)
 
-# One-shot scoring already owns the input copies. A reusable set must never
-# expose its paths through returned rows, even for single-token answers.
-_hf_output_path(prepared, ids) = haskey(prepared, :set) ? copy(ids) : ids
+# A one-shot call or the final report in a group can take ownership of raw
+# input copies. Earlier reports and reusable sets need independent IDs.
+_hf_output_path(prepared, ids) =
+    haskey(prepared, :set) || get(prepared, :shared, false) ? copy(ids) : ids
