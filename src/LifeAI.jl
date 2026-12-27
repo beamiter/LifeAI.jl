@@ -133,6 +133,7 @@ include("eval/continuation_set_quality.jl")
 include("eval/continuation_splits.jl")
 include("eval/continuation_curve.jl")
 include("eval/continuation_margin.jl")
+include("eval/continuation_margin_audit.jl")
 include("eval/memory_quality.jl")
 include("eval/environment_quality.jl")
 

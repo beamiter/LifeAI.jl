@@ -263,6 +263,7 @@ export evaluate_continuation_sets
 export evaluate_continuation_splits, evaluate_continuation_curve
 export ContinuationMarginCalibration, fit_continuation_margin
 export apply_continuation_margin, evaluate_continuation_margin
+export ContinuationMarginAudit, audit_continuation_margin
 export MMLUItem, GSM8KItem, EvalTaskSet, EvalItemResult, load_eval_tasks
 export mmlu_loglikelihood_prompt, mmlu_chat_messages, gsm8k_chat_messages
 export mmlu_loglikelihood_scores, extract_mmlu_letter, extract_gsm8k_answer

@@ -108,10 +108,15 @@ function fit_continuation_margin(reports, targets; max_risk=0.25)
     return ContinuationMarginCalibration(reports, targets, max_risk)
 end
 
-function _continuation_margin_choice(fit, row)
+_margin_calibration(fit::ContinuationMarginCalibration) = fit
+_margin_calibration(_) = throw(ArgumentError("expected a margin calibration or audit"))
+_checked_margin(::ContinuationMarginCalibration, decision) = decision
+
+function _continuation_margin_choice(policy, row)
+    fit = _margin_calibration(policy)
     reason = _hf_margin_reason(row.margin, fit.min_margin)
     best_index = reason === :accepted ? row.winner : nothing
-    return (; best_index, row.margin, reason)
+    return _checked_margin(policy, (; best_index, row.margin, reason))
 end
 
 """
@@ -121,6 +126,8 @@ end
     apply_continuation_margin(fit, prompts, candidates)
 
 Apply a fixed [`fit_continuation_margin`](@ref) result without using labels.
+Pass an [`audit_continuation_margin`](@ref) result instead to withhold
+otherwise accepted answers on a failed audit (`:audit_rejected`).
 Supply complete reports with the fitted ranking or a prepared prompt and
 candidates for exact top-two search. Return `best_index` (first occurrence
 of the winning token sequence or `nothing`), `margin` and `reason`. A tie
@@ -129,10 +136,9 @@ and `:accepted`. Equality with the threshold is accepted. A nonempty vector
 or tuple of reports or prepared prompts returns one independent decision
 per input, in order. A batch of prompts shares the candidate list.
 """
-function apply_continuation_margin(fit, report)
-    fit isa ContinuationMarginCalibration ||
-        throw(ArgumentError("expected a calibration from fit_continuation_margin"))
-    decide(r) = _continuation_margin_choice(fit, _continuation_margin_row(r, fit.ranking))
+function apply_continuation_margin(policy, report)
+    fit = _margin_calibration(policy)
+    decide(r) = _continuation_margin_choice(policy, _continuation_margin_row(r, fit.ranking))
     if report isa Union{AbstractVector,Tuple}
         n = _sampling_length(report, "reports")
         return [decide(report[begin + i]) for i in 0:(n - 1)]
@@ -140,29 +146,39 @@ function apply_continuation_margin(fit, report)
     return decide(report)
 end
 
-function _continuation_margin_from_top(fit, top)
+function _continuation_margin_from_top(policy, top)
+    fit = _margin_calibration(policy)
     (; best_index, margin, reason) = _hf_continuation_decision(top, fit.min_margin)
-    return (; best_index, margin, reason)
+    return _checked_margin(policy, (; best_index, margin, reason))
 end
 
-function apply_continuation_margin(fit::ContinuationMarginCalibration,
-                                   prompt::HFScoringPrompt, candidates)
+function apply_continuation_margin(policy, prompt::HFScoringPrompt, candidates)
+    fit = _margin_calibration(policy)
     top = top_hf_continuations(prompt, candidates; k=2, ranking=fit.ranking, distinct=true)
-    return _continuation_margin_from_top(fit, top)
+    return _continuation_margin_from_top(policy, top)
 end
 
-function apply_continuation_margin(fit::ContinuationMarginCalibration,
-                                   prompts::Union{AbstractVector,Tuple}, candidates)
+function apply_continuation_margin(policy, prompts::Union{AbstractVector,Tuple}, candidates)
+    fit = _margin_calibration(policy)
     return _hf_top_group(prompts, candidates, 2, fit.ranking, true) do top
-        _continuation_margin_from_top(fit, top)
+        _continuation_margin_from_top(policy, top)
     end
+end
+
+function _continuation_margin_result(policy, report, target)
+    row = _continuation_margin_row(report, _margin_calibration(policy).ranking)
+    target_index = _continuation_margin_target(report, row, target)
+    decision = _continuation_margin_choice(policy, row)
+    correct = decision.reason === :accepted && decision.best_index == target_index
+    return (; decision..., target_index, correct)
 end
 
 """
     evaluate_continuation_margin(fit, reports, targets)
 
-Evaluate a fixed margin on held-out complete reports with the same input
-conventions as [`fit_continuation_margin`](@ref). Return question `count`,
+Evaluate a fixed margin or an [`audit_continuation_margin`](@ref) result
+on held-out complete reports with the same input conventions as
+[`fit_continuation_margin`](@ref). Return question `count`,
 `answered`, `correct`, `errors`, `answer_rate`, `risk` and `accuracy`. Only
 answered questions contribute to errors and correct answers. Both risk
 and accuracy are `nothing` if all questions were skipped. The `results`
@@ -170,20 +186,14 @@ vector adds `target_index` (first matching index or `nothing`) and
 `correct` (false for abstentions) to each [`apply_continuation_margin`](@ref)
 decision in input order.
 """
-function evaluate_continuation_margin(fit, reports, targets)
-    fit isa ContinuationMarginCalibration ||
-        throw(ArgumentError("expected a calibration from fit_continuation_margin"))
+function evaluate_continuation_margin(policy, reports, targets)
+    _margin_calibration(policy)
     if reports isa NamedTuple
         reports, targets = (reports,), (targets,)
     end
     n = _continuation_evaluation_length(reports, targets)
     results = map(0:(n - 1)) do i
-        report = reports[begin + i]
-        row = _continuation_margin_row(report, fit.ranking)
-        target_index = _continuation_margin_target(report, row, targets[begin + i])
-        decision = _continuation_margin_choice(fit, row)
-        correct = decision.reason === :accepted && decision.best_index == target_index
-        (; decision..., target_index, correct)
+        _continuation_margin_result(policy, reports[begin + i], targets[begin + i])
     end
     answered = count(r -> r.reason === :accepted, results)
     stats = _continuation_margin_stats(n, answered, count(r -> r.correct, results))
