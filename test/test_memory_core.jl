@@ -519,6 +519,82 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "Exclude consumed IDs before group quotas, MMR and context budgets" begin
+        mktempdir() do directory
+            store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
+            sources = ("notes", "notes", "notes", "reports", "reports", "files", "events", "other")
+            for (i, source) in enumerate(sources)
+                metadata = (; source, visible=i == 8 ? "no" : "yes")
+                append_agent_memory!(store, i == 3 ? "long "^80 : "row-$i"; id="m$i", metadata)
+            end
+            docs = Float32[1 1 4 4 3 0 -1 0; 0 0 3 -3 4 1 0 -1]
+            index = LifeAI.build_agent_memory_index(store, docs)
+            query = Float32[1, 0]
+            retrieve(; kwargs...) = LifeAI.retrieve_agent_memory(index, query; top_k=3, kwargs...)
+            ids(hits) = [h.id for h in hits]
+            signature(hits) = [(h.rank, h.id, h.sequence, reinterpret(UInt32, h.score), h.metadata)
+                               for h in hits]
+            prior = retrieve(; top_k=2)
+            @test ids(prior) == ["m1", "m2"]
+            excluded = ids(prior)
+            fresh = retrieve(; exclude_ids=excluded)
+            @test ids(fresh) == ["m3", "m4", "m5"]
+            @test [h.rank for h in fresh] == 1:3
+            @test [h.score for h in fresh] == [h.score for h in retrieve(; top_k=8)[3:5]]
+            for skipped in (Set(excluded), ("m2", "m1", "m2", "stale"),
+                            [SubString("-m1", 2), SubString("-m2", 2)])
+                @test signature(retrieve(; exclude_ids=skipped)) == signature(fresh)
+            end
+            for skipped in (nothing, (), String[], Set{String}(), ["M1", "not-in-index"])
+                @test signature(retrieve(; exclude_ids=skipped)) == signature(retrieve())
+            end
+            notes = (; source="notes", visible="yes")
+            @test ids(retrieve(; exclude_ids=excluded, metadata_filter=notes)) == ["m3"]
+            @test ids(retrieve(; exclude_ids=excluded, min_score=first(fresh).score)) == ["m3", "m4"]
+            @test ids(retrieve(; exclude_ids=excluded, metadata_filter=Dict())) == ids(fresh)
+            all_ids = ids(retrieve(; top_k=8))
+            @test isempty(retrieve(; exclude_ids=all_ids))
+            @test LifeAI.retrieve_agent_memory_context(index, "alpha", query; exclude_ids=all_ids) === nothing
+            @test_throws ArgumentError LifeAI.retrieve_agent_memory(index, zeros(2); exclude_ids=all_ids)
+            @test_throws ArgumentError retrieve(; top_k=9, exclude_ids=all_ids)
+
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            for invalid in ("m1", :m1, true, missing, Dict("m1"=>1), reshape(["m1"], 1, 1),
+                            ["m1", ""], ("m1", nothing), Any[1], [:m1], Set(["bad id"]), ["x"^129])
+                @test_throws ArgumentError retrieve(; exclude_ids=invalid)
+                @test_throws ArgumentError LifeAI.search_agent_memory(
+                    fixture, index, "alpha"; max_length=32, exclude_ids=invalid,
+                    metadata_filter=(; visible="absent"),
+                )
+            end
+            @test isempty(fixture.batches)
+            options = (; top_k=3, metadata_filter=(; visible="yes"), group_by=:source,
+                       max_per_group=1, mmr_lambda=0, mmr_candidates=4, exclude_ids=excluded)
+            result = LifeAI.retrieve_agent_memory(index, Float32[1 0 1; 0 1 0]; options...)
+            searched = LifeAI.search_agent_memory(fixture, index, ["alpha", "beta", "alpha"];
+                options..., max_length=32, batch_size=2)
+            @test ids.(result) == [["m3", "m7", "m4"], ["m6", "m7", "m3"], ["m3", "m7", "m4"]]
+            @test signature.(result) == signature.(searched)
+            @test length.(fixture.batches) == [2, 1]
+            @test LifeAI.search_agent_memory_context(
+                fixture, index, "alpha"; max_length=32, exclude_ids=all_ids,
+            ) === nothing
+
+            expected = LifeAI.render_agent_memory_context(result[1][2:3])
+            tokenizer = LifeAI.fit_byte_bpe(["},", "},"]; vocab_size=260)
+            budget = (; options..., tokenizer, max_context_bytes=ncodeunits(expected),
+                       max_context_tokens=length(LifeAI.encode(tokenizer, expected)))
+            vector = LifeAI.retrieve_agent_memory_context(index, "alpha", query; budget...)
+            text = LifeAI.search_agent_memory_context(fixture, index, "alpha"; max_length=32, budget...)
+            @test text.rendered == vector.rendered == expected
+            @test signature(vector.hits) == signature(text.hits)
+            @test [h.rank for h in vector.hits] == 1:2
+            @test LifeAI.validate_agent_memory_context(text; store) === text
+            @test excluded == ["m1", "m2"]
+            @test signature(retrieve(; top_k=2)) == signature(prior)
+        end
+    end
+
     @testset "MMR diversifies filtered memory without changing cosine evidence" begin
         mktempdir() do directory
             store = load_agent_memory_store(joinpath(directory, "memory.jsonl"); create=true)

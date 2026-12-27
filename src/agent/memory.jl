@@ -1081,26 +1081,52 @@ struct AgentMemoryHit
     end
 end
 
+function _agent_memory_exclusions(exclude_ids)
+    exclude_ids === nothing && return nothing
+    exclude_ids isa Union{AbstractVector,Tuple,AbstractSet} || throw(ArgumentError(
+        "exclude_ids must be a vector, tuple or set of memory IDs, or nothing",
+    ))
+    isempty(exclude_ids) && return nothing
+    excluded = Set{String}()
+    for id in exclude_ids
+        id isa AbstractString || throw(ArgumentError("excluded memory IDs must be strings"))
+        push!(excluded, _agent_memory_id(id))
+    end
+    return excluded
+end
+
 # Build one bit per journal row, shared by every query in this batch. Normalize
 # keys exactly as on append, including collisions between symbols and strings.
-function _agent_memory_eligible(index::AgentMemoryIndex, metadata_filter)
-    metadata_filter === nothing && return nothing
-    metadata_filter isa Union{NamedTuple,AbstractDict} || throw(ArgumentError(
+function _agent_memory_eligible(index::AgentMemoryIndex, metadata_filter, exclude_ids=nothing)
+    excluded = _agent_memory_exclusions(exclude_ids)
+    metadata_filter isa Union{Nothing,NamedTuple,AbstractDict} || throw(ArgumentError(
         "metadata_filter must be a dictionary, named tuple, or nothing",
     ))
-    fields = _agent_memory_metadata(metadata_filter)
-    isempty(fields) && return nothing
+    fields = metadata_filter === nothing ? nothing : _agent_memory_metadata(metadata_filter)
+    if fields === nothing || isempty(fields)
+        excluded === nothing && return nothing
+        eligible = BitVector(undef, length(index.records))
+        for (i, record) in enumerate(index.records)
+            eligible[i] = !(record.id in excluded)
+        end
+        return eligible
+    end
     # Scan the filter dictionary once before visiting the journal records.
     eligible = trues(length(index.records))
     if length(fields) == 1
         key, value = only(fields)
         for (i, record) in enumerate(index.records)
-            eligible[i] = get(record.metadata, key, nothing) == value
+            eligible[i] = get(record.metadata, key, nothing) == value &&
+                          (excluded === nothing || !(record.id in excluded))
         end
         return eligible
     end
     criteria = collect(fields)
     for (i, record) in enumerate(index.records)
+        if excluded !== nothing && record.id in excluded
+            eligible[i] = false
+            continue
+        end
         for (key, value) in criteria
             get(record.metadata, key, nothing) == value && continue
             eligible[i] = false
@@ -1320,7 +1346,8 @@ end
 
 """
     retrieve_agent_memory(index, query_embedding; top_k=5, min_score=nothing,
-                          metadata_filter=nothing, group_by=nothing, max_per_group=nothing,
+                          metadata_filter=nothing, exclude_ids=nothing,
+                          group_by=nothing, max_per_group=nothing,
                           mmr_lambda=nothing, mmr_candidates=nothing)
     retrieve_agent_memory(index, query_embeddings::AbstractMatrix; kwargs...)
 
@@ -1336,6 +1363,13 @@ empty value. An empty filter includes all records. `top_k` is checked against
 the full index, and fewer matches yield a shorter list with contiguous ranks.
 Sparse matches share a list of journal positions across queries. Scoring keeps
 the full matrix product so filtering cannot alter Float32 rounding at a cutoff.
+
+Pass `exclude_ids` as a vector, tuple or set of persistent ID strings to skip
+previously consumed records, for example `exclude_ids=["note-1", "note-2"]`.
+IDs must satisfy the journal's ID rules. Duplicates and valid IDs absent from
+this index have no effect. An empty collection is equivalent to `nothing`.
+All queries share the exclusions. Excluded records consume no group quota,
+MMR candidate slot or context budget.
 
 Supply both `group_by` (one metadata key, string or symbol) and `max_per_group`
 (a positive integer) to cap each distinct value separately for every query.
@@ -1361,6 +1395,7 @@ function retrieve_agent_memory(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    exclude_ids=nothing,
     group_by=nothing,
     max_per_group=nothing,
     mmr_lambda=nothing,
@@ -1368,7 +1403,7 @@ function retrieve_agent_memory(
 )
     return only(retrieve_agent_memory(
         index, reshape(query_embedding, :, 1); top_k, min_score, metadata_filter,
-        group_by, max_per_group, mmr_lambda, mmr_candidates,
+        exclude_ids, group_by, max_per_group, mmr_lambda, mmr_candidates,
     ))
 end
 
@@ -1378,12 +1413,13 @@ function retrieve_agent_memory(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    exclude_ids=nothing,
     group_by=nothing,
     max_per_group=nothing,
     mmr_lambda=nothing,
     mmr_candidates=nothing,
 )
-    eligible = _agent_memory_eligible(index, metadata_filter)
+    eligible = _agent_memory_eligible(index, metadata_filter, exclude_ids)
     selector, pool = _agent_memory_selector(index, top_k, min_score, mmr_lambda, mmr_candidates)
     eligible = _agent_memory_groups(index, eligible, pool, group_by, max_per_group)
     return _qwen3_retrieve_matrix(index.semantic, query_embeddings;
@@ -1392,13 +1428,14 @@ end
 
 """
     search_agent_memory(bundle, index, query; instruction, top_k=5, min_score=nothing,
-                        metadata_filter=nothing, group_by=nothing, max_per_group=nothing,
+                        metadata_filter=nothing, exclude_ids=nothing,
+                        group_by=nothing, max_per_group=nothing,
                         mmr_lambda=nothing, mmr_candidates=nothing, max_length)
     search_agent_memory(bundle, index, queries; batch_size=nothing, kwargs...)
 
 Search by text. A vector of strings returns one ranked hit list per query,
 in input order. `batch_size` bounds the number of query embeddings held at
-once. Filtering, group limits and optional MMR follow [`retrieve_agent_memory`](@ref).
+once. Filtering, ID exclusions, group limits and MMR follow [`retrieve_agent_memory`](@ref).
 If the filter matches no records, native Qwen3 bundles still validate the
 request and tokenize the queries but skip the model forward.
 """
@@ -1410,6 +1447,7 @@ function search_agent_memory(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    exclude_ids=nothing,
     group_by=nothing,
     max_per_group=nothing,
     mmr_lambda=nothing,
@@ -1418,7 +1456,7 @@ function search_agent_memory(
 )
     return only(search_agent_memory(
         bundle, index, [query]; instruction, top_k, min_score, metadata_filter, max_length,
-        group_by, max_per_group, mmr_lambda, mmr_candidates,
+        exclude_ids, group_by, max_per_group, mmr_lambda, mmr_candidates,
     ))
 end
 
@@ -1430,6 +1468,7 @@ function search_agent_memory(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    exclude_ids=nothing,
     group_by=nothing,
     max_per_group=nothing,
     mmr_lambda=nothing,
@@ -1437,7 +1476,7 @@ function search_agent_memory(
     max_length::Integer=bundle.model.max_seq_len,
     batch_size=nothing,
 )
-    eligible = _agent_memory_eligible(index, metadata_filter)
+    eligible = _agent_memory_eligible(index, metadata_filter, exclude_ids)
     selector, pool = _agent_memory_selector(index, top_k, min_score, mmr_lambda, mmr_candidates)
     eligible = _agent_memory_groups(index, eligible, pool, group_by, max_per_group)
     search = _qwen3_semantic_workspace(index.semantic, pool, min_score, eligible)
@@ -1693,7 +1732,8 @@ end
 
 """
     retrieve_agent_memory_context(index, query, query_embedding; top_k=5, min_score=nothing,
-                                  metadata_filter=nothing, group_by=nothing, max_per_group=nothing,
+                                  metadata_filter=nothing, exclude_ids=nothing,
+                                  group_by=nothing, max_per_group=nothing,
                                   mmr_lambda=nothing, mmr_candidates=nothing,
                                   max_context_bytes=nothing,
                                   max_context_tokens=nothing, tokenizer=nothing)
@@ -1721,6 +1761,7 @@ function retrieve_agent_memory_context(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    exclude_ids=nothing,
     group_by=nothing,
     max_per_group=nothing,
     mmr_lambda=nothing,
@@ -1731,8 +1772,8 @@ function retrieve_agent_memory_context(
 )
     limits = _agent_memory_context_limits(max_context_bytes, max_context_tokens, tokenizer)
     hits = retrieve_agent_memory(index, query_embedding;
-                                 top_k, min_score, metadata_filter, group_by, max_per_group,
-                                 mmr_lambda, mmr_candidates)
+                                 top_k, min_score, metadata_filter, exclude_ids,
+                                 group_by, max_per_group, mmr_lambda, mmr_candidates)
     return _retrieved_agent_memory_context(index, query, hits, limits)
 end
 
@@ -1799,7 +1840,8 @@ end
 
 """
     search_agent_memory_context(bundle, index, query; top_k=5, min_score=nothing,
-                                metadata_filter=nothing, group_by=nothing, max_per_group=nothing,
+                                metadata_filter=nothing, exclude_ids=nothing,
+                                group_by=nothing, max_per_group=nothing,
                                 mmr_lambda=nothing, mmr_candidates=nothing,
                                 max_context_bytes=nothing,
                                 max_context_tokens=nothing, tokenizer=nothing, kwargs...)
@@ -1818,6 +1860,7 @@ function search_agent_memory_context(
     top_k::Integer=5,
     min_score=nothing,
     metadata_filter=nothing,
+    exclude_ids=nothing,
     group_by=nothing,
     max_per_group=nothing,
     mmr_lambda=nothing,
@@ -1836,6 +1879,7 @@ function search_agent_memory_context(
         top_k,
         min_score,
         metadata_filter,
+        exclude_ids,
         group_by,
         max_per_group,
         mmr_lambda,
