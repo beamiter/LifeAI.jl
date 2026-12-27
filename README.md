@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 231 章](notes/episodes/episode08_environment_action_loop/chapter231_gridworld_interior.md)让 GridWorld 在不知道地图大小时，按需优先考虑已确认的行列范围。开启 `prefer_interior=true` 后，始终权衡策略在 12,000 张角落终点地图上多完成 10 张，在 6,000 张内部终点地图上净少完成 4 张。这项偏好默认关闭。运行 `julia --project=. scripts/compare_gridworld_interior.jl --html > interior.html` 可逐步比较路线。
+
+[生成、记忆与评估](notes/cpu_generation_memory.md)补充中等词表的抽样优化、每个来源保留多条记忆时的分组检索，以及按动作预算配对比较两次运行的收益和退步。
+
 [第 230 章](notes/episodes/episode08_environment_action_loop/chapter230_gridworld_bounds.md)比较 GridWorld 在地图尺寸未知和公开时的决策。任务公开尺寸时可传入 `known_size=(宽, 高)`，默认仍只用局部观测。12,000 张图上，始终使用步数权衡策略时，公开尺寸后多完成 10 张，总动作减少 8.25%。运行 `julia --project=. scripts/compare_gridworld_bounds.jl --html > bounds.html` 可同步回放两边的首次分歧。
 
 [CPU 生成、记忆与评估](notes/cpu_generation_memory.md)减少了采样和每组取一条记忆时的分配。用 `gridworld_task_report(tasks, rows; action_budgets=(4,8,16))` 可按多档预算统计已记录的成功率和动作成本。

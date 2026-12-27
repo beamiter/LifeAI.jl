@@ -4,6 +4,12 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-27 隐藏边界下的导航与配对评估
+
+[第 231 章](episodes/episode08_environment_action_loop/chapter231_gridworld_interior.md)加入可选的 `prefer_interior`。终点和已确认开放的格子决定地图至少有多少行列。如果这个范围内的路线超出预算，仍可试探外侧。范围偏好默认关闭，明确提供 `known_size` 时直接使用公开边界。固定权衡策略在 8 × 8 地图上新增成功 10 张，在 10 × 10 地图上新增 2 张、失去 6 张。
+
+[第十七轮 CPU 对照](cpu_generation_memory.md)包括抽样候选、分组记忆和按预算的配对统计。用 `paired_comparison(tasks, baseline, variant; action_budgets=(4,6,8))` 可直接比较冻结任务。两参数版本继续允许变体选取基线子集，并拒绝变体中的重复 ID，防止一个任务被反复计分。
+
 ## 2026-12-27 公开地图尺寸、分组检索和按预算评估
 
 [第 230 章](episodes/episode08_environment_action_loop/chapter230_gridworld_bounds.md)让探索器、历史观测辅助探索与重试支持显式传入 `known_size`。默认不提供尺寸。上章 6,000 张图中，切换重试策略后失去的 10 个成功案例有 6 个在公开尺寸后恢复。另取 6,000 张新图，始终权衡时成功数从 3,803 增至 3,806，累计动作从 88,892 降至 81,432，也有 16 张图用的动作更多。
