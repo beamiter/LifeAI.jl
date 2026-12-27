@@ -4,6 +4,7 @@ module ContinuationTriageBenchmark
 
 import LifeAI
 using Statistics: median
+using Random: Xoshiro, shuffle!
 
 function report(a, b, c, d)
     # Repeated paths resolve to their first index, including for labels.
@@ -24,6 +25,13 @@ function measure(name, f; rounds=9)
     runs = [sample() for _ in 1:rounds]
     println((; name, rounds, median_ms=round(1000 * median(first.(runs)); digits=3),
              bytes=Int(median(last.(runs)))))
+end
+
+function measure_summary(name, f, rule, reports, targets)
+    hasmethod(f, Tuple{typeof(rule),typeof(reports),typeof(targets)}, (:summary_only,)) || return
+    compact() = f(rule, reports, targets; summary_only=true)
+    @assert isequal(compact(), merge(f(rule, reports, targets), (; results=nothing)))
+    measure(name, compact)
 end
 
 function main()
@@ -48,6 +56,12 @@ function main()
     println((; julia=VERSION, cpu=Sys.CPU_NAME, threads=Threads.nthreads(), questions=n,
              held.answered, held.shortlisted, held.reviewed, veto.misses))
     measure(:fit_margin, () -> LifeAI.fit_continuation_margin(reports, targets).points)
+    # Same batch size with n distinct positive margins in a fixed random order.
+    margins = shuffle!(Xoshiro(213), collect(1:n))
+    distinct = [report(0, -m, -n - 1, -n - 2) for m in margins]
+    dense() = LifeAI.fit_continuation_margin(distinct, targets).points
+    @assert [p.min_margin for p in dense()] == reverse(1:n)
+    measure(:fit_distinct, dense)
     measure(:apply_margin, () -> LifeAI.apply_continuation_margin(audit, reports))
     measure(:evaluate_margin, () -> LifeAI.evaluate_continuation_margin(audit, reports, targets))
     measure(:audit_margin, () -> LifeAI.audit_continuation_margin(fit, reports, targets))
@@ -56,6 +70,8 @@ function main()
     measure(:evaluate_triage, () -> LifeAI.evaluate_continuation_triage(policy, reports, targets))
     measure(:audit_shortlists, () -> LifeAI.audit_continuation_shortlists(policy, reports, targets))
     measure(:apply_veto, () -> LifeAI.apply_continuation_triage(veto, reports))
+    measure_summary(:summary_margin, LifeAI.evaluate_continuation_margin, audit, reports, targets)
+    measure_summary(:summary_triage, LifeAI.evaluate_continuation_triage, policy, reports, targets)
 end
 
 end

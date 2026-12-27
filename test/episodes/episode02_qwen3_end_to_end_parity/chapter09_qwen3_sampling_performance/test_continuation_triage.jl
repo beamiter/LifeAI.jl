@@ -143,3 +143,33 @@ end
         end
     end
 end
+
+@testset "Summary routing counts only visible hints without retaining mutable selections" begin
+    report(scores...) = (; ranking=:sum, results=[(; token_ids=[i], logprob=scores[i])
+                                                  for i in (1, 2, 3, 4, 2)])
+    answer = report(0, -3, -7, -7)
+    hint = report(0, -1, -7, -7)
+    review = report(0, 0, 0, 0)
+    fit = fit_continuation_margin(answer, 1)
+    audit = audit_continuation_margin(fit, fill(answer, 20), fill(1, 20))
+    policy = fit_continuation_triage(audit, hint, 5; coverage=0.5)
+    veto = LifeAI.audit_continuation_shortlists(policy, hint, 3)
+    @test audit.passed && !veto.passed
+    reports = view([review, answer, hint, review, hint, answer], Base.IdentityUnitRange(2:6))
+    targets = view([1, 1, 1, 5, nothing, nothing, 2], Base.IdentityUnitRange(3:7))
+    for rule in (policy, veto)
+        for (rs, ys) in ((reports, targets), (answer, nothing), (review, 2), (hint, 5))
+            full = evaluate_continuation_triage(rule, rs, ys)
+            @test isequal(evaluate_continuation_triage(rule, rs, ys; summary_only=true),
+                          merge(full, (; results=nothing)))
+        end
+        @test_throws ArgumentError evaluate_continuation_triage(rule, review, 6; summary_only=true)
+    end
+    shown = evaluate_continuation_triage(policy, reports, targets; summary_only=true)
+    hidden = evaluate_continuation_triage(veto, reports, targets; summary_only=true)
+    @test shown.answered == hidden.answered == 2 && shown.errors == hidden.errors == 1
+    @test shown.shortlisted == 2 && shown.shortlist_hits == shown.reviewed == 1
+    @test shown.shortlist_coverage == 0.5 && shown.mean_shortlist_size == 2
+    @test hidden.reviewed == 3 && hidden.shortlisted == 0
+    @test hidden.shortlist_coverage === hidden.mean_shortlist_size === nothing
+end

@@ -114,3 +114,46 @@ end
         @test calls[] == start
     end
 end
+
+@testset "Signed margin storage keeps extreme thresholds and tied blocks intact" begin
+    pair(m) = (; ranking=:sum, results=[(; token_ids=[i], logprob=i == 1 ? 0.0 : -m)
+                                        for i in (1, 2, 1)])
+    small = nextfloat(0.0)
+    large = floatmax(Float64)
+    margins = [-0.0, 0.0, small, small, 1.0, nextfloat(1.0), large, large]
+    labels = Union{Nothing,Int}[1, nothing, 3, 2, 1, 2, nothing, 1]
+    reports = pair.(margins)
+    snapshot = deepcopy(reports)
+    for order in (1:8, 8:-1:1, [6, 3, 7, 1, 2, 4, 8, 5])
+        fit = fit_continuation_margin(reports[order], labels[order]; max_risk=0.5)
+        @test fit.min_margin === small
+        @test [p.min_margin for p in fit.points] == [large, nextfloat(1.0), 1.0, small]
+        @test [p.answered for p in fit.points] == [2, 3, 4, 6]
+        @test [p.correct for p in fit.points] == [1, 1, 2, 3]
+        @test [p.risk for p in fit.points] == [0.5, 2/3, 0.5, 0.5]
+        @test all(p -> p.answer_rate == p.answered / 8, fit.points)
+    end
+    @test isequal(reports, snapshot)
+    @test isempty(fit_continuation_margin(reports[1:2], labels[1:2]).points)
+end
+
+@testset "Summary margin decisions preserve abstentions, missing targets and audit rejection" begin
+    pair(m) = (; ranking=:sum, results=[(; token_ids=[1], logprob=0.0),
+                                       (; token_ids=[2], logprob=-m)])
+    fit = fit_continuation_margin(pair(2.0), 1)
+    veto = LifeAI.audit_continuation_margin(fit, pair(3.0), 2)
+    @test !veto.passed
+    reports = view(pair.([0.0, 3.0, 2.0, 0.0, 1.0]), Base.IdentityUnitRange(2:5))
+    targets = view([1, 2, 1, nothing, 2, 1], Base.IdentityUnitRange(3:6))
+    for policy in (fit, veto, fit_continuation_margin(pair(0.0), 1))
+        for (rs, ys) in ((reports, targets), (pair(2.0), nothing), (pair(0.0), 1))
+            expected = evaluate_continuation_margin(policy, rs, ys)
+            @test isequal(evaluate_continuation_margin(policy, rs, ys; summary_only=true),
+                          merge(expected, (; results=nothing)))
+        end
+        @test_throws ArgumentError evaluate_continuation_margin(policy, pair(0.0), 3; summary_only=true)
+    end
+    q = evaluate_continuation_margin(fit, reports, targets; summary_only=true)
+    @test q.answered == 2 && q.correct == q.errors == 1 && q.risk == q.accuracy == 0.5
+    @test isnothing(evaluate_continuation_margin(veto, reports, targets; summary_only=true).risk)
+end

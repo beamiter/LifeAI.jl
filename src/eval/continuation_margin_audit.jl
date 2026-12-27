@@ -21,18 +21,8 @@ struct ContinuationMarginAudit
         c = _continuation_float(confidence, "confidence")
         0 < c < 1 || throw(ArgumentError("confidence must be in (0, 1)"))
         n = _continuation_evaluation_length(reports, targets)
-        # The audit only needs counts. Validate every question, including
-        # abstentions, without retaining predictions or labels.
-        buffers = _continuation_margin_buffers()
-        answered = errors = 0
-        for i in 0:(n - 1)
-            decision, _, correct = _continuation_margin_result!(
-                buffers, fit, reports[begin + i], targets[begin + i])
-            if decision.reason === :accepted
-                answered += 1
-                errors += !correct
-            end
-        end
+        (; answered, correct) = _continuation_margin_batch!(nothing, fit, reports, targets, n)
+        errors = answered - correct
         risk = iszero(answered) ? nothing : errors / answered
         upper = _margin_risk_upper(errors, answered, c)
         status = if isnothing(fit.min_margin)

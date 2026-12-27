@@ -24,17 +24,8 @@ struct ContinuationShortlistAudit <: _ContinuationTriageRule
         c = _continuation_float(confidence, "confidence")
         0 < c < 1 || throw(ArgumentError("confidence must be in (0, 1)"))
         n = _continuation_evaluation_length(reports, targets)
-        # Validate all labels but retain only counts from the display rule.
-        buffers = _triage_buffers()
-        shortlisted = misses = 0
-        for i in 0:(n - 1)
-            choice, _, hit = _triage_result!(
-                buffers, policy, reports[begin + i], targets[begin + i])
-            if choice.action === :shortlist
-                shortlisted += 1
-                misses += !hit
-            end
-        end
+        (; shortlisted, shortlist_hits) = _triage_batch!(nothing, policy, reports, targets, n)
+        misses = shortlisted - shortlist_hits
         rate = iszero(shortlisted) ? nothing : misses / shortlisted
         upper = _margin_risk_upper(misses, shortlisted, c)
         status = if iszero(shortlisted)

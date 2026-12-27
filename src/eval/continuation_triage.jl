@@ -158,8 +158,31 @@ const _ContinuationTriageResults = Vector{Union{
     _ContinuationTriageResult{Int,Bool}, _ContinuationTriageResult{Nothing,Bool},
     _ContinuationTriageResult{Int,Nothing}, _ContinuationTriageResult{Nothing,Nothing}}}
 
+# Accumulate while the current row still owns the reusable selection buffer.
+# Only callers requesting individual decisions need an independent copy.
+function _triage_batch!(results, policy, reports, targets, n)
+    buffers = _triage_buffers()
+    answered = correct = shortlisted = shortlist_hits = total_size = 0
+    for i in 0:(n - 1)
+        choice, target_index, hit = _triage_result!(
+            buffers, policy, reports[begin + i], targets[begin + i])
+        if choice.action === :answer
+            answered += 1
+            correct += hit
+        elseif choice.action === :shortlist
+            shortlisted += 1
+            shortlist_hits += hit
+            total_size += length(buffers.selected)
+        end
+        if results !== nothing
+            results[i + 1] = _triage_report(choice, copy(buffers.selected), target_index, hit)
+        end
+    end
+    return (; answered, correct, shortlisted, shortlist_hits, total_size)
+end
+
 """
-    evaluate_continuation_triage(policy, reports, targets)
+    evaluate_continuation_triage(policy, reports, targets; summary_only=false)
 
 Pass either a [`ContinuationTriage`](@ref) or the result of
 [`audit_continuation_shortlists`](@ref). Only visible hints count as shortlists.
@@ -173,31 +196,18 @@ observations are `nothing`. The counts `answered`, `shortlisted` and
 Each entry of `results` adds the first matching `target_index` and `hit`
 to the [`apply_continuation_triage`](@ref) decision. An absent target
 (`nothing`) is a miss for answers and shortlists. Full reviews have no
-prediction and `hit=nothing`.
+prediction and `hit=nothing`. Set `summary_only=true` to return the same
+statistics with `results=nothing`, without retaining decisions or shortlists.
 """
-function evaluate_continuation_triage(policy::_ContinuationTriageRule, reports, targets)
+function evaluate_continuation_triage(policy::_ContinuationTriageRule, reports, targets;
+                                      summary_only::Bool=false)
     if reports isa NamedTuple
         reports, targets = (reports,), (targets,)
     end
     n = _continuation_evaluation_length(reports, targets)
-    buffers = _triage_buffers()
-    results = _ContinuationTriageResults(undef, n)
-    for i in 0:(n - 1)
-        choice, target_index, hit = _triage_result!(
-            buffers, policy, reports[begin + i], targets[begin + i])
-        results[i + 1] = _triage_report(choice, copy(buffers.selected), target_index, hit)
-    end
-    answered = correct = shortlisted = shortlist_hits = total_size = 0
-    for r in results
-        if r.action === :answer
-            answered += 1
-            correct += r.hit
-        elseif r.action === :shortlist
-            shortlisted += 1
-            shortlist_hits += r.hit
-            total_size += length(r.indices)
-        end
-    end
+    results = summary_only ? nothing : _ContinuationTriageResults(undef, n)
+    (; answered, correct, shortlisted, shortlist_hits, total_size) =
+        _triage_batch!(results, policy, reports, targets, n)
     errors = answered - correct
     risk = iszero(answered) ? nothing : errors / answered
     shortlist_coverage = iszero(shortlisted) ? nothing : shortlist_hits / shortlisted
