@@ -204,6 +204,44 @@ const CHAPTER39_MEMORY_TASKS = joinpath(@__DIR__, "fixtures", "memory_tasks.json
     end
 end
 
+@testset "Chapter 39 — single-pass retrieval ranks and cutoffs" begin
+    fixture = load_agent_memory_tasks(CHAPTER39_MEMORY_TASKS)
+    sample = AgentMemoryTaskSet(fixture.tasks[1:4], fixture.source, fixture.sha256)
+    a, b, c, d = sample.tasks
+    rows = [
+        (; id=a.id, retrieved_ids=[a.memory_id, a.memory_id]),
+        (; id=b.id, retrieved_ids=[b.distractor_id, b.memory_id]),
+        (; id=c.id, retrieved_ids=[c.distractor_id, c.distractor_id, c.memory_id]),
+        (; id=d.id, retrieved_ids=String[]),
+    ]
+    basic = (; total=4, top1_correct=1, top1_accuracy=0.25, recalled=3, recall_at_k=0.75)
+    @test agent_memory_retrieval_report(sample, rows) === basic
+    grid = (3, 1, typemax(Int), 2)
+    once = [(; row.id, retrieved_ids=Iterators.Stateful(row.retrieved_ids)) for row in rows]
+    report = agent_memory_retrieval_report(sample, Iterators.Stateful(reverse(once)); cutoffs=grid)
+    @test all(row -> isempty(row.retrieved_ids), once)
+    @test report == agent_memory_retrieval_report(sample, rows; cutoffs=collect(grid))
+    @test all(k -> report[k] === basic[k], keys(basic))
+    @test report.mean_reciprocal_rank ≈ (1 + 1/2 + 1/3) / 4
+    @test [r.k for r in report.by_cutoff] == collect(grid)
+    @test [r.recalled for r in report.by_cutoff] == [3, 1, 3, 2]
+    @test [r.recall_at_k for r in report.by_cutoff] == [0.75, 0.25, 0.75, 0.5]
+    @test [r.mean_reciprocal_rank for r in report.by_cutoff] ≈ [11/24, 1/4, 11/24, 3/8]
+    misses = ((; row.id, retrieved_ids=()) for row in rows)
+    empty_report = agent_memory_retrieval_report(sample, misses; cutoffs=1:3)
+    @test empty_report.mean_reciprocal_rank == 0.0
+    @test all(r -> r.recalled == r.mean_reciprocal_rank == 0, empty_report.by_cutoff)
+    for invalid in ((), Int[], 1, (0,), (-1,), (true,), (2.0,), (1, 1), (big(typemax(Int))+1,))
+        @test_throws ArgumentError agent_memory_retrieval_report(sample, rows; cutoffs=invalid)
+    end
+    unknown = (; id="missing", retrieved_ids=String[])
+    for bad in (rows[1:3], [rows; rows[1]], [rows[1:3]; unknown])
+        @test_throws ArgumentError agent_memory_retrieval_report(sample, bad; cutoffs=(1,))
+    end
+    invalid_tail = (; id=a.id, retrieved_ids=Any[a.memory_id, nothing])
+    @test_throws MethodError agent_memory_retrieval_report(sample, [invalid_tail; rows[2:end]])
+end
+
 @testset "Chapter 39 — frozen cross-request task contract" begin
     task_set = load_agent_memory_tasks(CHAPTER39_MEMORY_TASKS)
     @test length(task_set.tasks) == 12

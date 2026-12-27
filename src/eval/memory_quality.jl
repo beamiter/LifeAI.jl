@@ -166,33 +166,87 @@ end
 agent_memory_answer_matches(expected::AbstractString, extracted) =
     extracted !== nothing && lowercase(strip(String(expected))) == lowercase(strip(String(extracted)))
 
-"""Top-1 and recall-at-k report from `(id=..., retrieved_ids=...)` rows."""
-function agent_memory_retrieval_report(task_set::AgentMemoryTaskSet, rows)
-    by_id = Dict{String,Vector{String}}()
+function _memory_retrieval_rank(ids, target)
+    rank = 0
+    for (i, value) in enumerate(ids)
+        # Keep consuming and validating the row even after its first match.
+        id = String(value)
+        iszero(rank) && id == target && (rank = i)
+    end
+    return rank
+end
+
+function _memory_retrieval_cutoffs(cutoffs)
+    cutoffs isa Union{AbstractVector,Tuple} ||
+        throw(ArgumentError("cutoffs must be a nonempty vector or tuple"))
+    _sampling_length(cutoffs, "cutoffs")
+    grid = Int[_strict_host_int(k, "retrieval cutoff") for k in cutoffs]
+    all(>(0), grid) && allunique(grid) ||
+        throw(ArgumentError("cutoffs must be distinct positive integers"))
+    return grid
+end
+
+function _memory_retrieval_profile(report, counts, grid)
+    # A sparse first-hit histogram keeps memory independent of the largest
+    # cutoff. Sum in rank order so that rearranging input rows is harmless.
+    ranks = sort!(collect(keys(counts)))
+    hits = [counts[r] for r in ranks]
+    cumulative = cumsum(hits)
+    reciprocal = cumsum(hits ./ ranks)
+    mrr(i) = (iszero(i) ? 0.0 : reciprocal[i]) / report.total
+    by_cutoff = map(grid) do k
+        i = searchsortedlast(ranks, k)
+        recalled = iszero(i) ? 0 : cumulative[i]
+        (; k, recalled, recall_at_k=recalled / report.total, mean_reciprocal_rank=mrr(i))
+    end
+    return (; report..., mean_reciprocal_rank=mrr(length(ranks)), by_cutoff)
+end
+
+"""
+    agent_memory_retrieval_report(task_set, rows; cutoffs=nothing)
+
+Report top-1 accuracy and recall over the supplied ranked lists. Each frozen
+task must have exactly one `(id=..., retrieved_ids=...)` row, in any order.
+Rows and their candidate lists can be single-pass iterators.
+
+Supply distinct positive integer `cutoffs` as a vector or tuple to also get
+`mean_reciprocal_rank` over the supplied lists and a `by_cutoff` vector in
+request order. Each entry reports `k`, `recalled`, `recall_at_k`, and
+`mean_reciprocal_rank` for the first `k` positions. The first relevant ID
+contributes its reciprocal one-based rank, or zero if absent from the prefix.
+Repeated IDs occupy positions. All rates use all tasks, including empty lists.
+"""
+function agent_memory_retrieval_report(task_set::AgentMemoryTaskSet, rows; cutoffs=nothing)
+    grid = isnothing(cutoffs) ? nothing : _memory_retrieval_cutoffs(cutoffs)
+    counts = isnothing(grid) ? nothing : Dict{Int,Int}()
+    total = length(task_set.tasks)
+    pending = Dict(task.id => task.memory_id for task in task_set.tasks)
+    length(pending) == total || throw(ArgumentError("memory task ids are not unique"))
+    top1 = recalled = 0
     for row in rows
         id = String(row.id)
-        haskey(by_id, id) && throw(ArgumentError(
-            "duplicate retrieval row for task $(repr(id))",
-        ))
-        by_id[id] = String[String(value) for value in row.retrieved_ids]
+        target = pop!(pending, id, nothing)
+        if isnothing(target)
+            any(task -> task.id == id, task_set.tasks) && throw(ArgumentError(
+                "duplicate retrieval row for task $(repr(id))",
+            ))
+            throw(ArgumentError("retrieval rows do not match the frozen memory task IDs"))
+        end
+        rank = _memory_retrieval_rank(row.retrieved_ids, target)
+        iszero(rank) && continue
+        top1 += rank == 1
+        recalled += 1
+        isnothing(counts) || (counts[rank] = get(counts, rank, 0) + 1)
     end
-    expected_ids = Set(task.id for task in task_set.tasks)
-    Set(keys(by_id)) == expected_ids || throw(ArgumentError(
+    isempty(pending) || throw(ArgumentError(
         "retrieval rows do not match the frozen memory task IDs",
     ))
-    top1 = 0
-    recalled = 0
-    for task in task_set.tasks
-        ids = by_id[task.id]
-        !isempty(ids) && first(ids) == task.memory_id && (top1 += 1)
-        task.memory_id in ids && (recalled += 1)
-    end
-    total = length(task_set.tasks)
-    return (;
+    report = (;
         total,
         top1_correct=top1,
         top1_accuracy=top1 / total,
         recalled,
         recall_at_k=recalled / total,
     )
+    return isnothing(grid) ? report : _memory_retrieval_profile(report, counts, grid)
 end
