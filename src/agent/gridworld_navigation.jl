@@ -31,7 +31,7 @@ function run_gridworld_navigation(spec::GridWorldSpec)
     return _run_gridworld_navigation(spec, nothing, true)
 end
 
-function _run_gridworld_navigation(spec, plan, explore_on_miss)
+function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing)
     env = GridWorldEnvironment(spec)
     # One key per move, including tasks longer than the default cache limit.
     policy = ActionSafetyPolicy(; max_idempotency_entries=spec.max_actions)
@@ -45,15 +45,24 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss)
         push!(path, env.position)
         return transition
     end
+    local status
     if isnothing(plan) || (plan.status === :no_known_route && explore_on_miss)
-        mode = :explore
+        mode = isnothing(guidance) ? :explore : :guided
         explorer = GridWorldExplorer(initial; spec_sha256=spec.sha256)
-        decision = plan_gridworld_exploration(explorer)
-        while decision.status === :ready
-            update_gridworld_explorer!(explorer, dispatch(decision.action))
-            decision = plan_gridworld_exploration(explorer)
+        prior = nothing
+        if !isnothing(guidance)
+            prior = guidance.lookup
+            for view in guidance.views
+                _merge_gridworld_neighbors!(explorer.passable, view.position, view.legal_actions)
+            end
         end
-        status = decision.status
+        while true
+            decision = _gridworld_exploration_decision(explorer, prior)
+            isnothing(guidance) || push!(guidance.frames, decision)
+            status = decision.status
+            status === :ready || break
+            update_gridworld_explorer!(explorer, dispatch(decision.action))
+        end
     elseif plan.status === :ready
         mode = :transfer
         initial.state_sha256 == plan.state_sha256 || error("stale transfer plan")
@@ -71,4 +80,49 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss)
     stats.verified_outcomes == env.actions == length(env.transitions) && !stats.estop_active &&
         env.success == (status === :succeeded) || error("navigation outcome mismatch")
     return (; mode, plan, status, env.success, path, env.transitions, audit, stats.verified_outcomes)
+end
+
+"""
+    run_gridworld_guided_exploration(spec, context; store, source_specs)
+
+Explore a fresh static GridWorld with local observations from verified prior
+tasks on the same grid. Supply the same journal and original task mapping as
+for [`plan_gridworld_transfer`](@ref). A recorded open exit can guide a move
+even if nobody previously took it. This opt-in policy may explore when a
+route consisting of traversed edges is missing or too expensive. It never
+consults unseen exits, writes memory or operates a caller-owned environment.
+
+Return the audited navigation result with `mode=:guided`, `plan=nothing`,
+source and journal identities, deduplicated nonterminal `views` and one
+decision in `frames` per path position. A view's `source_step` is the
+observation step (zero at the source start). A frame's `view_index` points
+to the remembered observation at `frontier_from` that revealed the selected
+frontier, or is `nothing` for a current observation or absent frontier.
+`visited_cells` counts only positions visited during this run. Decisions
+are optimistic and may take detours even if a complete old route exists.
+"""
+function run_gridworld_guided_exploration(
+    spec::GridWorldSpec,
+    context::AgentMemoryContext;
+    store::AgentMemoryStore,
+    source_specs::AbstractDict,
+)
+    views = NamedTuple[]
+    lookup = Dict{_GridCell,Int}()
+    sources = _visit_gridworld_sources(spec, context, store, source_specs) do id, source, replay
+        # The final observation hides legal actions. The preceding view
+        # already identifies the terminal cell as open, not its other exits.
+        for i in eachindex(replay.transitions)
+            obs = i == 1 ? replay.initial : replay.transitions[i - 1].observation
+            view = _exploration_observation(obs, source.sha256)
+            haskey(lookup, view.position) && continue
+            push!(views, (; memory_id=id, source_step=obs.step, view.position,
+                           legal_actions=String.(view.legal)))
+            lookup[view.position] = length(views)
+        end
+    end
+    frames = NamedTuple[]
+    run = _run_gridworld_navigation(spec, nothing, true; guidance=(; views, lookup, frames))
+    return (; run..., context.store_sha256, context_sha256=context.rendered_sha256,
+            sources, views, frames)
 end

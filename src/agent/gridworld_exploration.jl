@@ -49,20 +49,22 @@ function _exploration_observation(observation, spec_sha256)
     return (; v.position, v.goal, remaining, legal)
 end
 
+# Check all four reports before committing any part of an observation.
+function _merge_gridworld_neighbors!(passable, position, legal)
+    for direction in GRIDWORLD_DIRECTIONS
+        neighbor = _gridworld_target(position, direction)
+        open = direction in legal
+        (!open || all(>(0), neighbor)) && get(passable, neighbor, open) == open ||
+            throw(ArgumentError("contradictory GridWorld observation at $neighbor"))
+    end
+    for direction in GRIDWORLD_DIRECTIONS
+        passable[_gridworld_target(position, direction)] = direction in legal
+    end
+end
+
 function _record_gridworld_view!(explorer, observation, view)
     # Terminal observations omit all directions, even when neighbors are open.
-    # Check all four reports before committing any part of this update.
-    if !observation.terminal
-        for direction in GRIDWORLD_DIRECTIONS
-            neighbor = _gridworld_target(view.position, direction)
-            open = direction in view.legal
-            (!open || all(>(0), neighbor)) && get(explorer.passable, neighbor, open) == open ||
-                throw(ArgumentError("contradictory GridWorld observation at $neighbor"))
-        end
-        for direction in GRIDWORLD_DIRECTIONS
-            explorer.passable[_gridworld_target(view.position, direction)] = direction in view.legal
-        end
-    end
+    observation.terminal || _merge_gridworld_neighbors!(explorer.passable, view.position, view.legal)
     push!(explorer.visited, view.position)
     explorer.passable[view.position] = true
     explorer.observation = observation
@@ -102,8 +104,8 @@ end
 
 # Every path to the unseen goal must enter some unvisited open cell. Find
 # the cheapest known prefix to each such frontier, then add a lower bound
-# on the unseen suffix. Never expand an unvisited cell to guess its exits.
-function _gridworld_frontier(explorer)
+# on the unseen suffix. Only expand cells whose exits have been observed.
+function _gridworld_frontier(explorer, prior)
     seen = Set([explorer.position])
     queue = [(explorer.position, 0, "")]
     best = nothing
@@ -116,13 +118,15 @@ function _gridworld_frontier(explorer)
             (cell in seen || !explorer.passable[cell]) && continue
             push!(seen, cell)
             move = cost == 0 ? direction : first_move
-            if cell in explorer.visited
+            # Even a previously surveyed goal must be entered in this run.
+            if cell != explorer.goal && (cell in explorer.visited ||
+                    (prior !== nothing && haskey(prior, cell)))
                 push!(queue, (cell, cost + 1, move))
             else
                 distance = abs(widen(cell[1]) - explorer.goal[1]) + abs(widen(cell[2]) - explorer.goal[2])
                 rank = (cost + 1 + distance, distance)
                 if isnothing(best) || rank < best.rank
-                    best = (; rank, cell, move)
+                    best = (; rank, cell, move, from=position)
                 end
             end
         end
@@ -142,9 +146,12 @@ Only `:ready` proposes an action. Other states are `:succeeded`, `:exhausted`,
 `:unreachable` (no frontier), and `:insufficient_budget` (even the lower bound
 exceeds the remaining actions). Planning has no side effects.
 """
-function plan_gridworld_exploration(explorer::GridWorldExplorer)
+plan_gridworld_exploration(explorer::GridWorldExplorer) =
+    _gridworld_exploration_decision(explorer, nothing)
+
+function _gridworld_exploration_decision(explorer, prior)
     obs = explorer.observation
-    best = obs.terminal ? nothing : _gridworld_frontier(explorer)
+    best = obs.terminal ? nothing : _gridworld_frontier(explorer, prior)
     bound = isnothing(best) ? (obs.success ? 0 : nothing) : first(best.rank)
     status = if obs.success
         :succeeded
@@ -158,8 +165,12 @@ function plan_gridworld_exploration(explorer::GridWorldExplorer)
         :ready
     end
     action = status === :ready ? AgentEnvironmentAction("move", best.move) : nothing
-    return (; status, action, frontier=isnothing(best) ? nothing : best.cell,
+    plan = (; status, action, frontier=isnothing(best) ? nothing : best.cell,
             lower_bound=bound, remaining_actions=explorer.remaining,
             visited_cells=length(explorer.visited), explorer.position, explorer.goal,
             obs.state_sha256)
+    isnothing(prior) && return plan
+    from = isnothing(best) ? nothing : best.from
+    view_index = isnothing(from) || from in explorer.visited ? nothing : prior[from]
+    return (; plan..., frontier_from=from, view_index)
 end

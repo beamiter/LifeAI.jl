@@ -814,7 +814,7 @@ function _verified_gridworld_replay(record, spec)
         throw(ArgumentError(
             "environment memory source-trace digest does not match authoritative replay",
         ))
-    return (; event, transitions)
+    return (; event, initial, transitions)
 end
 
 function _gridworld_success_evidence(spec, initial, final, transitions, policy_name)

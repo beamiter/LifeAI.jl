@@ -468,6 +468,14 @@ end
             "test_gridworld_transfer.jl",
         ))
     end
+
+    @testset "Chapter 224 — Explore with verified local GridWorld observations" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter224_gridworld_guidance",
+            "test_gridworld_guidance.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

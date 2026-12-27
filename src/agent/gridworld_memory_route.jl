@@ -128,11 +128,24 @@ function plan_gridworld_transfer(
     store::AgentMemoryStore,
     source_specs::AbstractDict,
 )
+    edges = Dict{Tuple{NTuple{2,Int},NTuple{2,Int}},_GridWorldEdge}()
+    sources = _visit_gridworld_sources(environment.spec, context, store, source_specs) do id, source, replay
+        _record_gridworld_edges!(edges, source.start, replay.transitions, id)
+    end
+    plan = _plan_gridworld_edges(environment, context, edges; allow_missing=true)
+    return (; plan..., context.store_sha256, sources)
+end
+
+plan_gridworld_transfer(spec::GridWorldSpec, context::AgentMemoryContext; kwargs...) =
+    plan_gridworld_transfer(GridWorldEnvironment(spec), context; kwargs...)
+
+# Both evidence policies use the same journal and geometry checks. A visitor
+# may build private data, but must wait for every replay before dispatching.
+function _visit_gridworld_sources(visit, spec, context, store, source_specs)
     store.poisoned && throw(ArgumentError("reload the memory store after an uncertain append"))
     validate_agent_memory_context(context; store)
-    target = _validate_environment_memory_spec(environment.spec)
-    edges = Dict{Tuple{NTuple{2,Int},NTuple{2,Int}},_GridWorldEdge}()
-    sources = map(context.hits) do hit
+    target = _validate_environment_memory_spec(spec)
+    return map(context.hits) do hit
         source = get(source_specs, hit.id, nothing)
         source isa GridWorldSpec ||
             throw(ArgumentError("missing GridWorld source spec for $(repr(hit.id))"))
@@ -146,12 +159,7 @@ function plan_gridworld_transfer(
         record.id == hit.id && record.sequence == position ||
             throw(ArgumentError("inconsistent GridWorld source record for $(repr(hit.id))"))
         replay = _verified_gridworld_replay(record, source)
-        _record_gridworld_edges!(edges, source.start, replay.transitions, hit.id)
+        visit(hit.id, source, replay)
         (; memory_id=hit.id, task_id=source.id, spec_sha256=source.sha256)
     end
-    plan = _plan_gridworld_edges(environment, context, edges; allow_missing=true)
-    return (; plan..., context.store_sha256, sources)
 end
-
-plan_gridworld_transfer(spec::GridWorldSpec, context::AgentMemoryContext; kwargs...) =
-    plan_gridworld_transfer(GridWorldEnvironment(spec), context; kwargs...)
