@@ -91,14 +91,21 @@ function _generation_stop_sequences(sequences, vocab_size)
     return patterns
 end
 
-@inline function _generation_should_stop!(token, stops, patterns, on_token)
-    on_token !== nothing && on_token(token) === :stop && return true
-    token in stops && return true
+@inline function _generation_stop_reason!(token, stops, patterns, on_token)
+    cancelled = on_token !== nothing && on_token(token) === :stop
+    token in stops && return :stop_token
     for pattern in patterns
         pattern.matched = _generation_prefix(pattern.ids, pattern.fallback, pattern.matched, token)
-        pattern.matched == length(pattern.ids) && return true
+        pattern.matched == length(pattern.ids) && return :stop_sequence
     end
-    return false
+    return cancelled ? :token_callback : :length
+end
+
+function _generation_result(ids, state, prompt_tokens, stop_reason, return_details)
+    return_details || return ids, state
+    total_tokens = length(ids)
+    generated_tokens = total_tokens - prompt_tokens
+    return ids, state, (; stop_reason, prompt_tokens, generated_tokens, total_tokens)
 end
 
 """
@@ -122,6 +129,13 @@ The first completed stop wins and is included in the result. Both stop options
 default to `nothing` and accept empty outer collections to disable them.
 `on_token(id)` runs synchronously for every new ID, including the last.
 Return `:stop` to finish immediately after that ID. Other returns are ignored.
+
+The default return is `(ids, state)`. Set `return_details=true` for
+`(ids, state, details)`, where `details` contains `stop_reason`, `prompt_tokens`,
+`generated_tokens` and `total_tokens`. Counts include the entire prompt and
+all selected IDs, even with a sliding window. Simultaneous stops are reported
+in priority order: `:stop_token`, `:stop_sequence`, `:token_callback`, `:length`.
+A zero generation budget returns `:length` and leaves the state unchanged.
 """
 function generate(
     model,
@@ -136,6 +150,7 @@ function generate(
     stop_token_ids=nothing,
     stop_token_sequences=nothing,
     on_token=nothing,
+    return_details::Bool=false,
     rng::AbstractRNG=default_rng(),
     device=get_device(ps),
 )
@@ -151,7 +166,9 @@ function generate(
 
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
     patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
-    max_new_tokens == 0 && return generated, st
+    prompt_count = length(generated)
+    reason = :length
+    max_new_tokens == 0 && return _generation_result(generated, st, prompt_count, reason, return_details)
     sampling = _sampling_request(temperature, top_k, top_p, min_p)
     st_current = st
     host = cpu_device()
@@ -167,10 +184,11 @@ function generate(
         next_id = _sample_token(last_logits, rng, sampling)
 
         push!(generated, next_id)
-        _generation_should_stop!(next_id, stops, patterns, on_token) && break
+        reason = _generation_stop_reason!(next_id, stops, patterns, on_token)
+        reason === :length || break
     end
 
-    return generated, st_current
+    return _generation_result(generated, st_current, prompt_count, reason, return_details)
 end
 
 # Reuse the Qwen3 literal matcher and its strict/replacement UTF-8 ordering.
@@ -201,8 +219,9 @@ function _generate_string(
     matcher = isnothing(matchers) ? nothing : only(matchers)
     prompt_ids = encode(tokenizer, prompt; add_special_tokens)
     if on_text === nothing && matcher === nothing
-        ids, state = run(model, ps, st, prompt_ids; kwargs...)
-        return decode(tokenizer, ids; errors=decode_errors, skip_special_tokens), state
+        result = run(model, ps, st, prompt_ids; kwargs...)
+        text = decode(tokenizer, first(result); errors=decode_errors, skip_special_tokens)
+        return (text, Base.tail(result)...)
     end
     decode_errors in (:strict, :replace) ||
         throw(ArgumentError("`decode_errors` must be :strict or :replace"))
@@ -221,6 +240,7 @@ function _generate_string(
     prompt_bytes = decode_bytes(tokenizer, prompt_ids; skip_special_tokens)
     write(output, _qwen3_utf8_piece!(pending, prompt_bytes; errors))
     has_output_bytes = Ref(false)
+    text_stop = get(kwargs, :return_details, false) === true ? Ref(false) : nothing
     function observe(id)
         stopped = on_token !== nothing && on_token(id) === :stop
         one_id[1] = id
@@ -244,24 +264,32 @@ function _generate_string(
         piece = _generation_text_piece!(pending, matcher, bytes, stopped, errors)
         if !isempty(piece)
             write(output, piece)
-            on_text !== nothing && on_text(piece) === :stop && return :stop
+            if on_text !== nothing && on_text(piece) === :stop
+                text_stop === nothing || (text_stop[] = !stopped)
+                return :stop
+            end
         end
         matcher !== nothing && matcher.matched && return :stop
         return stopped ? :stop : nothing
     end
-    _, state = run(model, ps, st, prompt_ids; kwargs..., on_token=observe)
-    if matcher !== nothing && matcher.matched
-        # The selected token may contain bytes after the delimiter, even
-        # an unfinished UTF-8 character. None of them should be flushed.
-        return String(take!(output)), state
-    end
-    if !isempty(pending) || (matcher !== nothing && !isempty(matcher.output))
+    result = run(model, ps, st, prompt_ids; kwargs..., on_token=observe)
+    # Never flush an unfinished character after a matched delimiter.
+    if (matcher === nothing || !matcher.matched) &&
+       (!isempty(pending) || (matcher !== nothing && !isempty(matcher.output)))
         active = has_output_bytes[] ? matcher : nothing
         tail = _generation_text_piece!(pending, active, (), true, errors)
         write(output, tail)
         has_output_bytes[] && on_text !== nothing && !isempty(tail) && on_text(tail)
     end
-    return String(take!(output)), state
+    text = String(take!(output))
+    text_stop === nothing && return text, result[2]
+    details = result[3]
+    if matcher !== nothing && matcher.matched
+        details = merge(details, (; stop_reason=:stop_string))
+    elseif details.stop_reason === :token_callback && text_stop[]
+        details = merge(details, (; stop_reason=:text_callback))
+    end
+    return text, result[2], details
 end
 
 """
@@ -286,6 +314,13 @@ Both `on_text` and the returned text omit the delimiter and the rest of that
 token. `on_token` still receives the entire selected token ID. Possible
 delimiter prefixes are held until resolved or flushed at another stop.
 `nothing` and empty collections disable literal matching.
+
+With `return_details=true`, return `(text, state, details)`. The counts are
+for actual token IDs, including boundary tokens, skipped specials and any
+token containing a hidden delimiter. No raw IDs are added to the text result.
+`:stop_string` takes precedence over the token-level reasons. A stop from
+`on_text` is `:text_callback` unless another stop takes priority. The return
+value of a callback during the final flush cannot cancel a finished request.
 """
 function generate(model, ps, st, tokenizer::AbstractTokenizer, prompt::AbstractString; kwargs...)
     return _generate_string(generate, model, ps, st, tokenizer, prompt; kwargs...)

@@ -594,6 +594,8 @@ options as [`generate`](@ref). Set `stop_token_ids` for individual IDs,
 `:stop` from `on_token(id)`. The entire match is included in the output
 and sent to the callback, then generation ends without another decode.
 The full requested budget must fit even with early stopping.
+Set `return_details=true` to also return the stop reason and actual token
+counts in a third tuple element, following [`generate`](@ref).
 """
 function generate_cached(
     model::GPTModel,
@@ -609,6 +611,7 @@ function generate_cached(
     stop_token_ids=nothing,
     stop_token_sequences=nothing,
     on_token=nothing,
+    return_details::Bool=false,
     rng::AbstractRNG=default_rng(),
     device=get_device(ps),
 )
@@ -622,7 +625,9 @@ function generate_cached(
 
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
     patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
-    max_new_tokens == 0 && return generated, st
+    prompt_count = length(generated)
+    reason = :length
+    max_new_tokens == 0 && return _generation_result(generated, st, prompt_count, reason, return_details)
 
     # The final sampled token does not need to be fed back into the model.
     length(generated) <= model.max_seq_len - (max_new_tokens - 1) || throw(ArgumentError(
@@ -652,7 +657,8 @@ function generate_cached(
         last_logits = vec(host(@view(logits[:, end, 1])))
         next_id = _sample_token(last_logits, rng, sampling)
         push!(generated, next_id)
-        _generation_should_stop!(next_id, stops, patterns, on_token) && break
+        reason = _generation_stop_reason!(next_id, stops, patterns, on_token)
+        reason === :length || break
 
         if step < max_new_tokens
             logits, kv, st_current = decode_step(
@@ -666,5 +672,5 @@ function generate_cached(
         end
     end
 
-    return generated, st_current
+    return _generation_result(generated, st_current, prompt_count, reason, return_details)
 end

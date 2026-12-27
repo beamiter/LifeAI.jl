@@ -1082,6 +1082,86 @@ end
     end
 end
 
+@testset "Generation details count actual tokens and distinguish simultaneous stops" begin
+    model, ps, st, calls = _ch02_scripted_model(1:7)
+    prompt = [3, 5]
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        for (budget, id, sequences, cancel, reason, n) in (
+            (0, 3, [[2, 3]], 3, :length, 0),
+            (5, 7, [[6, 7]], 7, :length, 5),
+            (5, 7, [[6, 7]], 2, :token_callback, 2),
+            (5, 7, [[2, 3]], 3, :stop_sequence, 3),
+            (3, 3, [[2, 3]], 3, :stop_token, 3),
+        )
+            seen = Int[]
+            observe(id) = length(push!(seen, id)) == cancel ? :stop : nothing
+            config = (; opts..., max_new_tokens=budget, temperature=0.8, top_k=1,
+                       stop_token_ids=id, stop_token_sequences=sequences, on_token=observe)
+            rng, reference = Xoshiro(223), Xoshiro(223)
+            original = run(model, ps, st, prompt; config..., rng=reference)
+            @test length(original) == 2 && seen == collect(1:n)
+            empty!(seen)
+            calls[] = 0
+            ids, state, details = run(model, ps, st, prompt; config..., rng, return_details=true)
+            @test (ids, state) == original
+            @test details == (; stop_reason=reason, prompt_tokens=2, generated_tokens=n, total_tokens=2+n)
+            @test calls[] == n && seen == collect(1:n)
+            @test rand(rng, UInt64) == rand(reference, UInt64)
+        end
+        # No stream or text matcher is required to get details.
+        text, _, details = run(model, ps, st, fit_tokenizer("abcdefg"), "ce";
+            opts..., max_new_tokens=4, temperature=0, stop_token_ids=2, return_details=true)
+        @test text == "ceab"
+        @test details == (; stop_reason=:stop_token, prompt_tokens=2, generated_tokens=2, total_tokens=4)
+    end
+    _, _, details = generate(model, ps, st, fill(2, 11); max_new_tokens=2, temperature=0,
+                             return_details=true)
+    @test details == (; stop_reason=:length, prompt_tokens=11, generated_tokens=2, total_tokens=13)
+end
+
+@testset "Text generation details count hidden IDs without exposing hidden text" begin
+    byte = ByteTokenizer()
+    eos = byte.special_tokens[:eos]
+    script = vcat(eos, encode(byte, "A你!"))
+    model, ps, st, calls = _ch02_scripted_model(script; vocab=length(byte), max_seq_len=12)
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        for (literal, id, sequence, cancel_token, cancel_text, budget, reason, n, expected) in (
+            ("你", script[5], script[3:5], 5, true, 5, :stop_string, 5, "A"),
+            ("?", script[5], script[3:5], 5, true, 5, :stop_token, 5, "A你"),
+            ("?", 1, script[3:5], 5, true, 5, :stop_sequence, 5, "A你"),
+            ("?", 1, [1], 5, true, 5, :token_callback, 5, "A你"),
+            ("?", 1, [1], 0, true, 6, :text_callback, 5, "A你"),
+            ("?", 1, [1], 1, false, 6, :token_callback, 1, ""),
+            ("�", 1, [1], 0, false, 3, :stop_string, 3, "A"),
+            ("你!", 1, [1], 0, true, 5, :length, 5, "A你"),
+            ("?", 1, [1], 0, false, 0, :length, 0, ""),
+        )
+            pieces, seen = String[], Int[]
+            observe(token) = length(push!(seen, token)) == cancel_token ? :stop : nothing
+            emit(s) = (push!(pieces, s); cancel_text && s == "你" ? :stop : nothing)
+            config = (; opts..., max_new_tokens=budget, add_special_tokens=true, temperature=0,
+                       stop_strings=literal, stop_token_ids=id, stop_token_sequences=[sequence],
+                       on_token=observe, on_text=emit)
+            calls[] = 0
+            text, state, details = run(model, ps, st, byte, "x"; config..., return_details=true)
+            @test text == "x" * expected && join(pieces) == expected
+            @test seen == script[1:n] && calls[] == state.lm_head.step == n
+            @test details == (; stop_reason=reason, prompt_tokens=3, generated_tokens=n, total_tokens=3+n)
+        end
+    end
+
+    # One sampled BPE token contains the visible prefix, stop and hidden suffix.
+    a, b, c = encode(byte, "abc")
+    bpe = ByteBPETokenizer(:none, byte.special_tokens, byte.special_token_strings, [(a, b), (260, c)])
+    model, ps, st, _ = _ch02_scripted_model([length(bpe)]; vocab=length(bpe))
+    text, _, details = generate_cached(model, ps, st, bpe, "x"; max_new_tokens=2,
+        temperature=0, stop_strings="b", return_details=true)
+    @test text == "xa"
+    @test details == (; stop_reason=:stop_string, prompt_tokens=1, generated_tokens=1, total_tokens=2)
+end
+
 @testset "KV cache validation" begin
     rng = Xoshiro(11)
     model = GPTModel(9, 8, 2, 1; max_seq_len=3, use_rope=true)
