@@ -1,0 +1,168 @@
+"""
+    ContinuationTriage
+
+An audited answer policy with a separate prediction-set calibration for
+questions it declines. Construct with [`fit_continuation_triage`](@ref).
+"""
+struct ContinuationTriage
+    audit::ContinuationMarginAudit
+    count::Int
+    calibration_count::Int
+    coverage::Float64
+    temperature::Float64
+    calibration::Union{Nothing,ContinuationSetCalibration}
+
+    function ContinuationTriage(audit::ContinuationMarginAudit, reports, targets, coverage, temperature)
+        c = _continuation_set_coverage(coverage)
+        t = _continuation_temperature(temperature)
+        n = _continuation_evaluation_length(reports, targets)
+        # Route before looking at the answer. Coverage assumes exchangeability
+        # within the fixed decision rule's abstentions.
+        rejected = Int[]
+        for i in 0:(n - 1)
+            report = reports[begin + i]
+            row = _continuation_margin_row(report, audit.fit.ranking)
+            if _continuation_margin_choice(audit, row).reason === :accepted
+                _continuation_margin_target(report, row, targets[begin + i])
+            else
+                push!(rejected, i)
+            end
+        end
+        calibration = if isempty(rejected)
+            nothing
+        else
+            subset(xs) = [xs[begin + i] for i in rejected]
+            fit_continuation_set(subset(reports), subset(targets); coverage=c, temperature=t)
+        end
+        return new(audit, n, length(rejected), c, t, calibration)
+    end
+end
+
+"""
+    fit_continuation_triage(audit, reports, targets; coverage=0.9, temperature=1)
+
+Freeze an [`audit_continuation_margin`](@ref) decision rule and calibrate
+[`fit_continuation_set`](@ref) on the questions it declines in a fresh sample.
+Supply complete scoring reports with the audited ranking and one-based
+targets. The correct answer must be present on each declined question.
+A missing target (`nothing`) is allowed on automatically answered questions.
+
+Return a [`ContinuationTriage`](@ref) with the `audit`, sample `count`,
+declined `calibration_count`, `coverage`, `temperature` and set `calibration`.
+When all questions were answered the calibration is `nothing`, and future
+abstentions go directly to review.
+
+Keep margin fitting, audit, set calibration and final evaluation disjoint.
+Fix temperature and coverage before set calibration. Under exchangeability
+within the declined population the conformal coverage applies to the raw
+sets there. It does not guarantee coverage among displayed shortlists.
+"""
+function fit_continuation_triage(audit, reports, targets; coverage=0.9, temperature=1)
+    audit isa ContinuationMarginAudit ||
+        throw(ArgumentError("expected an audit from audit_continuation_margin"))
+    if reports isa NamedTuple
+        reports, targets = (reports,), (targets,)
+    end
+    return ContinuationTriage(audit, reports, targets, coverage, temperature)
+end
+
+function _triage_choice(policy, scores, row)
+    decision = _continuation_margin_choice(policy.audit, row)
+    if decision.reason === :accepted
+        return (; action=:answer, decision.reason, indices=[decision.best_index])
+    end
+    # Reuse the checked, deduplicated scores. Never expose scores, a
+    # singleton or the leading option as a side effect of an abstention.
+    calibration = policy.calibration
+    if !isnothing(calibration) && isfinite(calibration.threshold) && length(row.indices) > 2
+        logs = scores.scores
+        _normalize_continuations!(similar(logs), logs, logs, scores.winner, policy.temperature)
+        keep = .-logs .<= calibration.threshold
+        if 2 <= count(keep) < length(row.indices)
+            return (; action=:shortlist, decision.reason, indices=row.indices[keep])
+        end
+    end
+    return (; action=:review, decision.reason, indices=Int[])
+end
+
+function _triage_row(policy, report)
+    scores = _continuation_scores(report)
+    row = _continuation_margin_from_scores(scores, policy.audit.fit.ranking)
+    return _triage_choice(policy, scores, row), row
+end
+
+"""
+    apply_continuation_triage(policy, report)
+    apply_continuation_triage(policy, reports)
+    apply_continuation_triage(policy, prompt_or_prompts, candidates)
+
+Return `action`, the original audited decision `reason` and one-based
+`indices` in input order, keeping only the first occurrence of each token
+sequence. Only an audited acceptance gives `:answer` and one index. A
+`:shortlist` offers at least two and fewer than all distinct options for
+human review. Otherwise `:review` returns no indices. No scores are returned.
+
+Supply complete reports or prepared scoring prompts and a shared candidate
+list. Unlike top-two decisions, prediction sets need all candidate scores.
+A nonempty batch returns a vector of independent decisions in input order.
+"""
+function apply_continuation_triage(policy::ContinuationTriage, report)
+    decide(r) = first(_triage_row(policy, r))
+    if report isa Union{AbstractVector,Tuple}
+        n = _sampling_length(report, "reports")
+        return [decide(report[begin + i]) for i in 0:(n - 1)]
+    end
+    return decide(report)
+end
+
+function apply_continuation_triage(policy::ContinuationTriage,
+                                   prompts::Union{HFScoringPrompt,AbstractVector,Tuple}, candidates)
+    reports = score_hf_continuations(prompts, candidates; ranking=policy.audit.fit.ranking)
+    return apply_continuation_triage(policy, reports)
+end
+
+"""
+    evaluate_continuation_triage(policy, reports, targets)
+
+Compare audited answers, unranked shortlists and full reviews on a separate
+test sample. Only automatic answers contribute to `correct`, `errors` and
+`risk`. Only displayed shortlists contribute to `shortlist_hits`,
+`shortlist_coverage` and `mean_shortlist_size`. Rates and means with no
+observations are `nothing`. The counts `answered`, `shortlisted` and
+`reviewed` partition `count`.
+
+Each entry of `results` adds the first matching `target_index` and `hit`
+to the [`apply_continuation_triage`](@ref) decision. An absent target
+(`nothing`) is a miss for answers and shortlists. Full reviews have no
+prediction and `hit=nothing`.
+"""
+function evaluate_continuation_triage(policy::ContinuationTriage, reports, targets)
+    if reports isa NamedTuple
+        reports, targets = (reports,), (targets,)
+    end
+    n = _continuation_evaluation_length(reports, targets)
+    results = map(0:(n - 1)) do i
+        report = reports[begin + i]
+        choice, row = _triage_row(policy, report)
+        target_index = _continuation_margin_target(report, row, targets[begin + i])
+        hit = choice.action === :review ? nothing : target_index in choice.indices
+        (; choice..., target_index, hit)
+    end
+    answered = correct = shortlisted = shortlist_hits = total_size = 0
+    for r in results
+        if r.action === :answer
+            answered += 1
+            correct += r.hit
+        elseif r.action === :shortlist
+            shortlisted += 1
+            shortlist_hits += r.hit
+            total_size += length(r.indices)
+        end
+    end
+    errors = answered - correct
+    risk = iszero(answered) ? nothing : errors / answered
+    shortlist_coverage = iszero(shortlisted) ? nothing : shortlist_hits / shortlisted
+    mean_shortlist_size = iszero(shortlisted) ? nothing : total_size / shortlisted
+    return (; count=n, answered, correct, errors, risk, shortlisted, shortlist_hits,
+            shortlist_coverage, mean_shortlist_size, reviewed=n - answered - shortlisted, results)
+end

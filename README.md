@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 215 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter215_qwen3_continuation_triage.md)评估模型拒答后能否帮人缩小选择范围。80 道 MMLU 留出题全部需要人工判断，其中 27 道能缩小到两三个选项，24 道保留了正确答案。[离线脚本](scripts/mmlu_triage.jl)可导出中文报告和不含标准答案的逐题记录。
+
 [第 214 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter214_qwen3_margin_audit.md)用独立题集审核作答门槛。模型在 40 道审核题中答了 6 道，全部答错。审核拦下了另外 120 题中原本会给出的 8 个正确答案和 6 个错误答案。[离线脚本](scripts/mmlu_margin_audit.jl)可导出中文报告和逐题对照。
 
 [第 213 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter213_qwen3_continuation_margin.md)按前两名的分差选择作答或拒答。在 Qwen3-0.6B 的 40 道校准题上，作答错误率为 25%。用同一门槛评估另外 160 道题，模型作答 20 道，错了 12 道。[离线脚本](scripts/mmlu_margin_policy.jl)可导出逐题决定、五组对照与中文报告。

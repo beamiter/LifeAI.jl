@@ -16,17 +16,20 @@ function mmlu_candidate_scorer(bundle)
     return score
 end
 
-function mmlu_three_groups(bundle)
+function mmlu_grouped_reports(bundle, group_count)
     path = joinpath(@__DIR__, "..", "test", "episodes", "episode07_agent_closed_loop",
                     "chapter37_qwen3_task_quality", "fixtures", "eval_tasks.json")
     question_number(item) = parse(Int, last(split(item.id, '/')))
-    items = filter(i -> question_number(i) in 0:2, load_eval_tasks(path).mmlu)
+    numbers = 0:(group_count - 1)
+    items = filter(i -> question_number(i) in numbers, load_eval_tasks(path).mmlu)
     groups = question_number.(items)
-    @assert all(g -> count(==(g), groups) == 8, 0:2)
+    @assert all(g -> count(==(g), groups) == 8, numbers)
     reports = map(mmlu_candidate_scorer(bundle), items)
     targets = [i.answer_index + 1 for i in items]
     return (; items, groups, reports, targets)
 end
+
+mmlu_three_groups(bundle) = mmlu_grouped_reports(bundle, 3)
 
 function mmlu_calibration_reports(bundle)
     path = joinpath(@__DIR__, "..", "test", "episodes", "episode07_agent_closed_loop",

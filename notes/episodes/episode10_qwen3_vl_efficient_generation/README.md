@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录 Chapter 46–149、151–152、157–170、190–214
+> 收录 Chapter 46–149、151–152、157–170、190–215
 
 ## 本卷主题
 
@@ -163,6 +163,7 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 143. [Chapter 212 — 覆盖率与候选数量的取舍](chapter212_qwen3_continuation_curve.md)（多目标对照、离线报告与 CPU 真实权重核对）
 144. [Chapter 213 — 多大的分差才值得作答](chapter213_qwen3_continuation_margin.md)（拒答门槛、独立评估和批量推理）
 145. [Chapter 214 — 用独立样本审核作答门槛](chapter214_qwen3_margin_audit.md)（单侧置信上界、审核前后对照与 CPU 实测）
+146. [Chapter 215 — 拒答后能否帮人缩小选择范围](chapter215_qwen3_continuation_triage.md)（独立校准拒答题、人工复核提示与四组 MMLU 评估）
 
 ## 预期能力变化
 

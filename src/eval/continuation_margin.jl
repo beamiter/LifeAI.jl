@@ -1,7 +1,9 @@
 # The winner is selected before any temperature scaling. Duplicate token
 # sequences cannot become the runner-up or change a margin.
-function _continuation_margin_row(report, ranking)
-    d = _continuation_scores(report)
+_continuation_margin_row(report, ranking) =
+    _continuation_margin_from_scores(_continuation_scores(report), ranking)
+
+function _continuation_margin_from_scores(d, ranking)
     isnothing(ranking) || d.ranking === ranking ||
         throw(ArgumentError("all reports must use the same ranking"))
     length(d.scores) >= 2 || throw(ArgumentError("need two distinct candidates"))
