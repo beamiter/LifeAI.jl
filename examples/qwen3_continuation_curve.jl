@@ -2,14 +2,7 @@
 include("qwen3_continuation_calibration.jl")
 
 function coverage_curve_demo(bundle)
-    path = joinpath(@__DIR__, "..", "test", "episodes", "episode07_agent_closed_loop",
-                    "chapter37_qwen3_task_quality", "fixtures", "eval_tasks.json")
-    question_number(item) = parse(Int, last(split(item.id, '/')))
-    items = filter(i -> question_number(i) in 0:2, load_eval_tasks(path).mmlu)
-    groups = question_number.(items)
-    @assert all(g -> count(==(g), groups) == 8, 0:2)
-    reports = map(mmlu_candidate_scorer(bundle), items)
-    targets = [i.answer_index + 1 for i in items]
+    (; items, groups, reports, targets) = mmlu_three_groups(bundle)
     coverages = (0.25, 0.5, 0.75, 0.8, 0.85, 0.9, 0.95)
     curve = evaluate_continuation_curve(reports, targets, groups; coverages)
     for p in curve.points

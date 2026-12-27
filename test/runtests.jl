@@ -133,6 +133,7 @@ end
         include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_continuation_sets.jl"))
         include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_continuation_splits.jl"))
         include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_continuation_curve.jl"))
+        include(chapter_test("episode02_qwen3_end_to_end_parity", "chapter09_qwen3_sampling_performance", "test_continuation_margin.jl"))
     end
 end
 
@@ -361,6 +362,11 @@ end
             "episode07_agent_closed_loop",
             "chapter37_qwen3_task_quality",
             "test_mmlu_coverage_curve.jl",
+        ))
+        include(chapter_test(
+            "episode07_agent_closed_loop",
+            "chapter37_qwen3_task_quality",
+            "test_mmlu_margin_policy.jl",
         ))
     end
 

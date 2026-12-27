@@ -4,6 +4,10 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-27 按候选分差决定是否作答
+
+[第 213 章](episodes/episode10_qwen3_vl_efficient_generation/chapter213_qwen3_continuation_margin.md)用 `fit_continuation_margin` 在校准集上选择作答最多且错误率达标的门槛。可以用完整打分报告或已预填充的提示词直接应用，支持批量推理。固定校准上限 25%，轮换五组 MMLU 校准题，三轮在留出集上全部拒答，两轮有作答，作答错误率分别为 60% 和 62%。这个上限只约束校准样本。
+
 ## 2026-12-27 覆盖率与候选数量的取舍
 
 [第 212 章](episodes/episode10_qwen3_vl_efficient_generation/chapter212_qwen3_continuation_curve.md)让同一批候选报告共用多个覆盖率目标。各组的阈值都不变时，复用预测结果并重新统计未达标组数。在 200 道 MMLU 题上，目标覆盖率为 90% 时，平均每题每轮排除 0.48 项，40 道题每轮都保留了正确答案并且排除至少一项。目标为 99% 时，所有题目每轮都保留全部选项。

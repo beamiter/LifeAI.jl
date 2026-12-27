@@ -1,10 +1,16 @@
+function _hf_margin_reason(margin, min_margin)
+    iszero(margin) && return :tie
+    isnothing(min_margin) && return :no_threshold
+    return margin < min_margin ? :low_margin : :accepted
+end
+
 function _hf_continuation_decision(top, min_margin)
     field = top.ranking === :sum ? :logprob : :mean_logprob
     best, second = (getproperty(row, field) for row in top.results)
     isfinite(best) && isfinite(second) || throw(ArgumentError(
         "a decision requires two finite candidate scores"))
     margin = best - second
-    reason = iszero(margin) ? :tie : margin < min_margin ? :low_margin : :accepted
+    reason = _hf_margin_reason(margin, min_margin)
     best_index = reason === :accepted ? first(top.indices) : nothing
     return (; top..., margin, reason, best_index)
 end

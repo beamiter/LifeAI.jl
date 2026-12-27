@@ -2,7 +2,7 @@
 
 > 状态：Open
 >
-> 收录 Chapter 46–149、151–152、157–170、190–212
+> 收录 Chapter 46–149、151–152、157–170、190–213
 
 ## 本卷主题
 
@@ -161,6 +161,7 @@ CUDA Graph、零分配 decode 或长上下文部署已经完成。
 141. [Chapter 210 — 候选答案的预测集合](chapter210_qwen3_continuation_sets.md)（覆盖率、集合大小与 CPU 真实权重核对）
 142. [Chapter 211 — 校准题的选择如何影响预测集合](chapter211_qwen3_continuation_splits.md)（分组对照与 CPU 真实权重核对）
 143. [Chapter 212 — 覆盖率与候选数量的取舍](chapter212_qwen3_continuation_curve.md)（多目标对照、离线报告与 CPU 真实权重核对）
+144. [Chapter 213 — 多大的分差才值得作答](chapter213_qwen3_continuation_margin.md)（拒答门槛、独立评估和批量推理）
 
 ## 预期能力变化
 

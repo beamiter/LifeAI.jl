@@ -1,0 +1,191 @@
+# The winner is selected before any temperature scaling. Duplicate token
+# sequences cannot become the runner-up or change a margin.
+function _continuation_margin_row(report, ranking)
+    d = _continuation_scores(report)
+    isnothing(ranking) || d.ranking === ranking ||
+        throw(ArgumentError("all reports must use the same ranking"))
+    length(d.scores) >= 2 || throw(ArgumentError("need two distinct candidates"))
+    second = -Inf
+    for i in eachindex(d.scores)
+        i == d.winner || (second = max(second, d.scores[i]))
+    end
+    margin = d.scores[d.winner] - second
+    isfinite(margin) || throw(ArgumentError("candidate margin must be finite"))
+    return (; d.ranking, d.indices, winner=d.indices[d.winner], margin)
+end
+
+function _continuation_margin_target(report, row, target)
+    isnothing(target) && return nothing
+    return row.indices[_continuation_target_slot(report.results, row.indices, target)]
+end
+
+function _continuation_margin_stats(n, answered, correct)
+    errors = answered - correct
+    risk = iszero(answered) ? nothing : errors / answered
+    accuracy = iszero(answered) ? nothing : correct / answered
+    return (; answered, correct, errors, answer_rate=answered / n, risk, accuracy)
+end
+
+const _ContinuationMarginPoint = @NamedTuple{min_margin::Float64, answered::Int,
+    correct::Int, errors::Int, answer_rate::Float64, risk::Float64, accuracy::Float64}
+
+# Only the end of a block of equal margins can be reached by a threshold.
+# Risk can decrease again after exceeding the limit, so visit every block.
+function _continuation_margin_sweep!(rows, n, max_risk)
+    sort!(rows; by=first, rev=true)
+    points = _ContinuationMarginPoint[]
+    selected = nothing
+    correct = 0
+    for (i, (margin, hit)) in enumerate(rows)
+        correct += hit
+        i < length(rows) && first(rows[i + 1]) == margin && continue
+        stats = _continuation_margin_stats(n, i, correct)
+        push!(points, (; min_margin=margin, stats...))
+        stats.risk <= max_risk && (selected = margin)
+    end
+    return selected, points
+end
+
+"""
+    ContinuationMarginCalibration
+
+The result of [`fit_continuation_margin`](@ref). The chosen `min_margin`
+is independent of the diagnostic `points` vector. A value of `nothing`
+means to abstain on every question.
+"""
+struct ContinuationMarginCalibration
+    count::Int
+    ranking::Symbol
+    max_risk::Float64
+    min_margin::Union{Nothing,Float64}
+    points::Vector{_ContinuationMarginPoint}
+
+    function ContinuationMarginCalibration(reports, targets, max_risk)
+        limit = _continuation_float(max_risk, "max_risk")
+        0 <= limit <= 1 || throw(ArgumentError("max_risk must be in [0, 1]"))
+        n = _continuation_evaluation_length(reports, targets)
+        rows = sizehint!(Tuple{Float64,Bool}[], n)
+        ranking = nothing
+        for i in 0:(n - 1)
+            report = reports[begin + i]
+            row = _continuation_margin_row(report, ranking)
+            ranking = row.ranking
+            target = _continuation_margin_target(report, row, targets[begin + i])
+            iszero(row.margin) || push!(rows, (row.margin, row.winner == target))
+        end
+        selected, points = _continuation_margin_sweep!(rows, n, limit)
+        return new(n, ranking, limit, selected, points)
+    end
+end
+
+"""
+    fit_continuation_margin(reports, targets; max_risk=0.25)
+
+Select the positive score margin that answers the most calibration questions
+with empirical error rate at most `max_risk` in [0, 1]. This is a constraint
+on the calibration sample only. Evaluate the fixed threshold on separate data.
+
+Supply one complete [`score_hf_continuations`](@ref) report and target, or
+equally long nonempty vectors or tuples. Use one ranking throughout and at
+least two distinct token sequences per question. Targets are one-based input
+indices. An absent answer (`nothing`) counts as an error if answered.
+
+The margin is the difference between the scores of the two highest-ranked
+distinct token sequences. Scores and margins must be finite in Float64.
+Tied winners always abstain. Each distinct positive calibration margin gives
+one point, admitting all margins at least that large. Equal margins enter
+together. Return a [`ContinuationMarginCalibration`](@ref) with question
+`count`, `ranking`, `max_risk`, selected `min_margin` (or `nothing` if no
+point qualifies), and `points` in decreasing threshold order. Each point
+contains `min_margin`, `answered`, `correct`, `errors`, `answer_rate`,
+`risk` and `accuracy`. Risk and accuracy are conditional on answering. Even
+`max_risk=1` uses an observed margin, so new questions can still be skipped.
+"""
+function fit_continuation_margin(reports, targets; max_risk=0.25)
+    if reports isa NamedTuple
+        reports, targets = (reports,), (targets,)
+    end
+    return ContinuationMarginCalibration(reports, targets, max_risk)
+end
+
+function _continuation_margin_choice(fit, row)
+    reason = _hf_margin_reason(row.margin, fit.min_margin)
+    best_index = reason === :accepted ? row.winner : nothing
+    return (; best_index, row.margin, reason)
+end
+
+"""
+    apply_continuation_margin(fit, report)
+    apply_continuation_margin(fit, reports)
+    apply_continuation_margin(fit, prompt::HFScoringPrompt, candidates)
+    apply_continuation_margin(fit, prompts, candidates)
+
+Apply a fixed [`fit_continuation_margin`](@ref) result without using labels.
+Supply complete reports with the fitted ranking or a prepared prompt and
+candidates for exact top-two search. Return `best_index` (first occurrence
+of the winning token sequence or `nothing`), `margin` and `reason`. A tie
+takes precedence over `:no_threshold`. Other reasons are `:low_margin`
+and `:accepted`. Equality with the threshold is accepted. A nonempty vector
+or tuple of reports or prepared prompts returns one independent decision
+per input, in order. A batch of prompts shares the candidate list.
+"""
+function apply_continuation_margin(fit, report)
+    fit isa ContinuationMarginCalibration ||
+        throw(ArgumentError("expected a calibration from fit_continuation_margin"))
+    decide(r) = _continuation_margin_choice(fit, _continuation_margin_row(r, fit.ranking))
+    if report isa Union{AbstractVector,Tuple}
+        n = _sampling_length(report, "reports")
+        return [decide(report[begin + i]) for i in 0:(n - 1)]
+    end
+    return decide(report)
+end
+
+function _continuation_margin_from_top(fit, top)
+    (; best_index, margin, reason) = _hf_continuation_decision(top, fit.min_margin)
+    return (; best_index, margin, reason)
+end
+
+function apply_continuation_margin(fit::ContinuationMarginCalibration,
+                                   prompt::HFScoringPrompt, candidates)
+    top = top_hf_continuations(prompt, candidates; k=2, ranking=fit.ranking, distinct=true)
+    return _continuation_margin_from_top(fit, top)
+end
+
+function apply_continuation_margin(fit::ContinuationMarginCalibration,
+                                   prompts::Union{AbstractVector,Tuple}, candidates)
+    return _hf_top_group(prompts, candidates, 2, fit.ranking, true) do top
+        _continuation_margin_from_top(fit, top)
+    end
+end
+
+"""
+    evaluate_continuation_margin(fit, reports, targets)
+
+Evaluate a fixed margin on held-out complete reports with the same input
+conventions as [`fit_continuation_margin`](@ref). Return question `count`,
+`answered`, `correct`, `errors`, `answer_rate`, `risk` and `accuracy`. Only
+answered questions contribute to errors and correct answers. Both risk
+and accuracy are `nothing` if all questions were skipped. The `results`
+vector adds `target_index` (first matching index or `nothing`) and
+`correct` (false for abstentions) to each [`apply_continuation_margin`](@ref)
+decision in input order.
+"""
+function evaluate_continuation_margin(fit, reports, targets)
+    fit isa ContinuationMarginCalibration ||
+        throw(ArgumentError("expected a calibration from fit_continuation_margin"))
+    if reports isa NamedTuple
+        reports, targets = (reports,), (targets,)
+    end
+    n = _continuation_evaluation_length(reports, targets)
+    results = map(0:(n - 1)) do i
+        report = reports[begin + i]
+        row = _continuation_margin_row(report, fit.ranking)
+        target_index = _continuation_margin_target(report, row, targets[begin + i])
+        decision = _continuation_margin_choice(fit, row)
+        correct = decision.reason === :accepted && decision.best_index == target_index
+        (; decision..., target_index, correct)
+    end
+    answered = count(r -> r.reason === :accepted, results)
+    stats = _continuation_margin_stats(n, answered, count(r -> r.correct, results))
+    return (; count=n, stats..., results)
+end
