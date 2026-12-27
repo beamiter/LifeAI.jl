@@ -14,10 +14,10 @@ function sample(seed, number)
                          max_actions=18, walls)
 end
 
-function describe(spec, policy, cap)
+function describe(spec, policy, cap; known_size=nothing, details=false)
     strategy = policy === :switch ? :tradeoff : policy
     retry_strategy = policy === :switch ? :detour : policy
-    r = run_gridworld_retries(spec; strategy, retry_strategy, scout_steps=cap)
+    r = run_gridworld_retries(spec; strategy, retry_strategy, scout_steps=cap, known_size)
     initial = observe_agent_environment(GridWorldEnvironment(spec))
     frames = NamedTuple[]
     for (attempt, a) in enumerate(r.attempts)
@@ -26,8 +26,9 @@ function describe(spec, policy, cap)
             obs.state_sha256 == f.state_sha256 || error("replay frame mismatch")
             legal = obs.terminal ? nothing : String.(JSON3.read(obs.rendered).legal_actions)
             direction = isnothing(f.action) ? nothing : f.action.value
+            scores = details ? (; choices=get(f, :choices, nothing), chosen=get(f, :chosen, nothing)) : (;)
             push!(frames, (; attempt, step=i-1, f.position, f.remaining_actions, f.lower_bound,
-                            f.status, direction, f.method, scout=get(f, :scout, nothing), legal))
+                            f.status, direction, f.method, scout=get(f, :scout, nothing), legal, scores...))
         end
     end
     total = count(f -> !isnothing(f.direction), frames)

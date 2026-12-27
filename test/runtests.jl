@@ -516,6 +516,14 @@ end
             "test_gridworld_scout.jl",
         ))
     end
+
+    @testset "Chapter 230 — Public GridWorld dimensions" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter230_gridworld_bounds",
+            "test_gridworld_bounds.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

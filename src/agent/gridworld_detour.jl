@@ -1,7 +1,8 @@
-# The positive quadrant has no known upper boundary. Surround the observed
-# cells and the goal by one extra lane of unknown cells. Any route leaving
-# this rectangle can be shortened by projecting the excursion onto that
-# lane, which contains no known walls. This preserves all shortest routes.
+# Without public dimensions, the positive quadrant has no upper boundary.
+# Surround the observed cells and the goal with one extra lane of unknown
+# cells. Any route leaving this rectangle can be shortened by projecting
+# the excursion onto that lane, which contains no known walls. This
+# preserves all shortest routes.
 function _gridworld_detour_bounds(explorer)
     xmin, ymin = explorer.goal
     xmax, ymax = explorer.goal
@@ -13,6 +14,11 @@ function _gridworld_detour_bounds(explorer)
     xmin, ymin = max(1, xmin - 1), max(1, ymin - 1)
     xmax += xmax < typemax(Int)
     ymax += ymax < typemax(Int)
+    if !isnothing(explorer.known_size)
+        # Beyond a public edge there is no legal excursion to project.
+        xmax = min(xmax, explorer.known_size[1])
+        ymax = min(ymax, explorer.known_size[2])
+    end
     return (; xmin, xmax, ymin, ymax)
 end
 
@@ -66,7 +72,8 @@ west. Counts are not independent alternatives or success probabilities.
 Only `:ready` issues an action, always through an observed open exit. Replan
 after each move. An optimistic route can disappear with new observations.
 If the rectangle around the observations and goal, including a one-cell
-margin, exceeds 65,536 cells, use the frontier policy for that decision
+margin clipped to any public dimensions, exceeds 65,536 cells, use the
+frontier policy for that decision
 (`method=:frontier`, `choices=nothing`) instead of searching the rectangle.
 """
 plan_gridworld_detour(explorer::GridWorldExplorer) = _gridworld_detour_decision(explorer, nothing)

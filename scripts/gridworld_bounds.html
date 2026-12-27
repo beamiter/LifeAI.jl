@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>知道边界后，路径怎么变 · LifeAI</title>
+<style>
+:root{font:15px/1.55 system-ui,"Noto Sans CJK SC",sans-serif;color:#182c40;background:#f2f5f7;--line:#d3dee3;--dim:#526578;--ink:#162f48;--green:#096655}
+*{box-sizing:border-box}
+main{max-width:994px;margin:auto;padding:22px 24px}
+body,h1,h2,p{margin:0}
+.brand{font:700 12px/1.6 ui-monospace,monospace;color:var(--green);letter-spacing:2px}
+h1{font-size:clamp(24px,3.6vw,36px);line-height:1.3;margin:4px 0}
+h2{font-size:18px}
+p,footer{font-size:14px;color:var(--dim)}
+nav,.modes,header,.line,.step,.legend,.result{display:flex;align-items:center;gap:8px}
+nav{margin:15px 0 12px;gap:6px;flex-wrap:wrap}
+button{font:inherit;font-size:14px;border:1px solid #bacbd3;padding:7px 12px;border-radius:9px;color:var(--ink);cursor:pointer;background:white}
+button:hover:enabled{border-color:#124578;box-shadow:0 0 0 2px #d2e5ee}
+button[aria-pressed=true],#next{background:var(--ink);color:white;border-color:var(--ink)}
+button:disabled{cursor:default;opacity:.45}
+:focus-visible{outline:3px solid #d1771d;outline-offset:2px}
+.modes{margin-left:auto}
+.modes button[aria-pressed=true]{background:#e0eee9;color:#074c3d;border-color:#4d8b7d}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article{--key:#305591;--bg:#e5edfa;background:white;border:1px solid var(--line);border-radius:17px;padding:14px 18px}
+article+article{--key:var(--green);--bg:#ddf2ec}
+header,.line,.result{justify-content:space-between}
+header h2{color:var(--key)}
+header span,.line{font-variant-numeric:tabular-nums;color:var(--dim);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));grid-template-rows:repeat(9,minmax(0,1fr));gap:3px;aspect-ratio:1.27;margin:10px 0}
+i{font-style:normal}
+.grid i{display:grid;place-items:center;line-height:1;font-weight:650;border:1px solid var(--line);border-radius:5px;color:var(--key)}
+.grid [data-kind=unknown]{background:#eff3f6;color:#728391;font-weight:400;border:0}
+.grid [data-kind=wall],.wall{background:repeating-linear-gradient(-45deg,#374c62,#374c62 4px,#4c6175 4px,#4c6175 7px);border:0}
+.grid [data-kind=edge],.edge{color:#84603c;background:#f6ebdc;border:1px dashed #d2aa74;font-weight:400}
+.grid .past{color:#8797a5}
+.grid .trail{background:var(--bg);border-color:transparent}
+.grid .goal{border:2px solid var(--key)}
+.grid .here{background:var(--key);color:white;border:0;font-size:min(2.45vw,20px)}
+.detail{font-size:14px;color:var(--dim);margin-top:3px}
+.action{font-weight:700;color:var(--key);font-size:17px}
+.result{border-top:1px solid var(--line);margin-top:10px;padding-top:9px;font-variant-numeric:tabular-nums}
+.result b{color:var(--key)}
+.legend{flex-wrap:wrap;justify-content:center;font-size:13px;margin:10px 0;color:var(--dim);gap:4px 12px}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:3px;vertical-align:-1px}
+.step{background:white;border:1px solid var(--line);border-radius:13px;padding:10px 13px}
+input{min-width:50px;flex:1;accent-color:var(--green);cursor:pointer}
+#summary{margin:12px 0 4px;color:var(--ink);font-size:15px;font-weight:650}
+footer{font-size:13px}
+@media(max-width:860px){
+ main{padding:15px}nav button{padding:7px 9px}
+ article{padding:12px}.grid{aspect-ratio:1.12}
+ nav{display:grid;grid-template-columns:repeat(6,1fr)}
+ .modes{grid-column:1/-1;margin:auto}.modes button{min-width:135px}
+}
+@media(max-width:650px){
+ main{max-width:540px;padding:14px 10px}
+ section{gap:6px}article{padding:8px;border-radius:11px}
+ header,.line,.result{display:block}h2,.action{font-size:15px}
+ .result{margin-top:6px;padding-top:5px}.result b{display:block}
+ .grid{aspect-ratio:1;gap:2px;margin:6px 0}.grid i{font-size:11px;border-radius:3px}.grid .goal{border-width:1px}.grid .here{font-size:12px;border:0}.detail{font-size:12px;min-height:3.1em}
+ nav{grid-template-columns:repeat(3,1fr);gap:5px;margin:10px 0}
+ .modes{display:contents}.modes button{min-width:0}.modes button:first-child{grid-column:span 2}
+ nav button,.step button{font-size:13px;padding:6px 2px}
+ .step{display:grid;grid-template-columns:repeat(4,1fr);padding:7px;gap:6px}
+ input{grid-row:1;grid-column:1/-1;width:100%;margin:5px 0}
+ .legend,.result,header span,.line,footer{font-size:12px}
+ .legend{gap:4px 7px}#summary{font-size:14px}
+}
+@media(max-width:360px){main{padding:10px 6px}.grid{gap:1px}.grid i{font-size:10px}.grid .here{font-size:11px}.line,.result{font-size:11px}.action{font-size:14px}}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">LIFEAI / GRIDWORLD 230</div>
+<h1>知道边界后，路径怎么变</h1>
+<p>同一张地图，每次最多 18 步，共三次机会。两边都只能看到相邻出口，右边从一开始就知道地图有多大。</p>
+<nav aria-label="地图与重试策略"><div class="modes" role="group" aria-label="重试策略"><button>重试时改用绕行</button><button>始终权衡</button></div></nav>
+<section aria-label="同步回放"></section>
+<template>
+<article>
+<header><h2></h2><span></span></header>
+<div class="grid"></div>
+<div class="line"><div class="action"></div><span></span></div>
+<div class="detail"></div>
+<div class="result"><b></b><span></span></div>
+</article>
+</template>
+<div class="legend"><span>？未知</span><span><i class="wall"></i>不通</span><span><i class="edge"></i>界外</span><span>● 足迹</span><span>箭头表示下一步</span></div>
+<div class="step">
+<button id="prev">上一步</button><input type="range" aria-label="同步回放进度" min="0" value="0">
+<button id="next">下一步</button><button id="focus">首次分歧</button><button id="end">看结局</button>
+</div>
+<p id="summary" aria-live="polite"></p>
+<footer>按尝试次数和步数同步。一边先停下时保留最后一帧。底部展示整场结果，方格只显示当时的观测和公开信息。两边首轮都权衡步数和未知格数，重试可改选最短路线较多的方向。<span id="source"></span></footer>
+</main>
+<script>
+const rows=__BOUNDS_DATA__;
+const $=q=>document.querySelector(q);
+const delta={north:[0,-1,'北','↑'],east:[1,0,'东','→'],south:[0,1,'南','↓'],west:[-1,0,'西','←']};
+const stop={succeeded:'到达终点',unreachable:'没有通路',insufficient_budget:'步数不足',exhausted:'用完步数',attempt_limit:'三次用完'};
+const key=f=>f.attempt*100+f.step;
+const panels=['尺寸未知','公开 8 × 8'].map(label=>{
+    const a=$('template').content.firstElementChild.cloneNode(true);
+    a.querySelector('h2').textContent=label;
+    a.querySelector('.grid').setAttribute('aria-label',label+'的已知地图');
+    $('section').append(a);
+    return a;
+});
+let scene=0,mode=0,index=0,focus=0,times=[],runs=[];
+const maps=rows.map((r,i)=>{
+    const b=document.createElement('button');
+    b.textContent='地图 '+r.number;
+    b.onclick=()=>{scene=i;load()};
+    $('nav').insertBefore(b,$('.modes'));
+    return b;
+});
+const modes=Array.from(document.querySelectorAll('.modes button'));
+modes.forEach((b,i)=>b.onclick=()=>{mode=i;load()});
+function load(){
+    maps.forEach((b,i)=>b.setAttribute('aria-pressed',scene===i));
+    modes.forEach((b,i)=>b.setAttribute('aria-pressed',mode===i));
+    const row=rows[scene],pair=row.runs[mode];
+    runs=[pair.hidden,pair.public_size];
+    times=Array.from(new Set(runs.flatMap(r=>r.frames.map(key)))).sort((a,b)=>a-b);
+    const [a,b]=runs;
+    focus=times.findIndex(t=>{
+        const x=a.frames.find(f=>key(f)===t),y=b.frames.find(f=>key(f)===t);
+        return !x||!y||x.direction!==y.direction||x.status!==y.status;
+    });
+    if(focus<0)focus=times.findIndex(t=>{
+        const [x,y]=runs.map(r=>r.frames.find(f=>key(f)===t));
+        return x.lower_bound!==y.lower_bound;
+    });
+    $('#focus').disabled=focus<0;
+    const diff=b.total-a.total;
+    const outcome=a.status==='succeeded'?(b.status==='succeeded'?'两边均到达终点':'仅尺寸未知时到达'):(b.status==='succeeded'?'仅公开尺寸时到达':'两边均未到达');
+    $('#summary').textContent=outcome+'。公开尺寸后'+(diff===0?'总步数相同':(diff>0?'多走 ':'少走 ')+Math.abs(diff)+' 步')+'。'+(focus<0?'两边的动作和距离下界都相同。':'');
+    $('#source').textContent='种子 '+row.seed+'，地图 '+row.number+'。';
+    $('input').max=times.length-1;
+    draw(Math.max(0,focus));
+}
+function paint(panel,run,bounded,t){
+    const q=s=>panel.querySelector(s);
+    const prefix=run.frames.filter(f=>key(f)<=t), f=prefix.at(-1);
+    const known=new Map([['8,8','open']]), visited=new Map();
+    for(const v of prefix){
+        const [x,y]=v.position;
+        known.set(String(v.position),'open');
+        visited.set(String(v.position),v.attempt);
+        if(v.legal)for(const [d,[dx,dy]] of Object.entries(delta))
+            known.set(String([x+dx,y+dy]),v.legal.includes(d)?'open':'wall');
+    }
+    const grid=q('.grid');
+    grid.replaceChildren();
+    for(let y=1;y<=9;y++)for(let x=1;x<=9;x++){
+        const k=String([x,y]),c=document.createElement('i');
+        c.dataset.kind=bounded&&(x>8||y>8)?'edge':known.get(k)||'unknown';
+        c.title='('+k+')';
+        if(c.dataset.kind==='unknown')c.textContent='?';
+        if(c.dataset.kind==='edge')c.textContent='×';
+        if(visited.has(k)){c.className=visited.get(k)===f.attempt?'trail':'past';c.textContent='●'}
+        if(k==='1,1')c.textContent='起';
+        if(k==='8,8'){c.classList.add('goal');c.textContent='终'}
+        if(String(f.position)===k){
+            c.classList.add('here');
+            c.textContent=f.direction?delta[f.direction][3]:f.status==='succeeded'?'✓':'停';
+        }
+        grid.append(c);
+    }
+    q('header span').textContent='第 '+f.attempt+' 次 · 已走 '+f.step+' 步';
+    q('.action').textContent=f.direction?(f.scout?'探路':'')+'向'+delta[f.direction][2]+'走':stop[f.status];
+    q('.line span').textContent=key(f)<t?'本轮已停止':f.lower_bound===null?'无距离估计':'至少还需 '+f.lower_bound+' 步';
+    let detail='';
+    if(f.scout)detail='前往 ('+f.scout.via+') 观察后续通路';
+    else if(f.chosen)detail='预计走 '+f.chosen.steps+' 步，经过 '+f.chosen.unknown+' 个未知格';
+    else if(f.choices?.length)detail='最短路线数 · '+f.choices.map(c=>delta[c.direction][2]+'\u00a0'+c.routes).join('、');
+    else if(f.status==='unreachable')detail='已知障碍截断了所有路线';
+    else if(f.status==='succeeded')detail='本轮用了 '+f.step+' 步';
+    else detail='本轮剩余 '+f.remaining_actions+' 步';
+    q('.detail').textContent=detail;
+    q('.result b').textContent=stop[run.status];
+    q('.result span').textContent='共 '+run.frames.at(-1).attempt+' 次 · '+run.total+' 步';
+}
+function draw(i){
+    index=i;
+    $('input').value=i;
+    $('#prev').disabled=i===0;
+    $('#next').disabled=$('#end').disabled=i===times.length-1;
+    panels.forEach((p,j)=>paint(p,runs[j],j===1,times[i]));
+}
+$('input').oninput=e=>draw(Number(e.target.value));
+$('#prev').onclick=()=>draw(index-1);
+$('#next').onclick=()=>draw(index+1);
+$('#focus').onclick=()=>draw(focus);
+$('#end').onclick=()=>draw(times.length-1);
+load();
+</script>
+</body>
+</html>

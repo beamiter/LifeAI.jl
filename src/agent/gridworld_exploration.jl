@@ -1,14 +1,39 @@
-# This policy receives local observations and an opaque spec fingerprint only.
-# The simulator, its dimensions, wall list and oracle stay outside the policy.
+# The policy sees local observations, an opaque spec fingerprint and optional
+# public dimensions. The simulator, wall list and oracle stay outside it.
 const _GridCell = NTuple{2,Int}
 
+function _gridworld_public_size(value)
+    isnothing(value) && return nothing
+    value isa Tuple && length(value) == 2 ||
+        throw(ArgumentError("known_size must be a (width, height) tuple"))
+    size = (_strict_host_int(value[1], "width"), _strict_host_int(value[2], "height"))
+    all(>(0), size) || throw(ArgumentError("known_size dimensions must be positive"))
+    return size
+end
+
+function _gridworld_public_size(value, spec)
+    size = _gridworld_public_size(value)
+    isnothing(size) || size == (spec.width, spec.height) ||
+        throw(ArgumentError("known_size disagrees with the GridWorld specification"))
+    return size
+end
+
+_gridworld_possible_cell(size, cell) =
+    isnothing(size) ? all(>(0), cell) : _gridworld_in_bounds(size..., cell)
+
 """
-    GridWorldExplorer(initial::AgentEnvironmentObservation; spec_sha256)
+    GridWorldExplorer(initial::AgentEnvironmentObservation; spec_sha256, known_size=nothing)
 
 Start a single-episode explorer from a trusted full observation at step zero.
 Use the specification fingerprint to check state digests without supplying
 the map. Feed each actual transition to [`update_gridworld_explorer!`](@ref),
 including blocked moves or deviations from the proposed action.
+
+By default only the lower coordinate limits are known. If the dimensions
+are public, supply a trusted `known_size=(width, height)` to exclude all
+outside cells from optimistic routes and probes. No perimeter is allocated.
+The explorer can reject contradictions with observations but cannot verify
+unseen boundaries.
 
 Digest and consistency checks detect broken histories. They cannot authenticate
 an untrusted sensor or establish the contents of unseen parts of the map.
@@ -21,16 +46,21 @@ mutable struct GridWorldExplorer
     remaining::Int
     visited::Set{_GridCell}
     passable::Dict{_GridCell,Bool}
+    const known_size::Union{Nothing,_GridCell}
 
-    function GridWorldExplorer(initial::AgentEnvironmentObservation; spec_sha256::AbstractString)
+    function GridWorldExplorer(initial::AgentEnvironmentObservation; spec_sha256::AbstractString,
+                               known_size=nothing)
         occursin(r"^[0-9a-f]{64}\z", spec_sha256) ||
             throw(ArgumentError("invalid GridWorld specification fingerprint"))
         _agent_environment_id(initial.task_id)
         view = _exploration_observation(initial, spec_sha256)
         initial.step == 0 && !initial.terminal ||
             throw(ArgumentError("exploration requires a fresh nonterminal observation"))
+        size = _gridworld_public_size(known_size)
+        _gridworld_possible_cell(size, view.position) && _gridworld_possible_cell(size, view.goal) ||
+            throw(ArgumentError("GridWorld position or goal outside known_size"))
         explorer = new(String(spec_sha256), initial, view.position, view.goal, view.remaining,
-                       Set{_GridCell}(), Dict(view.goal => true))
+                       Set{_GridCell}(), Dict(view.goal => true), size)
         return _record_gridworld_view!(explorer, initial, view)
     end
 end
@@ -50,11 +80,12 @@ function _exploration_observation(observation, spec_sha256)
 end
 
 # Check all four reports before committing any part of an observation.
-function _merge_gridworld_neighbors!(passable, position, legal)
+function _merge_gridworld_neighbors!(explorer, position, legal)
+    passable = explorer.passable
     for direction in GRIDWORLD_DIRECTIONS
         neighbor = _gridworld_target(position, direction)
         open = direction in legal
-        (!open || all(>(0), neighbor)) && get(passable, neighbor, open) == open ||
+        (!open || _gridworld_possible_cell(explorer.known_size, neighbor)) && get(passable, neighbor, open) == open ||
             throw(ArgumentError("contradictory GridWorld observation at $neighbor"))
     end
     for direction in GRIDWORLD_DIRECTIONS
@@ -64,7 +95,7 @@ end
 
 function _record_gridworld_view!(explorer, observation, view)
     # Terminal observations omit all directions, even when neighbors are open.
-    observation.terminal || _merge_gridworld_neighbors!(explorer.passable, view.position, view.legal)
+    observation.terminal || _merge_gridworld_neighbors!(explorer, view.position, view.legal)
     push!(explorer.visited, view.position)
     explorer.passable[view.position] = true
     explorer.observation = observation

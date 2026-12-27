@@ -11,7 +11,7 @@ function _gridworld_known_prefixes(explorer)
         head += 1
         for direction in GRIDWORLD_DIRECTIONS
             cell = _gridworld_target(position, direction)
-            (cell in seen || cell[1] < 1 || cell[2] < 1) && continue
+            (cell in seen || !_gridworld_possible_cell(explorer.known_size, cell)) && continue
             open = get(explorer.passable, cell, nothing)
             open === false && continue
             push!(seen, cell)
