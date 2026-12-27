@@ -1217,6 +1217,10 @@ end
         @test score_hf_qwen3_bf16!(reference, prompt, plan) == expected
         @test score_hf_continuations(prepared, plan) == expected
         @test LifeAI.top_hf_continuations(prepared, plan; k=3) == top
+        unique_top = LifeAI.top_hf_continuations(prepared, plan; k=2, distinct=true)
+        @test unique_top.indices == decision.indices
+        @test unique_top.results == decision.results
+        @test unique_top.decode_steps == decision.decode_steps
         @test LifeAI.decide_hf_continuation(prepared, plan) == decision
         fill!(first_batch.prompt_ids, 2)
         fill!(first(first_batch.results).token_logprobs, NaN)

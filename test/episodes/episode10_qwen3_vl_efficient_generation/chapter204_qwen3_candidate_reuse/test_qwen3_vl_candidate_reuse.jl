@@ -59,6 +59,11 @@ end
         @test joint == decide_hf_continuation(prompts, labels; ranking)
         for (prompt, report) in zip(prompts, joint.reports)
             @test report == decide_hf_continuation(prompt, labels; ranking)
+            unique_top = top_hf_continuations(prompt, plan; k=4, ranking, distinct=true)
+            @test unique_top == top_hf_continuations(prompt, labels; k=4, ranking, distinct=true)
+            @test sort(unique_top.indices) == [1, 2, 3, 5]
+            @test unique_top.indices[1:2] == report.indices
+            @test unique_top.results[1:2] == report.results
             empty!(report.results[1].token_ids)
             empty!(report.prompt_ids)
             @test score_hf_continuations(prompt, plan; ranking) ==

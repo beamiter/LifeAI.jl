@@ -290,6 +290,11 @@ include(joinpath(@__DIR__, "..", "..", "..", "support", "gpt2_byte_fixture.jl"))
         @test decision.best_index == LifeAI.continuation_consensus([scores]).best_index
         @test LifeAI.score_hf_continuations(prompt, plan) == scores
         @test LifeAI.top_hf_continuations(bundle, "hi", plan; k=3, cache) == top
+        unique_top = LifeAI.top_hf_continuations(bundle, "hi", labels; cache, k=5, distinct=true)
+        @test unique_top == LifeAI.top_hf_continuations(prompt, plan; k=5, distinct=true)
+        @test sort(unique_top.indices) == collect(1:5)
+        @test unique_top.indices[1:2] == decision.indices
+        @test unique_top.results == scores.results[unique_top.indices]
         @test LifeAI.decide_hf_continuation(prompt, plan) == decision
         @test decision.indices[1] == scores.best_index
         if cache === :static

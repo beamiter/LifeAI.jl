@@ -1,37 +1,12 @@
-# Collapse token-equivalent answers before pruning. Asking for two rows
-# without doing this first could return two copies of the same winner.
-function _hf_distinct_choices(prepared)
-    paths = prepared.paths
-    original = haskey(prepared, :set) ? prepared.set._original :
-        unique(i -> paths[i], eachindex(paths))
-    length(original) >= 2 || throw(ArgumentError(
-        "at least two distinct candidates are required"))
-    if haskey(prepared, :set)
-        set = prepared.set
-        return merge(prepared, (; paths=set._distinct, order=set._distinct_order)), original
-    end
-    return merge(prepared, (; paths=paths[original])), original
-end
-
-function _hf_continuation_decision(top, original, min_margin)
+function _hf_continuation_decision(top, min_margin)
     field = top.ranking === :sum ? :logprob : :mean_logprob
     best, second = (getproperty(row, field) for row in top.results)
     isfinite(best) && isfinite(second) || throw(ArgumentError(
         "a decision requires two finite candidate scores"))
     margin = best - second
     reason = iszero(margin) ? :tie : margin < min_margin ? :low_margin : :accepted
-    indices = original[top.indices]
-    best_index = reason === :accepted ? first(indices) : nothing
-    return (; top.prompt_ids, indices, top.results, top.ranking, top.decode_steps,
-            margin, reason, best_index)
-end
-
-function _hf_decide_prepared(prompt, distinct, original, min_margin)
-    top = lock(prompt.guard) do
-        _hf_top_from_context(prompt.advance, copy(prompt.prompt_ids), distinct,
-                             prompt.context, prompt.root, 2)
-    end
-    return _hf_continuation_decision(top, original, min_margin)
+    best_index = reason === :accepted ? first(top.indices) : nothing
+    return (; top..., margin, reason, best_index)
 end
 
 """
@@ -60,20 +35,16 @@ individual `reports` and the total `decode_steps`. Different winners yield
 function decide_hf_continuation(prompt::HFScoringPrompt, candidates;
                                 ranking=:sum, min_margin=0)
     _hf_check_min_margin(min_margin)
-    prepared = _hf_prompt_continuations(prompt, candidates, ranking)
-    distinct, original = _hf_distinct_choices(prepared)
-    return _hf_decide_prepared(prompt, distinct, original, min_margin)
+    top = top_hf_continuations(prompt, candidates; k=2, ranking, distinct=true)
+    return _hf_continuation_decision(top, min_margin)
 end
 
 function decide_hf_continuation(bundle, prompt, candidates; ranking=:sum,
                                 min_margin=0, cache=:dynamic, device=get_device(bundle.parameters))
     _hf_check_min_margin(min_margin)
-    ids, prepared = _hf_text_scoring_inputs(bundle, prompt, candidates, cache, ranking)
-    distinct, original = _hf_distinct_choices(prepared)
-    advance, logits, root = _hf_text_scoring_root(bundle, ids, prepared.longest, cache, device)
-    column = _hf_scoring_column(logits, cpu_device(), prepared.vocab_size)
-    top = _hf_top_from_context(advance, ids, distinct, _hf_logprob_context(column), root, 2)
-    return _hf_continuation_decision(top, original, min_margin)
+    top = top_hf_continuations(bundle, prompt, candidates; k=2, ranking, distinct=true,
+                               cache, device)
+    return _hf_continuation_decision(top, min_margin)
 end
 
 function decide_hf_continuation(prompts::Union{AbstractVector,Tuple}, candidates;
@@ -85,7 +56,7 @@ function decide_hf_continuation(prompts::Union{AbstractVector,Tuple}, candidates
     # when possible, but never assume that two tokenizers encode alike.
     first_prompt = first(prompts)
     prepared = _hf_prompt_continuations(first_prompt, candidates, ranking)
-    distinct, original = _hf_distinct_choices(prepared)
+    distinct, count, original = _hf_top_choices(prepared, 2, true)
     for prompt in Iterators.drop(prompts, 1)
         _hf_check_candidate_limit(prompt, prepared.longest)
         if candidates isa HFCandidateSet
@@ -100,7 +71,8 @@ function decide_hf_continuation(prompts::Union{AbstractVector,Tuple}, candidates
     reports = map(collect(prompts)) do prompt
         # Models can pad the same token vocabulary to different widths.
         inputs = merge(distinct, (; prompt.vocab_size))
-        report = _hf_decide_prepared(prompt, inputs, original, min_margin)
+        top = _hf_top_prepared(prompt, inputs, count, original)
+        report = _hf_continuation_decision(top, min_margin)
         # A reusable set already returns owned paths. A raw list was
         # tokenized once for the group and still needs per-report copies.
         candidates isa HFCandidateSet && return report

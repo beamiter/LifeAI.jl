@@ -8,7 +8,7 @@ using Statistics: median
 module TopAllocationBaseline
     using LifeAI: HFScoringPrompt, _hf_logprob_context, _hf_token_logprob,
         _hf_scoring_column, _hf_scored_continuation, _hf_prompt_continuations,
-        _stable_topk_order, _strict_host_int, cpu_device
+        _hf_path_order, _hf_output_path, _stable_topk_order, _strict_host_int, cpu_device
 end
 
 function top_trial(f)

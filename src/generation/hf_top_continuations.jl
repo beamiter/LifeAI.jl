@@ -95,12 +95,56 @@ function _hf_top_children!(pending, heap, scratch, prepared, order,
     return
 end
 
+# Rank the actual Float64 log probabilities: distinct logits can round to
+# the same score. Keep the score beside its negated input index, so each
+# path is read once and exact ties favor the earlier candidate.
+function _hf_top_single_tokens(paths, context, k)
+    if k <= 16
+        top = Vector{Tuple{Float64,Int}}(undef, k)
+        for i in eachindex(paths)
+            score = _hf_token_logprob(context, only(paths[i]))
+            i > k && !isless(top[k][1], score) && continue
+            pos = min(i, k)
+            while pos > 1 && isless(top[pos - 1][1], score)
+                top[pos] = top[pos - 1]
+                pos -= 1
+            end
+            top[pos] = (score, -i)
+        end
+        return top
+    end
+
+    # Batch at most k challengers to avoid shifting a long list on every
+    # replacement. The cutoff can only improve as more candidates arrive.
+    top = Vector{Tuple{Float64,Int}}(undef, min(2k, length(paths)))
+    for i in 1:k
+        top[i] = (_hf_token_logprob(context, only(paths[i])), -i)
+    end
+    worst = minimum(first, view(top, 1:k))
+    count = k
+    for i in (k + 1):length(paths)
+        score = _hf_token_logprob(context, only(paths[i]))
+        isless(worst, score) || continue
+        count += 1
+        top[count] = (score, -i)
+        if count == length(top) && i < length(paths)
+            sort!(top; alg=PartialQuickSort(1:k), rev=true)
+            worst = top[k][1]
+            count = k
+        end
+    end
+    sort!(resize!(top, count); alg=PartialQuickSort(1:k), rev=true)
+    return resize!(top, k)
+end
+
 function _hf_top_from_context(advance, prompt_ids, prepared, context, state, k)
     (; paths, ranking, vocab_size, longest) = prepared
     if longest == 1
-        values = [_hf_token_logprob(context, only(ids)) for ids in paths]
-        indices = collect(_stable_topk_order(values, k))
-        results = [_hf_scored_continuation(_hf_output_path(prepared, paths[i]), [values[i]]) for i in indices]
+        top = _hf_top_single_tokens(paths, context, k)
+        indices = [-entry[2] for entry in top]
+        results = map(indices, top) do i, entry
+            _hf_scored_continuation(_hf_output_path(prepared, paths[i]), [entry[1]])
+        end
         return (; prompt_ids, indices, results, ranking, decode_steps=0)
     end
 
@@ -146,22 +190,63 @@ function _hf_top_from_context(advance, prompt_ids, prepared, context, state, k)
     return (; prompt_ids, indices, results, ranking, decode_steps)
 end
 
-function _hf_top_count(k, prepared)
+function _hf_check_top_count(count, available, distinct)
+    1 <= count <= available && return
+    if distinct && count > available
+        needed = count == 2 ? "two" : string(count)
+        throw(ArgumentError("at least $needed distinct candidates are required"))
+    end
+    throw(ArgumentError("k must be in 1:length(candidates)"))
+end
+
+# Collapse token-equivalent answers before pruning. Deduplicating the
+# winners afterwards could leave fewer than k rows, or prune a valid winner.
+function _hf_top_choices(prepared, k, distinct)
+    distinct isa Bool || throw(ArgumentError("distinct must be a Bool"))
     count = _strict_host_int(k, "k")
-    1 <= count <= length(prepared.paths) || throw(ArgumentError(
-        "k must be in 1:length(candidates)"))
-    return count
+    _hf_check_top_count(count, length(prepared.paths), distinct)
+    distinct || return prepared, count, nothing
+    if haskey(prepared, :set)
+        set = prepared.set
+        original = set._original
+        choices = merge(prepared, (; paths=set._distinct, order=set._distinct_order))
+    else
+        paths = prepared.paths
+        original = unique(i -> paths[i], eachindex(paths))
+        choices = merge(prepared, (; paths=paths[original]))
+    end
+    _hf_check_top_count(count, length(original), true)
+    return choices, count, original
+end
+
+function _hf_restore_top_indices!(top, original)
+    # The search returns a fresh vector, independent of the candidate set.
+    isnothing(original) && return top
+    for i in eachindex(top.indices)
+        top.indices[i] = original[top.indices[i]]
+    end
+    return top
+end
+
+function _hf_top_prepared(prompt, choices, count, original)
+    top = lock(prompt.guard) do
+        _hf_top_from_context(prompt.advance, copy(prompt.prompt_ids), choices,
+                             prompt.context, prompt.root, count)
+    end
+    return _hf_restore_top_indices!(top, original)
 end
 
 """
-    top_hf_continuations(prompt::HFScoringPrompt, candidates; k=1, ranking=:sum)
-    top_hf_continuations(bundle, prompt, candidates; k=1, ranking=:sum, cache=:dynamic)
+    top_hf_continuations(prompt::HFScoringPrompt, candidates; k=1, ranking=:sum, distinct=false)
+    top_hf_continuations(bundle, prompt, candidates; k=1, ranking=:sum, distinct=false, cache=:dynamic)
 
 Select the exact top `k` answers from a prepared prompt or a Qwen3 or GPT-2
 text bundle. The latter prepares the prompt once per call. Rank by total log
 probability (`:sum`) or mean log probability per token (`:mean`). Ties keep
-input order and duplicates occupy separate positions. Supply an integer
-`1 ≤ k ≤ length(candidates)`. All candidate IDs and lengths are validated.
+input order. Duplicates occupy separate positions by default. With
+`distinct=true`, identical token ID sequences count once and refer to
+their first input index. Supply a positive integer `k` no larger than
+the number of eligible candidates. All candidate IDs and lengths are validated.
 Reuse a fixed list with [`prepare_hf_candidates`](@ref).
 
 Return `prompt_ids`, one-based input `indices` in rank order, corresponding
@@ -169,21 +254,20 @@ Return `prompt_ids`, one-based input `indices` in rank order, corresponding
 number of `decode_steps`. A branch is skipped only if its best possible score
 is below the current cutoff. The worst case visits every proper prefix.
 """
-function top_hf_continuations(prompt::HFScoringPrompt, candidates; k=1, ranking=:sum)
+function top_hf_continuations(prompt::HFScoringPrompt, candidates;
+                              k=1, ranking=:sum, distinct=false)
     prepared = _hf_prompt_continuations(prompt, candidates, ranking)
-    count = _hf_top_count(k, prepared)
-    return lock(prompt.guard) do
-        _hf_top_from_context(prompt.advance, copy(prompt.prompt_ids), prepared,
-                             prompt.context, prompt.root, count)
-    end
+    choices, count, original = _hf_top_choices(prepared, k, distinct)
+    return _hf_top_prepared(prompt, choices, count, original)
 end
 
-function top_hf_continuations(bundle, prompt, candidates; k=1, ranking=:sum,
+function top_hf_continuations(bundle, prompt, candidates; k=1, ranking=:sum, distinct=false,
                               cache=:dynamic, device=get_device(bundle.parameters))
     prompt_ids, prepared = _hf_text_scoring_inputs(bundle, prompt, candidates, cache, ranking)
-    count = _hf_top_count(k, prepared)
+    choices, count, original = _hf_top_choices(prepared, k, distinct)
     advance, logits, root = _hf_text_scoring_root(bundle, prompt_ids, prepared.longest, cache, device)
     column = _hf_scoring_column(logits, cpu_device(), prepared.vocab_size)
-    return _hf_top_from_context(advance, prompt_ids, prepared, _hf_logprob_context(column),
-                                root, count)
+    top = _hf_top_from_context(advance, prompt_ids, choices, _hf_logprob_context(column),
+                               root, count)
+    return _hf_restore_top_indices!(top, original)
 end

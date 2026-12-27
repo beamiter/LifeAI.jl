@@ -955,6 +955,9 @@ end
         @test decision.results == expected.results[distinct]
         @test decision.decode_steps <= expected.decode_steps
         @test decide_hf_continuation(prepared, plan; ranking) == decision
+        unique_top = top_hf_continuations(prepared, plan; k=4, ranking, distinct=true)
+        @test unique_top.indices == unique(i -> paths[i], order)[1:4]
+        @test unique_top.results == expected.results[unique_top.indices]
     end
     # Interrupt a branch after its first KV write, then reuse the saved root.
     fail[] = true
