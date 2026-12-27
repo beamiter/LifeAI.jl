@@ -1,6 +1,7 @@
 module Chapter37MMLUTriage
 using Test
 using JSON3
+using LifeAI: MMLU_LETTERS, continuation_prediction_set
 
 include(joinpath(@__DIR__, "..", "..", "..", "..", "scripts", "mmlu_triage.jl"))
 
@@ -37,6 +38,40 @@ predictions(args) = JSON3.read.(split(chomp(output([args; "--jsonl"])), '\n'))
     @test all(r -> issorted(r.choices) && allunique(r.choices), rows)
     text = output(String[])
     @test occursin("Answered 0", text) && occursin("Shortlisted 27", text) && occursin("53", text)
+end
+
+@testset "MMLU shortlists across five rotations of the four input files" begin
+    items = MMLUTriage.Replay.frozen_items()
+    groups = MMLUTriage.question_groups(items, 5)
+    record(x) = (; x.id, x.prompt_sha256, protocol="mmlu_loglikelihood",
+                   expected=MMLU_LETTERS[x.target], detail=(; logprobs=x.scores))
+    history = Dict(x.id => Vector{Int}[] for x in items)
+    mktempdir() do dir
+        files = joinpath.(dir, ["margin", "audit", "sets", "test"])
+        counts = map(0:4) do k
+            # Each question is held out twice. Group 4 wraps back to group 0.
+            g = mod.(groups .- k, 5)
+            parts = (items[g .== 0], items[g .== 1], items[g .== 2], items[g .>= 3])
+            for (path, part) in zip(files, parts)
+                write(path, join(JSON3.write.(record.(part)), '\n'), "\n")
+            end
+            (; policy, evaluation, ids) = MMLUTriage.evaluate(files...)
+            q = evaluation
+            @test !policy.audit.passed && q.answered == 0 && q.count == 80
+            reports, targets = MMLUTriage.Replay.score_inputs(parts[4])
+            raw = continuation_prediction_set(policy.calibration, reports)
+            hits = count(i -> targets[i] in raw[i].indices, eachindex(targets))
+            for (id, r) in zip(ids, q.results)
+                push!(history[id], r.indices)
+            end
+            (hits, q.shortlisted, q.shortlist_hits)
+        end
+        @test counts == [(75, 27, 24), (70, 40, 32), (73, 29, 22), (75, 18, 13), (76, 23, 19)]
+    end
+    @test length(history) == 200 && all(p -> length(p) == 2, values(history))
+    shown = [count(!isempty, pair) for pair in values(history)]
+    @test [count(==(i), shown) for i in 0:2] == [121, 21, 58]
+    @test count(p -> !isempty(p[1]) && p[1] == p[2], values(history)) == 52
 end
 
 @testset "Answer, shortlist and manual review with independent files" begin
