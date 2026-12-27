@@ -1223,8 +1223,9 @@ end
 
 # Group journal positions once per call. Only oversubscribed groups need
 # reranking. Their bits in the per-call mask are reset for each query.
-struct _AgentMemoryGroups
-    positions::Vector{Vector{Int}}
+struct _AgentMemoryGroups{T<:Integer}
+    positions::Vector{T}
+    ends::Vector{Int}
     mask::BitVector
     limit::Int
 end
@@ -1277,16 +1278,55 @@ function _agent_memory_groups(index, eligible, pool, group_by, max_per_group)
         return _AgentMemoryGroupWinners(slots, Vector{Int}(undef, length(sources)), mask)
     end
 
-    groups = Dict{Union{String,Nothing},Vector{Int}}()
-    for (i, record) in enumerate(index.records)
-        eligible === nothing || eligible[i] || continue
-        value = get(record.metadata, key, nothing)
-        push!(get!(Vector{Int}, groups, value), i)
+    # Both group IDs and row positions are bounded by the journal length.
+    # Use compact storage for small indices and host integers otherwise.
+    T = length(index.records) <= typemax(UInt16) ? UInt16 : Int
+    return _agent_memory_group_positions(index, eligible, key, limit, T)
+end
+
+function _agent_memory_group_positions(index, eligible, key, limit, ::Type{T}) where {T}
+    # Pack only oversubscribed groups into consecutive slices, avoiding
+    # a growable vector for every source. Sparse filters index matches only.
+    rows = isnothing(eligible) ? eachindex(index.records) : findall(eligible)
+    length(rows) <= limit && return eligible
+    sources = Dict{Union{String,Nothing},Int}()
+    slots = Vector{T}(undef, length(rows))
+    for i in eachindex(rows)
+        value = get(index.records[rows[i]].metadata, key, nothing)
+        slots[i] = get!(sources, value, length(sources) + 1)
     end
-    positions = [rows for rows in values(groups) if length(rows) > limit]
-    isempty(positions) && return eligible
+    length(sources) == length(rows) && return eligible
+    if length(sources) == 1 && !isnothing(eligible)
+        # findall already produced this group's complete ordered slice.
+        return _AgentMemoryGroups(rows, [length(rows)], eligible, limit)
+    end
+
+    # Convert counts to write cursors. A zero cursor skips groups whose
+    # entire membership can always stay in the global ranking.
+    cursors = zeros(Int, length(sources))
+    for slot in slots
+        cursors[slot] += 1
+    end
+    ends = Int[]
+    sizehint!(ends, count(>(limit), cursors))
+    total = 0
+    for slot in eachindex(cursors)
+        n = cursors[slot]
+        cursors[slot] = n > limit ? total + 1 : 0
+        n > limit || continue
+        total += n
+        push!(ends, total)
+    end
+    iszero(total) && return eligible
+    positions = Vector{T}(undef, total)
+    for (i, slot) in enumerate(slots)
+        next = cursors[slot]
+        iszero(next) && continue
+        positions[next] = rows[i]
+        cursors[slot] += 1
+    end
     mask = isnothing(eligible) ? trues(length(index.records)) : eligible
-    return _AgentMemoryGroups(positions, mask, limit)
+    return _AgentMemoryGroups(positions, ends, mask, limit)
 end
 
 function _qwen3_semantic_workspace(memory, top_k, min_score,
@@ -1302,7 +1342,7 @@ function _qwen3_semantic_workspace(memory, top_k, min_score,
     elseif groups isa _AgentMemoryGroupWinners
         length(groups.winners)
     else
-        count(groups.mask) - sum(length(rows) - groups.limit for rows in groups.positions)
+        count(groups.mask) - length(groups.positions) + length(groups.ends) * groups.limit
     end
     return _qwen3_semantic_buffers(embeddings, min(limit, capacity), min_score, groups)
 end
@@ -1368,7 +1408,10 @@ function _qwen3_semantic_order!(scores, k, workspace, min_score, groups::_AgentM
     # Restrict each group before ranking the complete candidate pool. Local
     # and global ties both follow journal order. Since the cutoff is a prefix,
     # dropping below-cutoff scores at the end gives the same result.
-    for rows in groups.positions
+    start = 1
+    for stop in groups.ends
+        rows = view(groups.positions, start:stop)
+        start = stop + 1
         order = _stable_topk_order!(workspace, view(scores, rows), groups.limit)
         for row in rows
             groups.mask[row] = false

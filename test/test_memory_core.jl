@@ -936,6 +936,73 @@ if isdefined(@__MODULE__, :LifeAI)
                 )
             end
         end
+
+        # With two winners per group the even source keeps one negative
+        # zero, while the odd source gets two earlier positive zeros.
+        groups = LifeAI._agent_memory_groups(index, nothing, 33, :half, 2)
+        workspace = LifeAI._qwen3_semantic_workspace(index.semantic, 33, 0, groups)
+        scores = fill(-0.0f0, n)
+        scores[[6, 7, 11, 15]] .= 0.0f0
+        @test LifeAI._qwen3_semantic_order!(scores, workspace.k, workspace.workspace, 0, groups) ==
+              [6, 7, 11, 2]
+        fill!(scores, 1.0f0)
+        scores[end] = -Inf32
+        @test_throws ArgumentError LifeAI._qwen3_semantic_order!(
+            scores, workspace.k, workspace.workspace, 0, groups,
+        )
+    end
+
+    @testset "Multi-record quotas keep journal order across interleaved groups" begin
+        n = 256
+        records = AgentMemoryRecord[]
+        for i in 1:n
+            # Groups of size 16, 48, 64 and 1 straddle several quotas.
+            metadata = Dict{String,String}()
+            if i % 16 != 0
+                metadata["source"] = i % 4 == 0 ? "" : i % 4 == 1 ? "notes" : "unique-$i"
+            end
+            push!(records, AgentMemoryRecord("m$i", i, "row", metadata, _memory_test_hash("row")))
+        end
+        store = AgentMemoryStore("in-memory", records, Dict(r.id => r.sequence for r in records))
+        docs = repeat(Float32[1 3 -3 -1 -4 4 0 0; 0 4 4 0 3 3 1 -1], 1, n ÷ 8)
+        index = LifeAI.build_agent_memory_index(store, docs)
+        queries = Float32[1 -1 0; 0 0 1]
+        full = LifeAI.retrieve_agent_memory(index, queries; top_k=n)
+        signature(hits) = [(h.id, reinterpret(UInt32, h.score)) for h in hits]
+        for keep in (n ÷ 16, n ÷ 16 + 1, n)
+            prepared = LifeAI.AgentMemoryFilter(index; exclude_ids=["m$i" for i in keep+1:n])
+            for limit in (2, 3, 16, 17, 48, 64)
+                result = LifeAI.retrieve_agent_memory(index, queries; top_k=96,
+                    metadata_filter=prepared, group_by=:source, max_per_group=limit)
+                for (ranked, hits) in zip(full, result)
+                    counts = Dict{Union{String,Nothing},Int}()
+                    expected = filter(ranked) do h
+                        h.sequence <= keep || return false
+                        group = get(h.metadata, "source", nothing)
+                        counts[group] = get(counts, group, 0) + 1
+                        return counts[group] <= limit
+                    end
+                    @test signature(hits) == signature(first(expected, 96))
+                end
+                @test count(prepared.mask) == keep
+            end
+        end
+    end
+
+    @testset "Group positions cover the compact index boundary" begin
+        # Exercise the last row on both sides without building a large
+        # embedding index. Only the grouping step reads record metadata.
+        a = (; metadata=Dict("source" => "a"))
+        b = (; metadata=Dict("source" => "b"))
+        for n in (65_535, 65_536)
+            records = [isodd(i) ? a : b for i in 1:n]
+            groups = LifeAI._agent_memory_groups((; records), nothing, 33, :source, 2)
+            scores = zeros(Float32, n)
+            scores[end-3:end] .= Float32[2, 4, 3, 1]
+            order = LifeAI._stable_topk_workspace(scores, 4)
+            @test LifeAI._qwen3_semantic_order!(scores, 4, order, nothing, groups) ==
+                  [n-2, n-1, n-3, n]
+        end
     end
 
     @testset "filtered memory matches a full scan for large and small top_k" begin
