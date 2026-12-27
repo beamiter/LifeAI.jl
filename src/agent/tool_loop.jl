@@ -606,5 +606,10 @@ function wilson_interval(successes::Integer, trials::Integer; z::Real=1.96)
     denominator = 1 + z^2 / n
     center = (phat + z^2 / (2n)) / denominator
     margin = z * sqrt(phat * (1 - phat) / n + z^2 / (4n^2)) / denominator
-    return (; point=phat, lower=max(0.0, center - margin), upper=min(1.0, center + margin))
+    lower = max(0.0, center - margin)
+    upper = min(1.0, center + margin)
+    # Roundoff can exclude the observed rate at zero or perfect success.
+    # Use the exact Wilson endpoint in the original bound's numeric type.
+    return (; point=phat, lower=iszero(successes) ? zero(lower) : lower,
+            upper=successes == trials ? one(upper) : upper)
 end

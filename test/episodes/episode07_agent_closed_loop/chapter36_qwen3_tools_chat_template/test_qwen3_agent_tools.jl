@@ -665,3 +665,16 @@ end
     @test_throws ArgumentError wilson_interval(21, 20)
     @test_throws ArgumentError wilson_interval(0, 0)
 end
+
+@testset "Chapter 36 — Wilson intervals include the exact endpoints" begin
+    # At z=1.96 the direct formula rounds the 0/11 lower bound above zero
+    # and the 6/6 upper bound below one.
+    for n in (1, 6, 11, 44), z in (0.0, 1.645f0, 1.96, 2.576, big"1.96")
+        none = wilson_interval(0, n; z)
+        all_won = wilson_interval(n, n; z)
+        @test iszero(none.lower) && typeof(none.lower) === typeof(none.upper)
+        @test isone(all_won.upper) && typeof(all_won.upper) === typeof(all_won.lower)
+        @test 0 <= none.point <= none.upper <= 1
+        @test 0 <= all_won.lower <= all_won.point <= 1
+    end
+end
