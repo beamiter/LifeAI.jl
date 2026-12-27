@@ -204,10 +204,15 @@ function _generate_string(
     one_id = Vector{Int}(undef, 1)
     prompt_bytes = decode_bytes(tokenizer, prompt_ids; skip_special_tokens)
     write(output, _qwen3_utf8_piece!(pending, prompt_bytes; errors))
+    has_output_bytes = Ref(false)
     function observe(id)
         stopped = on_token !== nothing && on_token(id) === :stop
         one_id[1] = id
         bytes = decode_bytes(tokenizer, one_id; skip_special_tokens)
+        # A skipped special token can stop the request without contributing
+        # to a pending character. Leave its final flush to the shared exit.
+        isempty(bytes) && return stopped ? :stop : nothing
+        has_output_bytes[] = true
         piece = _qwen3_utf8_piece!(pending, bytes; errors, final=stopped)
         if !isempty(piece)
             write(output, piece)
@@ -215,11 +220,11 @@ function _generate_string(
         end
         return stopped ? :stop : nothing
     end
-    ids, state = run(model, ps, st, prompt_ids; kwargs..., on_token=observe)
+    _, state = run(model, ps, st, prompt_ids; kwargs..., on_token=observe)
     if !isempty(pending)
         tail = _qwen3_utf8_piece!(pending, (); errors, final=true)
         write(output, tail)
-        length(ids) > length(prompt_ids) && on_text(tail)
+        has_output_bytes[] && on_text(tail)
     end
     return String(take!(output)), state
 end

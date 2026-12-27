@@ -941,6 +941,23 @@ end
     @test first(generate(model, ps, st, byte, prompt; temperature=0, max_new_tokens=2,
         decode_errors=:strict, on_text=s -> push!(pieces, s))) == "你"
     @test pieces == ["你"]
+
+    # Hidden specials cannot turn a truncated prompt into streamed output.
+    eos = byte.special_tokens[:eos]
+    model, ps, st, _ = _ch02_scripted_model([eos, eos, mid, tail]; vocab=length(byte))
+    for run in (generate, generate_cached)
+        for ending in ((; max_new_tokens=2), (; stop_token_ids=eos), (; on_token=_ -> :stop))
+            empty!(pieces)
+            opts = (; greedy..., on_text=s -> push!(pieces, s), ending...)
+            @test first(run(model, ps, st, byte, prompt; opts...)) == "�"
+            @test isempty(pieces)
+            @test_throws ArgumentError run(model, ps, st, byte, prompt; opts..., decode_errors=:strict)
+            @test isempty(pieces)
+        end
+        @test first(run(model, ps, st, byte, prompt; temperature=0, max_new_tokens=4,
+            decode_errors=:strict, on_text=s -> push!(pieces, s))) == "你"
+        @test pieces == ["你"]
+    end
 end
 
 @testset "KV cache validation" begin
