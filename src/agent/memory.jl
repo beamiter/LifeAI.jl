@@ -1087,7 +1087,16 @@ function _agent_memory_exclusions(exclude_ids)
         "exclude_ids must be a vector, tuple or set of memory IDs, or nothing",
     ))
     isempty(exclude_ids) && return nothing
+    if exclude_ids isa Set{String}
+        # Borrow only while constructing the request-local eligibility mask.
+        # Neither the index nor the query batches retain a caller's set.
+        foreach(_agent_memory_id, exclude_ids)
+        return exclude_ids
+    end
     excluded = Set{String}()
+    # A long history can repeat the same ID many times. Only reserve
+    # the input length for small lists, then grow by distinct IDs.
+    length(exclude_ids) <= 128 && sizehint!(excluded, length(exclude_ids))
     for id in exclude_ids
         id isa AbstractString || throw(ArgumentError("excluded memory IDs must be strings"))
         push!(excluded, _agent_memory_id(id))

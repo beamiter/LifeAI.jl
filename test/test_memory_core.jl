@@ -595,6 +595,46 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "Exclusion sets preserve ranking across sparse and small-pool boundaries" begin
+        n = 128
+        records = [AgentMemoryRecord("row-$i", i, "row", Dict("side" => string(i % 2)),
+                     _memory_test_hash("row")) for i in 1:n]
+        store = AgentMemoryStore("in-memory", records, Dict(r.id => r.sequence for r in records))
+        docs = repeat(Float32[1 -1 -4 3; 0 0 3 4], 1, n ÷ 4)
+        index = LifeAI.build_agent_memory_index(store, docs)
+        queries = Float32[1 -1 0; 0 0 1]
+        full = LifeAI.retrieve_agent_memory(index, queries; top_k=n)
+        signature(hits) = [(h.id, reinterpret(UInt32, h.score)) for h in hits]
+        for keep in (0, 4, 5, 16, 64, 127, 128)
+            excluded = Set(r.id for r in records[(keep + 1):end])
+            original = copy(excluded)
+            for k in (1, 5, 16, 17)
+                result = LifeAI.retrieve_agent_memory(index, queries; top_k=k,
+                    exclude_ids=excluded, min_score=0)
+                for (hits, all_hits) in zip(result, full)
+                    expected = first(filter(h -> h.sequence <= keep && h.score >= 0, all_hits), k)
+                    @test signature(hits) == signature(expected)
+                end
+            end
+            @test excluded == original
+        end
+
+        # Only the request-local mask survives selection. Subsequent
+        # changes to the caller's set cannot change that snapshot.
+        ids = Set(["row-1", "row-6", "row-8"])
+        @test LifeAI._agent_memory_exclusions(ids) === ids
+        mask = LifeAI._agent_memory_eligible(index, nothing, ids)
+        empty!(ids)
+        @test findall(!, mask) == [1, 6, 8]
+        @test_throws ArgumentError LifeAI._agent_memory_exclusions(Set(["row-1", "bad id"]))
+        for len in (127, 128, 129, 100_000)
+            repeated = fill("row-1", len)
+            @test LifeAI._agent_memory_exclusions(repeated) == Set(["row-1"])
+            repeated[end] = ""
+            @test_throws ArgumentError LifeAI._agent_memory_exclusions(repeated)
+        end
+    end
+
     @testset "MMR diversifies filtered memory without changing cosine evidence" begin
         mktempdir() do directory
             store = load_agent_memory_store(joinpath(directory, "memory.jsonl"); create=true)
