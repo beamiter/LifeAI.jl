@@ -2,6 +2,65 @@
 
 第一、二轮使用同一台 Sapphire Rapids 云主机，第三轮使用 Zen 4 云主机。前三轮均使用 Julia 1.12.6，默认优化级别，OpenBLAS 单线程。前三轮的两版使用相同的[基准脚本](../benchmarks/cpu_generation_memory.jl)、固定输入和仓库小型分词器。测量时分别加载两版相关源码，先预热，再取 9 次调用的中位数，日志加载取 5 次。表中单位为每次调用 Julia 累计分配的字节，不表示峰值内存或显存。共享主机的计时波动较大，表格只比较分配量。
 
+## 第七轮，序列停止、增量记忆和候选集合评估，以 `52a2f3f` 为基线
+
+本轮在 Zen 4 云主机上使用 Julia 1.12.6、单线程 OpenBLAS。表中分配量为每次调用累计分配的字节。共享主机上的耗时仅供复现对照。
+
+### 一个结束标记对应多个词元
+
+`generate` 和 `generate_cached` 支持 `stop_token_sequences`。下例中 `2, 3` 和 `5, 6, 7` 分别代表两个结束标记的一基 ID 序列，实际使用时需要按模型的分词器替换。任一序列完整出现、遇到单词元停止 ID 或回调返回 `:stop` 都会结束生成。
+
+```julia
+seen = Int[]
+ids, state = generate_cached(model, ps, st, prompt_tokens;
+    max_new_tokens=32, cache=:static, stop_token_ids=eos_id,
+    stop_token_sequences=[[2, 3], [5, 6, 7]], on_token=id -> push!(seen, id))
+@assert ids[length(prompt_tokens)+1:end] == seen
+```
+
+只匹配本次请求新生成的词元，提示词尾部不参与。结束序列保留在输出中，每个词元都会传给回调。匹配器会在第一次前向前复制序列并计算各自的 KMP 前缀表，可以处理重叠前缀和跨滑窗匹配。单条序列不能为空，全部序列合计最多 1,000,000 个 ID。每个词元都要更新各条序列的匹配状态。大量独立的单词元标记适合放进 `stop_token_ids`。
+
+[生成测试](../test/episodes/episode01_transformer_and_training_foundations/chapter02_gpt_xla_kv_cache/test_kv_cache.jl)覆盖滑窗、动态和静态 KV 缓存，包含回调中修改输入数组的情况。对照基线时，两种温度下三条路径的默认结果、模型状态和后续随机数均一致。命中四词元结束序列后，结果也与限定相同生成长度的对照一致。本轮未改动 XLA 路径。
+
+### 追加日志后只编码新记录
+
+```julia
+using LifeAI
+
+mktempdir() do dir
+    store = load_agent_memory_store(joinpath(dir, "journal.jsonl"); create=true)
+    append_agent_memory!(store, "西门"; id="west")
+    old = build_agent_memory_index(store, reshape(Float32[1, 0], 2, 1))
+    append_agent_memory!(store, "北门"; id="north")
+    fresh = refresh_agent_memory_index(old, store, reshape(Float32[0, 1], 2, 1))
+    @assert only(retrieve_agent_memory(fresh, Float32[0, 1]; top_k=1)).id == "north"
+    @assert old.store_sha256 != fresh.store_sha256 == agent_memory_fingerprint(store)
+end
+```
+
+传入向量时只提供追加部分，列顺序与日志一致。也可调用 `refresh_agent_memory_index(bundle, old, store; batch_size=8)`，由模型只编码新增文本。必须沿用原有的嵌入模型、分词器和设置，模型更换时请重建索引。新旧批次的填充差异可能影响新向量的末位。旧向量逐位复制，旧索引仍可使用，基于旧日志生成的上下文不能当作新快照的上下文。
+
+刷新使用已加载的日志。若其他进程追加了内容，需要先重新加载。刷新会核对前缀记录及指纹，日志没有变化时返回原索引。新增记录时仍需扫描日志和复制完整矩阵，节省的是已有文本的模型计算。
+
+使用[第 22 章小型 BF16 测试模型](../test/episodes/episode05_deployment_memory_and_sampling/chapter22_qwen3_embedding_memory/test_qwen3_embedding_memory.jl)，在原有 64 条记录后追加 2 条，批量大小为 8。预热后交替执行 11 次取中位数，完整重建耗时 8.486 ms，分配 5,977,472 字节。增量刷新耗时 0.675 ms，分配 332,760 字节。本例两种方式的指纹、文本、ID 和 Float32 向量逐位一致。该模型只有两层、隐藏维度为 8，计时不能外推到生产模型。
+
+### 只计算统计量时不保留逐题预测
+
+`evaluate_continuation_sets(calibration, reports, targets; summary_only=true)` 逐题校验输入，统计命中、集合大小与单项准确率，返回 `results=nothing`。默认仍然包含逐题结果。两条路径都直接比较对数概率，在边界保留等号，避免为每道题构造布尔掩码。
+
+[复现脚本](../benchmarks/continuation_sets.jl)使用 15,000 道已评分的合成题，每题 5 个候选，含一个重复候选。空集、单选和双选各占三分之一。下表为预热后 9 次测量的中位数，不包含模型前向。
+
+| 输出 | 基线耗时 | 本轮耗时 | 基线分配字节 | 本轮分配字节 |
+|---|---:|---:|---:|---:|
+| 预测集合 | 5.547 ms | 3.773 ms | 4,640,896 | 2,720,624 |
+| 完整评估 | 96.941 ms | 12.271 ms | 15,478,016 | 3,667,008 |
+| 仅统计 | — | 2.575 ms | — | 848 |
+
+```sh
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=. benchmarks/continuation_sets.jl
+OPENBLAS_NUM_THREADS=1 julia --startup-file=no --project=/path/to/52a2f3f benchmarks/continuation_sets.jl
+```
+
 ## 第六轮，生成停止、稀疏筛选与候选决策，以 `f4fcdb8` 为基线
 
 ### 收到目标词元后停止
