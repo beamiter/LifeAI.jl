@@ -957,6 +957,128 @@ end
         @test first(run(model, ps, st, byte, prompt; temperature=0, max_new_tokens=4,
             decode_errors=:strict, on_text=s -> push!(pieces, s))) == "你"
         @test pieces == ["你"]
+        empty!(pieces)
+        for decode_errors in (:replace, :strict)
+            @test first(run(model, ps, st, byte, prompt; temperature=0, max_new_tokens=4,
+                decode_errors, stop_strings="你", on_text=s -> push!(pieces, s))) == ""
+            @test isempty(pieces)
+        end
+        @test first(run(model, ps, st, byte, prompt; temperature=0, max_new_tokens=2,
+            stop_strings="�", on_text=s -> push!(pieces, s))) == "�"
+        @test isempty(pieces)
+    end
+end
+
+@testset "An incomplete prompt cannot trigger a replacement-character stop" begin
+    byte = ByteTokenizer()
+    prompt = String(UInt8[0xe4])
+    a = only(encode(byte, "A"))
+    eos = byte.special_tokens[:eos]
+    for script in ([a], [eos, eos, a])
+        model, ps, st, _ = _ch02_scripted_model(script; vocab=length(byte))
+        for run in (generate, generate_cached), stop_strings in (nothing, "�")
+            pieces, seen = String[], Int[]
+            opts = (; temperature=0, max_new_tokens=length(script), stop_strings,
+                    on_text=s -> push!(pieces, s), on_token=id -> push!(seen, id))
+            @test first(run(model, ps, st, byte, prompt; opts...)) == "�A"
+            @test pieces == ["A"] && seen == script
+            @test first(run(model, ps, st, byte, prompt; opts..., on_text=nothing,
+                            on_token=id -> id == a ? :stop : nothing)) == "�A"
+            empty!(pieces)
+            @test_throws ArgumentError run(model, ps, st, byte, prompt; opts..., decode_errors=:strict)
+            @test isempty(pieces)
+        end
+    end
+end
+
+@testset "Literal stops hide delimiters but retain the selected token and RNG state" begin
+    byte = ByteTokenizer()
+    eos = byte.special_tokens[:eos]
+    script = vcat(encode(byte, "A你"), eos, encode(byte, "🌍!"))
+    model, ps, st, calls = _ch02_scripted_model(script; vocab=length(byte), max_seq_len=16)
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        seen, pieces = Int[], String[]
+        function stream(; kwargs...)
+            empty!(seen)
+            empty!(pieces)
+            calls[] = 0
+            return run(model, ps, st, byte, "x"; opts..., temperature=0,
+                max_new_tokens=length(script), on_token=id -> push!(seen, id),
+                on_text=s -> push!(pieces, s), kwargs...)
+        end
+        for decode_errors in (:replace, :strict)
+            # Ignore the prompt boundary, skip EOS and choose the longest
+            # delimiter when two of them finish on the same character.
+            stops = ["xA", "🌍", "你🌍"]
+            observe(id) = (empty!(stops); push!(seen, id))
+            reference, rng = Xoshiro(222), Xoshiro(222)
+            sample = (; temperature=0.8, top_k=1)
+            _, expected = run(model, ps, st, byte, "x"; opts..., sample..., rng=reference,
+                              max_new_tokens=9)
+            text, state = stream(; sample..., rng, stop_strings=stops, decode_errors, on_token=observe)
+            @test text == "xA"
+            @test pieces == ["A"]
+            @test seen == script[1:9]
+            @test calls[] == 9 && state == expected
+            @test rand(rng, UInt64) == rand(reference, UInt64)
+        end
+        @test first(stream(; stop_strings=("你🌍",), on_text=nothing)) == "xA"
+        @test first(stream(; stop_strings="你<|eos|>", skip_special_tokens=false)) == "xA"
+        @test seen == script[1:5]
+        @test first(stream(; stop_strings=String[])) == "xA你🌍!"
+        @test first(stream(; stop_strings="A", on_token=_ -> :stop)) == "x"
+        @test isempty(pieces) && calls[] == 1
+        for ending in ((; max_new_tokens=4), (; stop_token_ids=eos),
+                       (; stop_token_sequences=[script[2:4]]), (; on_token=id -> id == eos ? :stop : nothing))
+            @test first(stream(; stop_strings="你🌍", ending...)) == "xA你"
+            @test pieces == ["A", "你"]
+        end
+        @test first(stream(; stop_strings="�", max_new_tokens=3)) == "xA"
+        @test pieces == ["A"]
+        @test_throws ArgumentError stream(; stop_strings="�", max_new_tokens=3, decode_errors=:strict)
+        fail = _ -> error("unexpected device transfer")
+        for bad in ("", String(UInt8[0xff]), ("ok", ""), Any["a", 1], 1, r".*")
+            @test_throws ArgumentError stream(; stop_strings=bad, device=fail)
+            @test calls[] == 0
+        end
+    end
+end
+
+@testset "Literal stops resolve overlapping prefixes and discard a BPE suffix" begin
+    byte = ByteTokenizer()
+    script = encode(byte, "ZabababacY")
+    model, ps, st, _ = _ch02_scripted_model(script; vocab=length(byte), max_seq_len=3)
+    pieces = String[]
+    text, state = generate(model, ps, st, byte, "x"; temperature=0, max_new_tokens=10,
+                            stop_strings=("ababac", "abac"), on_text=s -> push!(pieces, s))
+    @test text == "xZab" && join(pieces) == "Zab"
+    @test state.lm_head.step == 9
+
+    # Merge aENDb plus the leading byte of 你 into one token. In strict
+    # mode the hidden suffix must never reach the UTF-8 validator.
+    a, e, n, d, b = encode(byte, "aENDb")
+    lead = first(encode(byte, "你"))
+    merges = [(a, e), (260, n), (261, d), (262, b), (263, lead)]
+    bpe = ByteBPETokenizer(:none, byte.special_tokens, byte.special_token_strings, merges)
+    token = length(bpe)
+    model, ps, st, calls = _ch02_scripted_model([token, b]; vocab=length(bpe))
+    for run in (generate, generate_cached)
+        for decode_errors in (:strict, :replace)
+            empty!(pieces)
+            seen = Int[]
+            text, state = run(model, ps, st, bpe, "x"; max_new_tokens=2, temperature=0,
+                stop_strings=["ENDb", "ND"], decode_errors, on_token=id -> push!(seen, id),
+                on_text=s -> push!(pieces, s))
+            @test text == "xaE" && pieces == ["aE"]
+            @test seen == [token] && state.lm_head.step == 1
+        end
+        empty!(pieces)
+        calls[] = 0
+        text, _ = run(model, ps, st, bpe, "x"; max_new_tokens=2, temperature=0,
+                      stop_strings="ENDbX", on_text=s -> (push!(pieces, s); :stop))
+        @test text == "xaENDb�" && join(pieces) == "aENDb�"
+        @test calls[] == 1
     end
 end
 

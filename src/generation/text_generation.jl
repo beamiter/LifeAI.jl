@@ -173,6 +173,18 @@ function generate(
     return generated, st_current
 end
 
+# Reuse the Qwen3 literal matcher and its strict/replacement UTF-8 ordering.
+# We write the result separately (it includes the prompt), so retain only
+# an unfinished delimiter here, not a second copy of the whole completion.
+function _generation_text_piece!(pending, matcher, bytes, final, errors)
+    piece = _qwen3_stream_piece!(pending, matcher, bytes, final, errors)
+    if matcher !== nothing && matcher.published > 0
+        deleteat!(matcher.output, 1:matcher.published)
+        matcher.published = 0
+    end
+    return piece
+end
+
 # The ID generators already stop before the next forward and draw. Wrap
 # their callback so all exit paths (including a stop sequence) share one
 # final flush. A BPE token may itself end with a partial UTF-8 character.
@@ -182,16 +194,20 @@ function _generate_string(
     decode_errors::Symbol=:replace,
     skip_special_tokens::Bool=true,
     on_text=nothing,
+    stop_strings=nothing,
     kwargs...,
 )
+    matchers = _qwen3_text_matchers(stop_strings, nothing, 1)
+    matcher = isnothing(matchers) ? nothing : only(matchers)
     prompt_ids = encode(tokenizer, prompt; add_special_tokens)
-    if on_text === nothing
+    if on_text === nothing && matcher === nothing
         ids, state = run(model, ps, st, prompt_ids; kwargs...)
         return decode(tokenizer, ids; errors=decode_errors, skip_special_tokens), state
     end
     decode_errors in (:strict, :replace) ||
         throw(ArgumentError("`decode_errors` must be :strict or :replace"))
-    applicable(on_text, "") || throw(ArgumentError("`on_text` must accept one string argument"))
+    on_text === nothing || applicable(on_text, "") ||
+        throw(ArgumentError("`on_text` must accept one string argument"))
     on_token = get(kwargs, :on_token, nothing)
     _generation_check_callback(on_token)
 
@@ -212,25 +228,44 @@ function _generate_string(
         # A skipped special token can stop the request without contributing
         # to a pending character. Leave its final flush to the shared exit.
         isempty(bytes) && return stopped ? :stop : nothing
+        if !has_output_bytes[] && !isempty(pending)
+            if !(0x80 <= first(bytes) <= 0xbf)
+                # A fresh character cannot complete the prompt. Its preceding
+                # replacement belongs to the prompt, outside the matcher.
+                write(output, _qwen3_utf8_piece!(pending, (); errors, final=true))
+            elseif matcher !== nothing && errors === :strict
+                # Strict mode matches bytes before decoding. Include a character
+                # completed by generation, just as replacement mode does.
+                bytes = vcat(pending, bytes)
+                empty!(pending)
+            end
+        end
         has_output_bytes[] = true
-        piece = _qwen3_utf8_piece!(pending, bytes; errors, final=stopped)
+        piece = _generation_text_piece!(pending, matcher, bytes, stopped, errors)
         if !isempty(piece)
             write(output, piece)
-            on_text(piece) === :stop && return :stop
+            on_text !== nothing && on_text(piece) === :stop && return :stop
         end
+        matcher !== nothing && matcher.matched && return :stop
         return stopped ? :stop : nothing
     end
     _, state = run(model, ps, st, prompt_ids; kwargs..., on_token=observe)
-    if !isempty(pending)
-        tail = _qwen3_utf8_piece!(pending, (); errors, final=true)
+    if matcher !== nothing && matcher.matched
+        # The selected token may contain bytes after the delimiter, even
+        # an unfinished UTF-8 character. None of them should be flushed.
+        return String(take!(output)), state
+    end
+    if !isempty(pending) || (matcher !== nothing && !isempty(matcher.output))
+        active = has_output_bytes[] ? matcher : nothing
+        tail = _generation_text_piece!(pending, active, (), true, errors)
         write(output, tail)
-        has_output_bytes[] && on_text(tail)
+        has_output_bytes[] && on_text !== nothing && !isempty(tail) && on_text(tail)
     end
     return String(take!(output)), state
 end
 
 """
-    generate(model, ps, st, tokenizer, prompt; on_text=nothing, kwargs...)
+    generate(model, ps, st, tokenizer, prompt; on_text=nothing, stop_strings=nothing, kwargs...)
 
 String convenience overload for every `AbstractTokenizer`. Byte-based generation may
 end on an incomplete UTF-8 sequence, so display decoding defaults to `:replace` while
@@ -243,16 +278,25 @@ Any incomplete final character is flushed as U+FFFD (possibly a final callback
 after `:stop`) or raises an error with `decode_errors=:strict`. Both the stream
 and return value honor `skip_special_tokens`. Streaming requires a tokenizer
 with concatenative `decode_bytes`, as provided by all built-in tokenizers.
+
+Set `stop_strings` to a nonempty UTF-8 literal or a vector or tuple of such
+strings. Matching starts with newly generated text, after special-token
+filtering. The first completed match wins, with longest match breaking ties.
+Both `on_text` and the returned text omit the delimiter and the rest of that
+token. `on_token` still receives the entire selected token ID. Possible
+delimiter prefixes are held until resolved or flushed at another stop.
+`nothing` and empty collections disable literal matching.
 """
 function generate(model, ps, st, tokenizer::AbstractTokenizer, prompt::AbstractString; kwargs...)
     return _generate_string(generate, model, ps, st, tokenizer, prompt; kwargs...)
 end
 
 """
-    generate_cached(model, ps, st, tokenizer, prompt; on_text=nothing, kwargs...)
+    generate_cached(model, ps, st, tokenizer, prompt; on_text=nothing, stop_strings=nothing, kwargs...)
 
 KV-cached string generation with the same text streaming, stopping and decoding
-options as [`generate`](@ref). Both dynamic and static caches support `on_text`.
+options as [`generate`](@ref). Both dynamic and static caches support `on_text`
+and `stop_strings`.
 """
 function generate_cached(
     model::GPTModel,
