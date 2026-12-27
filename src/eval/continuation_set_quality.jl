@@ -1,5 +1,5 @@
-function _continuation_set_result(calibration, report, target)
-    d = _continuation_set_distribution(calibration, report)
+function _continuation_set_result!(buffers, calibration, report, target)
+    d = _continuation_set_distribution!(buffers, calibration, report)
     prediction = _continuation_set_from_distribution(calibration, d)
     target_index = if isnothing(target)
         nothing
@@ -35,8 +35,9 @@ function evaluate_continuation_sets(calibration, reports, targets)
     calibration isa ContinuationSetCalibration ||
         throw(ArgumentError("expected a calibration from fit_continuation_set"))
     n = _continuation_evaluation_length(reports, targets)
+    buffers = _continuation_set_buffers()
     results = map(0:(n - 1)) do i
-        _continuation_set_result(calibration, reports[begin + i], targets[begin + i])
+        _continuation_set_result!(buffers, calibration, reports[begin + i], targets[begin + i])
     end
     hits = count(r -> r.hit, results)
     mean_size = sum(r -> length(r.indices), results) / n

@@ -142,4 +142,29 @@ end
     @test all(p -> p.always_narrow_hit == (p.target <= 2/3 ? n : 0), run.points)
     @test all(p -> p.always_keep_all == n - p.always_narrow_hit, run.points)
 end
+
+@testset "Distinct thresholds reuse group-sized scratch across the grid" begin
+    # Each group contains the same 256 questions with increasing loss for
+    # class 2. All 128 targets induce different joint cutoffs. Class 1 is
+    # always retained, and class 2 is retained on exactly rank/256 rows.
+    m, g = 256, 8
+    reports = [report_for([0.0, -j / 100]) for j in 1:m for _ in 1:g]
+    targets = fill(2, length(reports))
+    groups = repeat(1:g, m)
+    single, grid = [0.5], collect(1:128) ./ 128
+    run(cs) = LifeAI.evaluate_continuation_curve(reports, targets, groups; coverages=cs)
+    run(single)
+    curve = run(grid)
+    @test all(curve.points) do point
+        hit_rate = min(m, ceil(Int, (m + 1) * point.target)) / m
+        point.min_coverage == point.max_coverage == hit_rate &&
+            point.mean_size == 1 + hit_rate && point.mean_excluded == 1 - hit_rate
+    end
+    # Allow the output points, grid validation and sorting. Even a single
+    # extra question-sized vector per cutoff exceeds this allowance.
+    one = @allocated run(single)
+    many = @allocated run(grid)
+    @info "Allocated bytes for curve sweeps" one many
+    @test many <= one + 1024 * length(grid)
+end
 end

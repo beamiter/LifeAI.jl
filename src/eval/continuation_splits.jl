@@ -94,12 +94,13 @@ function _continuation_split_inputs(reports, targets, groups, t)
     logprobs = Vector{Vector{Float64}}(undef, n)
     losses = Vector{Float64}(undef, n)
     ranking = nothing
+    buffers = _continuation_set_buffers()
     for i in 1:n
         report, target = reports[begin + (i - 1)], targets[begin + (i - 1)]
-        d, loss = _continuation_set_example(report, target, t, ranking)
+        d, loss = _continuation_set_example!(buffers, report, target, t, ranking)
         ranking = d.ranking
-        # This buffer is private. All coverage levels share its ordering.
-        logprobs[i] = sort!(d.logprobs; rev=true)
+        # Keep an independent sorted row for all coverage levels.
+        logprobs[i] = sort!(copy(d.logprobs); rev=true)
         losses[i] = loss
         push!(get!(Vector{Float64}, calibration, labels[i]), loss)
     end

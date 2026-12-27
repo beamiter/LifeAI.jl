@@ -1,8 +1,15 @@
-function _continuation_set_distribution(report, temperature, ranking)
-    d = _continuation_distribution(report, temperature)
+# Calibration and prediction need only normalized weights and log weights.
+# Reuse these buffers within one batch. Retained outputs own their arrays.
+_continuation_set_buffers() = (; indices=Int[], logprobs=Float64[], probabilities=Float64[])
+
+function _continuation_set_distribution!(buffers, report, temperature, ranking)
+    (; indices, logprobs, probabilities) = buffers
+    d = _continuation_scores!(indices, logprobs, report)
     isnothing(ranking) || d.ranking === ranking || throw(ArgumentError(
         "all calibration and prediction reports must use the same ranking"))
-    return d
+    resize!(probabilities, length(logprobs))
+    _normalize_continuations!(probabilities, logprobs, logprobs, d.winner, temperature)
+    return (; buffers..., d.ranking)
 end
 
 function _continuation_set_coverage(coverage)
@@ -11,10 +18,10 @@ function _continuation_set_coverage(coverage)
     return c
 end
 
-function _continuation_set_example(report, target, temperature, ranking)
+function _continuation_set_example!(buffers, report, target, temperature, ranking)
     isnothing(target) && throw(ArgumentError(
         "every calibration question must include its correct answer"))
-    d = _continuation_set_distribution(report, temperature, ranking)
+    d = _continuation_set_distribution!(buffers, report, temperature, ranking)
     slot = _continuation_target_slot(report.results, d.indices, target)
     logp = d.logprobs[slot]
     return d, iszero(logp) ? 0.0 : -logp
@@ -56,9 +63,10 @@ struct ContinuationSetCalibration
         n = _continuation_evaluation_length(reports, targets)
         losses = Vector{Float64}(undef, n)
         ranking = nothing
+        buffers = _continuation_set_buffers()
         for i in 0:(n - 1)
             report, target = reports[begin + i], targets[begin + i]
-            d, loss = _continuation_set_example(report, target, t, ranking)
+            d, loss = _continuation_set_example!(buffers, report, target, t, ranking)
             ranking = d.ranking
             losses[i + 1] = loss
         end
@@ -96,8 +104,8 @@ function fit_continuation_set(reports, targets; coverage=0.9, temperature=1)
     return ContinuationSetCalibration(reports, targets, coverage, temperature)
 end
 
-_continuation_set_distribution(calibration, report) =
-    _continuation_set_distribution(report, calibration.temperature, calibration.ranking)
+_continuation_set_distribution!(buffers, calibration, report) =
+    _continuation_set_distribution!(buffers, report, calibration.temperature, calibration.ranking)
 
 function _continuation_set_from_distribution(calibration, d)
     # Compare log probabilities directly, including the boundary and any
@@ -109,8 +117,8 @@ function _continuation_set_from_distribution(calibration, d)
     return (; indices, probabilities, singleton_index)
 end
 
-function _continuation_prediction_set(calibration, report)
-    d = _continuation_set_distribution(calibration, report)
+function _continuation_prediction_set!(buffers, calibration, report)
+    d = _continuation_set_distribution!(buffers, calibration, report)
     return _continuation_set_from_distribution(calibration, d)
 end
 
@@ -129,11 +137,13 @@ qualifies and `nothing` otherwise. A nonempty vector or tuple of reports
 returns a vector of independent sets in the same order.
 """
 function continuation_prediction_set(calibration::ContinuationSetCalibration, report)
+    buffers = _continuation_set_buffers()
     if report isa Union{AbstractVector,Tuple}
         n = _sampling_length(report, "reports")
-        return [_continuation_prediction_set(calibration, report[begin + i]) for i in 0:(n - 1)]
+        return [_continuation_prediction_set!(buffers, calibration, report[begin + i])
+                for i in 0:(n - 1)]
     end
-    return _continuation_prediction_set(calibration, report)
+    return _continuation_prediction_set!(buffers, calibration, report)
 end
 
 continuation_prediction_set(calibration, report) =

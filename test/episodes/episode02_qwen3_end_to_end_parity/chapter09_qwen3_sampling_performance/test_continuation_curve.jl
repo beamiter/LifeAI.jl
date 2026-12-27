@@ -1,5 +1,5 @@
 using Test
-using LifeAI: evaluate_continuation_curve
+using LifeAI: evaluate_continuation_curve, evaluate_continuation_splits
 
 @testset "Coverage targets in request order and shared thresholds" begin
     row(id, p) = (; token_ids=[id], logprob=log(p))
@@ -79,6 +79,31 @@ end
     @test p.hit_changed == p.size_changed == 0
     cold = evaluate_continuation_curve(reports, targets, groups; coverages=(0.5,))
     @test only(cold.points).always_narrow_hit == 2
+end
+
+@testset "Unequal folds swap threshold order and share cutoffs" begin
+    # Group 19 has the smallest and then the largest finite cutoff. The
+    # groups 2 and 31 tie at one rank despite different held-out counts.
+    pair(p) = (; ranking=:sum, results=[(; token_ids=[1], logprob=log(p)),
+                                       (; token_ids=[2], logprob=log1p(-p))])
+    reports = pair.([0.9, 0.1, 0.8, 0.75, 0.65, 0.75, 0.85, 0.75, 0.5, 0.2])
+    groups = [19, 19, 2, 2, 2, 31, fill(typemax(Int), 4)...]
+    targets = fill(1, length(reports))
+    coverages = [0.5, 1/3, 0.2, 1.0, nextfloat(1/3), nextfloat(0.5), 0.25, 2/3]
+    curve = evaluate_continuation_curve(reports, targets, groups; coverages)
+    for point in curve.points
+        rot = evaluate_continuation_splits(reports, targets, groups; coverage=point.target)
+        rates = [s.coverage for s in rot.splits]
+        sizes = [s.mean_size for s in rot.splits]
+        total = sum(sum(k * v for (k, v) in s.size_counts) for s in rot.splits)
+        attempts = sum(s.count for s in rot.splits)
+        @test (point.min_coverage, point.max_coverage) == extrema(rates)
+        @test (point.min_mean_size, point.max_mean_size) == extrema(sizes)
+        @test point.below_target_groups == count(<(point.target), rates)
+        @test point.mean_size == total / attempts
+        @test point.mean_excluded == (2 * attempts - total) / attempts
+        @test point.size_changed == count(r -> r.min_size != r.max_size, rot.results)
+    end
 end
 
 @testset "Reject invalid coverage grids and split inputs" begin
