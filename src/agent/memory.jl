@@ -987,24 +987,20 @@ function _agent_memory_eligible(index::AgentMemoryIndex, metadata_filter)
     return eligible
 end
 
-function _retrieve_agent_memory(index, queries; top_k, min_score, eligible)
-    return _retrieve_qwen3_semantic_memory(
-        index.semantic, queries; top_k, min_score, eligible,
-    ) do order, scores
-        hits = Vector{AgentMemoryHit}(undef, length(order))
-        for (rank, position) in enumerate(order)
-            record = index.records[position]
-            hits[rank] = AgentMemoryHit(
-                rank,
-                record.id,
-                record.sequence,
-                record.text,
-                scores[position],
-                record.metadata, # AgentMemoryHit validates and snapshots metadata.
-            )
-        end
-        hits
+function _qwen3_semantic_hits(index::AgentMemoryIndex, order, scores)
+    hits = Vector{AgentMemoryHit}(undef, length(order))
+    for (rank, position) in enumerate(order)
+        record = index.records[position]
+        hits[rank] = AgentMemoryHit(
+            rank,
+            record.id,
+            record.sequence,
+            record.text,
+            scores[position],
+            record.metadata, # AgentMemoryHit validates and snapshots metadata.
+        )
     end
+    return hits
 end
 
 """
@@ -1042,7 +1038,7 @@ function retrieve_agent_memory(
     metadata_filter=nothing,
 )
     eligible = _agent_memory_eligible(index, metadata_filter)
-    return _retrieve_agent_memory(index, query_embeddings; top_k, min_score, eligible)
+    return _qwen3_retrieve_matrix(index.semantic, query_embeddings; top_k, min_score, eligible, index)
 end
 
 """
@@ -1050,8 +1046,10 @@ end
     search_agent_memory(bundle, index, queries; batch_size=nothing, kwargs...)
 
 Search by text. A vector of strings returns one ranked hit list per query,
-in input order. `batch_size` controls the query embedding batch size.
-`min_score` and `metadata_filter` follow [`retrieve_agent_memory`](@ref).
+in input order. `batch_size` bounds the number of query embeddings held at
+once. `min_score` and `metadata_filter` follow [`retrieve_agent_memory`](@ref).
+If the filter matches no records, native Qwen3 bundles still validate the
+request and tokenize the queries but skip the model forward.
 """
 function search_agent_memory(
     bundle,
@@ -1080,10 +1078,8 @@ function search_agent_memory(
     batch_size=nothing,
 )
     eligible = _agent_memory_eligible(index, metadata_filter)
-    embeddings = _qwen3_embed_queries(
-        bundle, index.semantic, queries; instruction, top_k, min_score, max_length, batch_size,
-    )
-    return _retrieve_agent_memory(index, embeddings; top_k, min_score, eligible)
+    search = _qwen3_semantic_workspace(index.semantic, top_k, min_score, eligible)
+    return _qwen3_search_batches(bundle, index, search, queries; instruction, max_length, batch_size)
 end
 
 """Frozen retrieval evidence and the exact system text injected into a request."""

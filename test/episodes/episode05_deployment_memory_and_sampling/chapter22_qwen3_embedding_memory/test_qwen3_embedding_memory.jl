@@ -1360,6 +1360,14 @@ end
     end
 end
 
+struct _Chapter22CustomEmbedder end
+function LifeAI.embed_texts(
+    ::NamedTuple{(:model, :parameters, :tokenizer, :adapter), <:Tuple{Any,Any,Any,_Chapter22CustomEmbedder}},
+    texts; kwargs...,
+)
+    throw(DimensionMismatch("custom embedding request rejected"))
+end
+
 @testset "Tiny BF16 text indexing and batched queries" begin
     mktempdir() do directory
         _qwen3_tiny_model_fixture_dir(directory; tie=true, vocab_size=300, max_seq_len=32)
@@ -1405,6 +1413,34 @@ end
             LifeAI.search_qwen3_semantic_memory(bundle, tied, q; options..., min_score=0)
             for q in queries
         ]
+        # A metadata miss can skip the native model, but must still check
+        # request options, the tokenizer, and the model's embedding dimension.
+        store = LifeAI.load_agent_memory_store(joinpath(directory, "memory.jsonl"); create=true)
+        LifeAI.append_agent_memory!(store, "hi"; metadata=(; source="notes"))
+        index = LifeAI.build_agent_memory_index(store, probe)
+        absent = (; instruction="Find", top_k=1, metadata_filter=(; source="missing"))
+        groups = LifeAI.search_agent_memory(bundle, index, queries; absent..., batch_size=2)
+        @test groups isa Vector{Vector{LifeAI.AgentMemoryHit}}
+        @test length(groups) == length(queries)
+        @test all(isempty, groups)
+        @test first(groups) !== last(groups)
+        @test LifeAI.search_agent_memory_context(bundle, index, "hi"; absent...) === nothing
+        for invalid in ((; max_length=33), (; max_length=0), (; max_length=true),
+                        (; batch_size=false), (; batch_size=0), (; instruction=""),
+                        (; top_k=2), (; min_score=Inf))
+            @test_throws ArgumentError LifeAI.search_agent_memory(
+                bundle, index, queries; absent..., invalid...,
+            )
+        end
+        @test_throws ArgumentError LifeAI.search_agent_memory(
+            bundle, index, ["hi", ""]; absent..., batch_size=1,
+        )
+        undersized = LifeAI.build_agent_memory_index(store, ones(Float32, 7, 1))
+        @test_throws ArgumentError LifeAI.search_agent_memory(bundle, undersized, "hi"; absent...)
+        custom = merge(bundle, (; adapter=_Chapter22CustomEmbedder()))
+        @test_throws DimensionMismatch LifeAI.search_agent_memory(
+            custom, index, queries; absent..., batch_size=2,
+        )
         # A call into tokenization would raise MethodError on this fixture.
         invalid_bundle = (; model=bundle.model, parameters=nothing, tokenizer=nothing)
         @test_throws ArgumentError LifeAI.search_qwen3_semantic_memory(

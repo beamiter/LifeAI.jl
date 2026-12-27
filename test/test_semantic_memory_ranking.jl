@@ -145,3 +145,20 @@ end
     @test memory.embeddings == expected
     @test memory.texts[1] == "1"
 end
+
+@testset "Host retrieval reuses a single normalization column" begin
+    rng = Xoshiro(971)
+    queries = randn(rng, Float32, 1024, 512)
+    memory = Qwen3SemanticMemory(["a", "b"], randn(rng, Float32, 1024, 2))
+    filtered() = retrieve_qwen3_semantic_memory(memory, queries; top_k=1, min_score=1)
+    @test all(isempty, filtered())
+    @test_throws DimensionMismatch retrieve_qwen3_semantic_memory(memory, zeros(1023, 2))
+    # Even with no retained hits the old search copied all 2 MiB of queries.
+    @test (@allocated filtered()) < sizeof(queries) ÷ 2
+    backing = randn(rng, Float64, 2048, 4)
+    strided = view(backing, 1:2:2048, 1:2:4)
+    snapshot = copy(strided)
+    @test retrieve_qwen3_semantic_memory(memory, strided; top_k=2) ==
+        [retrieve_qwen3_semantic_memory(memory, query; top_k=2) for query in eachcol(snapshot)]
+    @test strided == snapshot
+end

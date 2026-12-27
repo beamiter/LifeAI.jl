@@ -81,6 +81,23 @@ if isdefined(@__MODULE__, :LifeAI)
         return (; embeddings)
     end
 
+    @testset "query batches preserve mixed metadata and the short final batch" begin
+        fixture = _MemoryEmbeddingFixture(Vector{String}[])
+        memory = LifeAI.Qwen3SemanticMemory(
+            ["alpha", "beta"], Float32[1 0; 0 1], Any["first", Dict("id" => 2)],
+        )
+        queries = ["alpha", "alpha", "beta", "beta", "alpha"]
+        groups = LifeAI.search_qwen3_semantic_memory(
+            fixture, memory, queries; top_k=1, batch_size=2, max_length=32,
+        )
+        @test length.(fixture.batches) == [2, 2, 1]
+        @test [only(group).text for group in groups] == queries
+        @test only(groups[1]).metadata == "first"
+        @test only(groups[3]).metadata == Dict("id" => 2)
+        only(groups[3]).metadata["id"] = 3
+        @test only(groups[4]).metadata["id"] == 2
+    end
+
     @testset "agent memory batched indexing, retrieval and text search" begin
         mktempdir() do directory
             store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
@@ -114,6 +131,7 @@ if isdefined(@__MODULE__, :LifeAI)
             searched = LifeAI.search_agent_memory(
                 fixture, index, texts; instruction="find", top_k=2, max_length=32, batch_size=2,
             )
+            @test searched isa Vector{Vector{LifeAI.AgentMemoryHit}}
             formatted = ["Instruct: find\nQuery:$text" for text in texts]
             @test fixture.batches == [formatted[1:2], formatted[3:3]]
             @test describe.(searched) == describe.(batched)
