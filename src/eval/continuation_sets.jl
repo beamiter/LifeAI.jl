@@ -107,14 +107,26 @@ end
 _continuation_set_distribution!(buffers, calibration, report) =
     _continuation_set_distribution!(buffers, report, calibration.temperature, calibration.ranking)
 
-function _continuation_set_from_distribution(calibration, d)
-    # Compare log probabilities directly, including the boundary and any
-    # probability that underflows to zero at the calibrated temperature.
-    keep = .-d.logprobs .<= calibration.threshold
-    indices = d.indices[keep]
-    probabilities = d.probabilities[keep]
-    singleton_index = length(indices) == 1 ? only(indices) : nothing
-    return (; indices, probabilities, singleton_index)
+# Compare log probabilities directly, including the boundary and any
+# probability that underflows to zero at the calibrated temperature.
+_continuation_set_keep(calibration, logp) = -logp <= calibration.threshold
+_continuation_set_size(calibration, d) =
+    count(logp -> _continuation_set_keep(calibration, logp), d.logprobs)
+
+function _continuation_set_from_distribution(calibration, d,
+        n=_continuation_set_size(calibration, d))
+    # Allocate only the two returned arrays, even for an empty set.
+    indices = Vector{Int}(undef, n)
+    probabilities = Vector{Float64}(undef, n)
+    j = 0
+    for i in eachindex(d.logprobs)
+        _continuation_set_keep(calibration, d.logprobs[i]) || continue
+        j += 1
+        indices[j] = d.indices[i]
+        probabilities[j] = d.probabilities[i]
+    end
+    n == 1 && return (; indices, probabilities, singleton_index=only(indices))
+    return (; indices, probabilities, singleton_index=nothing)
 end
 
 function _continuation_prediction_set!(buffers, calibration, report)

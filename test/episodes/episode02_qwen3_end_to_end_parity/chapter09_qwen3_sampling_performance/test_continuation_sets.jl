@@ -166,3 +166,34 @@ end
         @test_throws ArgumentError evaluate_continuation_sets(fit, top, 1)
     end
 end
+
+@testset "Summary-only sets retain exact metrics, inclusive NLL boundaries and validation" begin
+    report(scores) = (; ranking=:sum, results=[(; token_ids=[i], logprob=scores[i]) for i in (1, 2, 2, 3)])
+    rare = report((0.0, -1000.0, -1001.0))
+    sparse = report((0.0, -2000.0, -3000.0))
+    flat = report((0.0, 0.0, 0.0))
+    mixed = [flat, sparse, rare, rare, sparse, flat]
+    reports = view(mixed, Base.IdentityUnitRange(2:6))
+    targets = view([9, 9, 9, 1, 3, 4, nothing, 2], Base.IdentityUnitRange(4:8))
+    for (target, coverage) in ((1, 0.5), (3, 0.5), (1, 1.0))
+        fit = fit_continuation_set(rare, target; coverage)
+        for (rs, ys) in ((reports, targets), (rare, 3), (sparse, nothing), ((rare, flat), (4, 1)))
+            expected = evaluate_continuation_sets(fit, rs, ys)
+            @test evaluate_continuation_sets(fit, rs, ys; summary_only=false) == expected
+            @test evaluate_continuation_sets(fit, rs, ys; summary_only=true) ==
+                  merge(expected, (; results=nothing))
+        end
+        for bad in (0, 5, false, missing)
+            @test_throws ArgumentError evaluate_continuation_sets(fit, [rare, flat], (1, bad);
+                                                                  summary_only=true)
+        end
+        @test_throws ArgumentError evaluate_continuation_sets(fit, merge(rare, (; ranking=:mean)),
+                                                              nothing; summary_only=true)
+    end
+    boundary = fit_continuation_set(rare, 3; coverage=0.5)
+    # Both nonwinning probabilities underflow to zero. Only the first lies
+    # on the inclusive threshold, even when referenced via its duplicate.
+    quality = evaluate_continuation_sets(boundary, reports, targets; summary_only=true)
+    @test quality.hits == 3 && quality.singleton_count == 2
+    @test quality.singleton_accuracy == 0.5 && quality.mean_size == 9/5
+end
