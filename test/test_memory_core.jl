@@ -1,5 +1,6 @@
 using Test
 using SHA
+using Random: Xoshiro
 
 if isdefined(@__MODULE__, :LifeAI)
     using .LifeAI:
@@ -293,6 +294,55 @@ if isdefined(@__MODULE__, :LifeAI)
                 @test [h.rank for h in hits] == collect(1:length(expected))
             end
         end
+    end
+
+    @testset "sparse filters preserve full-product scores and journal positions" begin
+        # These shapes can use different BLAS reductions if scoring is narrowed
+        # to the matching columns. Exercise both sides of the sparse cutoff.
+        rng = Xoshiro(550)
+        n, d = 1280, 129
+        records = [
+            AgentMemoryRecord("row-$i", i, "text $i",
+                Dict("bucket" => string(i % 32), "kind" => (i == 1 || i % 32 == 0 ? "a" : "b")),
+                _memory_test_hash("text $i"))
+            for i in 1:n
+        ]
+        store = AgentMemoryStore("in-memory", records, Dict(r.id => r.sequence for r in records))
+        documents = randn(rng, Float32, d, n)
+        documents[:, 32:32:640] .= documents[:, 32] # ties across both ranking paths
+        index = LifeAI.build_agent_memory_index(store, documents)
+        queries = hcat(documents[:, 32], randn(rng, Float32, d, 2))
+        full = LifeAI.retrieve_agent_memory(index, queries; top_k=n)
+        signature(hits) = [(h.id, h.sequence, h.text, h.score, h.metadata) for h in hits]
+        for fields in ((; bucket="0"), (; kind="a"), (; kind="a", bucket="0")), k in (5, 17, n)
+            groups = LifeAI.retrieve_agent_memory(index, queries; top_k=k, metadata_filter=fields)
+            for (all_hits, hits) in zip(full, groups)
+                matches = filter(h -> all(h.metadata[String(key)] == value
+                    for (key, value) in pairs(fields)), all_hits)
+                @test isequal(signature(hits), signature(first(matches, k)))
+                @test [h.rank for h in hits] == collect(1:length(hits))
+            end
+        end
+        options = (; top_k=n, metadata_filter=(; bucket="0"))
+        query = queries[:, 2]
+        hits = LifeAI.retrieve_agent_memory(index, query; options...)
+        cutoff = hits[17].score
+        for min_score in (cutoff, nextfloat(Float64(cutoff)))
+            actual = LifeAI.retrieve_agent_memory(index, query; options..., min_score)
+            @test signature(actual) == signature(filter(h -> h.score >= min_score, hits))
+        end
+        @test_throws DimensionMismatch LifeAI.retrieve_agent_memory(index, ones(d - 1); options...)
+        @test_throws ArgumentError LifeAI.retrieve_agent_memory(index, zeros(d); options...)
+
+        fixture = _MemoryEmbeddingFixture(Vector{String}[])
+        small = LifeAI.build_agent_memory_index(store, documents[1:2, :])
+        groups = LifeAI.search_agent_memory(
+            fixture, small, ["alpha", "beta", "alpha"]; options..., max_length=32, batch_size=2,
+        )
+        expected = LifeAI.retrieve_agent_memory(small, Float32[1 0 1; 0 1 0]; options...)
+        @test signature.(groups) == signature.(expected)
+        groups[1][1].metadata["bucket"] = "edited"
+        @test groups[3][1].metadata["bucket"] == "0"
     end
 end
 

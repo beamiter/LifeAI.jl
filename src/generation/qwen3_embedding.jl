@@ -484,12 +484,19 @@ function _qwen3_semantic_order!(scores, k, workspace, min_score, eligible)
     all(isfinite, scores) || throw(ArgumentError(
         "semantic memory similarity scores must be finite",
     ))
-    if eligible !== nothing
-        # Keep the full Float32 matrix product, including its rounding and tie
-        # order. k is capped at count(eligible), so no masked score can win.
-        scores .= ifelse.(eligible, scores, -Inf32)
+    if eligible isa Vector{Int}
+        # Positions are increasing so tied scores keep journal order.
+        order = _stable_topk_order!(workspace, view(scores, eligible), k)
+        for i in eachindex(order)
+            order[i] = eligible[order[i]]
+        end
+    else
+        if eligible !== nothing
+            # k is capped at count(eligible), so no masked score can win.
+            scores .= ifelse.(eligible, scores, -Inf32)
+        end
+        order = _stable_topk_order!(workspace, scores, k)
     end
-    order = _stable_topk_order!(workspace, scores, k)
     if min_score !== nothing
         # The qualifying hits form a prefix. Trim before copying metadata,
         # comparing against the caller's threshold without rounding it to Float32.
@@ -549,7 +556,7 @@ end
 
 # Keep one query column and one document score row across all model batches.
 # The query buffer is private so callers and custom embedders retain their inputs.
-function _qwen3_semantic_workspace(memory, top_k, min_score, eligible=nothing)
+@inline function _qwen3_semantic_workspace(memory, top_k, min_score, eligible=nothing)
     embeddings = getfield(memory, :embeddings)
     limit = _qwen3_semantic_limits(memory, top_k, min_score)
     k = if eligible === nothing
@@ -558,8 +565,22 @@ function _qwen3_semantic_workspace(memory, top_k, min_score, eligible=nothing)
         length(eligible) == size(embeddings, 2) || throw(DimensionMismatch(
             "memory record count does not match the embedding index",
         ))
-        min(limit, count(eligible))
+        matches = count(eligible)
+        # Narrower BLAS products may round differently. Keep the full product
+        # and restrict ranking instead, sharing sparse positions across queries.
+        if matches == length(eligible)
+            eligible = nothing
+        elseif 0 < matches <= length(eligible) ÷ 32
+            # Even 64-bit positions add at most 1/16 of the Float32 score bytes.
+            eligible = findall(eligible)
+        end
+        min(limit, matches)
     end
+    return _qwen3_semantic_buffers(embeddings, k, min_score, eligible)
+end
+
+# Specialize the workspace tuple on the selected representation.
+function _qwen3_semantic_buffers(embeddings, k, min_score, eligible)
     query = Matrix{Float32}(undef, size(embeddings, 1), 1)
     scores = Matrix{Float32}(undef, 1, iszero(k) ? 0 : size(embeddings, 2))
     row = vec(scores)

@@ -976,9 +976,18 @@ function _agent_memory_eligible(index::AgentMemoryIndex, metadata_filter)
     ))
     fields = _agent_memory_metadata(metadata_filter)
     isempty(fields) && return nothing
+    # Scan the filter dictionary once before visiting the journal records.
     eligible = trues(length(index.records))
+    if length(fields) == 1
+        key, value = only(fields)
+        for (i, record) in enumerate(index.records)
+            eligible[i] = get(record.metadata, key, nothing) == value
+        end
+        return eligible
+    end
+    criteria = collect(fields)
     for (i, record) in enumerate(index.records)
-        for (key, value) in fields
+        for (key, value) in criteria
             get(record.metadata, key, nothing) == value && continue
             eligible[i] = false
             break
@@ -1017,6 +1026,8 @@ to rank only records matching every supplied field exactly. Keys can be symbols
 or strings and values must be strings. A missing key never matches, even for an
 empty value. An empty filter includes all records. `top_k` is checked against
 the full index, and fewer matches yield a shorter list with contiguous ranks.
+Sparse matches share a list of journal positions across queries. Scoring keeps
+the full matrix product so filtering cannot alter Float32 rounding at a cutoff.
 """
 function retrieve_agent_memory(
     index::AgentMemoryIndex,
