@@ -223,7 +223,7 @@ function _sampling_nucleus!(values, ranked, probabilities, cumulative, p, min_p)
     # Match descending sortperm: +0 precedes -0, and exact ties keep the
     # earliest vocabulary IDs. Top-k deliberately uses numeric ties instead.
     threshold = ranked[cutoff]
-    remaining = cutoff - searchsortedfirst(ranked, threshold; rev=true) + 1
+    remaining = cutoff - searchsortedfirst(ranked, threshold, Base.Order.Reverse) + 1
     @inbounds for i in eachindex(values)
         if isless(values[i], threshold)
             values[i] = -Inf
@@ -460,8 +460,12 @@ end
 
 @inline function _sampling_prepare(logits, options, workspace, suppressed=())
     _sampling_length(logits, "logits")
-    (; temperature, top_k, top_p, min_p) = options
-    scores = _sampling_scores(logits, temperature, workspace, suppressed)
+    scores = _sampling_scores(logits, options.temperature, workspace, suppressed)
+    return _sampling_finalize(scores, options, workspace)
+end
+
+@inline function _sampling_finalize(scores, options, workspace)
+    (; top_k, top_p, min_p) = options
     # Keep the rare Float64 fallback separate from request-local Float32 scratch.
     eltype(scores) === Float32 || (workspace = nothing)
     probabilities = workspace === nothing ? similar(scores) :
@@ -538,17 +542,24 @@ function _sample_token(logits, rng, request, sample_uniform=nothing, suppressed=
         return argmax(i -> logits[i], (i for i in eachindex(logits) if i ∉ suppressed))
     end
 
+    _sampling_length(logits, "logits")
+    scores = _sampling_scores(logits, request.options.temperature, request.workspace, suppressed)
     if request.options.top_k === 1
         # Rank scaled scores, since rounding and overflow can affect ties.
         # The only survivor has unit mass. Keep exactly one draw or validate
         # the supplied uniform, without building a vocabulary-sized distribution.
-        _sampling_length(logits, "logits")
-        scores = _sampling_scores(logits, request.options.temperature, request.workspace, suppressed)
         id = _sampling_singleton_id(scores)
         _sample_categorical((1f0,), sample_uniform === nothing ? rand(rng, Float32) : sample_uniform)
         return id
     end
 
-    prepared = _sampling_prepare(logits, request.options, request.workspace, suppressed)
+    return _sample_scaled(scores, request, rng, sample_uniform)
+end
+
+# Specialize after scaling has chosen Float32 or the Float64 overflow path.
+# Keeping preparation and the draw together avoids boxing the workspace,
+# candidate IDs and mass on each token.
+function _sample_scaled(scores, request, rng, sample_uniform)
+    prepared = _sampling_finalize(scores, request.options, request.workspace)
     return _sample_prepared(prepared, sample_uniform === nothing ? rand(rng, Float32) : sample_uniform)::Int
 end

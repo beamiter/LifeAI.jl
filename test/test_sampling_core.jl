@@ -375,6 +375,27 @@ end
     end
 end
 
+@testset "Sparse requests can alternate ordinary and overflow draws" begin
+    logits = randn(Xoshiro(603), Float32, 32_768)
+    extreme = copy(logits)
+    extreme[1] = extreme[end] = floatmax(Float32)
+    a, b = Xoshiro(604), Xoshiro(604)
+    for p in (0.95f0, 1f0)
+        request = _sampling_request(0.5f0, 40, p, 0.125f0)
+        work = request.workspace
+        _, expected = _sampling_distribution(logits, request.options, nothing)
+        @test _sample_token(logits, a, request) == _sample_categorical(b, expected)
+        snapshot = copy(work.probabilities)
+        @test _sample_token(extreme, a, request, prevfloat(0.5)) === 1
+        @test _sample_token(extreme, a, request, 0.5) === length(logits)
+        @test work.probabilities == snapshot == expected
+        @test _sample_token(extreme, a, request, nothing, (1,)) === length(logits)
+        rand(b, Float32)
+        @test _sample_token(logits, a, request) == _sample_categorical(b, expected)
+        @test rand(a, UInt64) == rand(b, UInt64)
+    end
+end
+
 @testset "Filtered draws preserve CDF boundaries and vocabulary IDs" begin
     a, b = Xoshiro(714), Xoshiro(714)
     input = randn(Xoshiro(81), Float32, 4096)
