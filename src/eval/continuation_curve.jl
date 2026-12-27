@@ -60,17 +60,30 @@ end
 # On dense grids, the two extreme thresholds *outside* a row's group
 # suffice for every row statistic. Both can only grow as coverage rises,
 # even when the identity of the group providing an extreme changes.
+# A sortable UInt64 key holds (group ordinal, calibration rank, row)
+# from most to least significant. Each fits in 20 bits under the current
+# one-million-row limit. Group *labels* can still span the entire Int range.
+const _CURVE_BITS = 20
+const _CURVE_MASK = (UInt64(1) << _CURVE_BITS) - 1
+
 mutable struct _ContinuationCurveGroup
-    events::Vector{Tuple{Float64,Int}}
+    prefix::UInt64
+    start::Int
+    stop::Int
     lower::Int
     upper::Int
 end
+
+_continuation_curve_key(group, rank, row) =
+    group.prefix | (UInt64(rank) << _CURVE_BITS) | UInt64(row)
+_continuation_curve_row(key) = Int(key & _CURVE_MASK)
 
 # Sorting every candidate is worthwhile only when many *different*
 # cutoffs are requested. Use one calibration group's changing ranks as
 # a lower bound, skipping small groups and grids consisting mostly of ties.
 function _continuation_curve_use_index(inputs, grid, order)
     n = inputs.n
+    n + 1 <= _CURVE_MASK || return false  # Includes the infinite-cutoff sentinel.
     minimum_changes = max(24, cld(2 * length(inputs.logprobs), n))
     length(grid) >= minimum_changes && n >= 4 * length(inputs.calibration) || return false
     ordered = view(grid, order)
@@ -93,12 +106,9 @@ end
 
 function _continuation_curve_index!(inputs)
     (; n, calibration, labels, losses, logprobs, offsets) = inputs
-    counts = Dict(g => 0 for g in keys(calibration))
-    for i in 1:n
-        counts[labels[i]] += offsets[i + 1] - offsets[i]
-    end
-    groups = Dict(g => _ContinuationCurveGroup(sizehint!(Tuple{Float64,Int}[], c), 0, 0)
-                  for (g, c) in counts)
+    # Assign consecutive ordinals in this dictionary's unchanged traversal order.
+    groups = Dict(g => _ContinuationCurveGroup(UInt64(i) << (2 * _CURVE_BITS), 0, 0, 0, 0)
+                  for (i, g) in enumerate(keys(calibration)))
     # Row widths and target positions fit in Int32: reports are limited
     # to MAX_SAMPLING_VOCAB_SIZE (one million) candidates. The combined
     # number of candidates and every batch total still use native Int.
@@ -108,29 +118,52 @@ function _continuation_curve_index!(inputs)
         # All equal scores enter together, including both signs of zero.
         target = searchsortedlast(scores, -losses[i]; lt=(>))
         rows[i] = (0, 0, target)
-        events = groups[labels[i]].events
-        for score in scores
-            push!(events, (-score, i))
-        end
     end
-    for group in values(groups)
-        sort!(group.events; by=first, alg=QuickSort)
-    end
-    # These buffers are internal to the curve. Their row order is no
-    # longer needed, so reuse them for population-wide rank queries.
+    # Every finite threshold is a calibration loss. Replace each score by
+    # the first calibration rank that admits it. Rank n+1 handles scores
+    # above every loss, admitted only at an infinite cutoff.
     sort!(losses; alg=QuickSort)
-    sort!(logprobs; rev=true, alg=QuickSort)
-    return (; groups, rows, offsets, totals=Ref((0, n, 0, 0, 0, n)))
+    # Each private Float64 is read once more before its slot is overwritten
+    # with an integer event. Sorting groups the events and orders each group
+    # by the first threshold admitting its candidates, with ties contiguous.
+    events = reinterpret(UInt64, logprobs)
+    for i in 1:n
+        group = groups[labels[i]]
+        for j in offsets[i]:(offsets[i + 1] - 1)
+            rank = searchsortedfirst(losses, -logprobs[j]; lt=(<))
+            events[j] = _continuation_curve_key(group, rank, i)
+        end
+        group.stop += offsets[i + 1] - offsets[i]
+    end
+    sort!(events; alg=QuickSort)
+    # Turn group counts into contiguous inclusive ranges.
+    cursor = 0
+    for label in keys(calibration)
+        group = groups[label]
+        group.start = cursor + 1
+        group.lower = group.upper = cursor
+        cursor += group.stop
+        group.stop = cursor
+    end
+    # Row labels are no longer needed. Reuse them for the population-wide
+    # retained count at each finite rank, before excluding the calibration group.
+    widths = fill!(labels, 0)
+    for event in events
+        rank = Int((event >> _CURVE_BITS) & _CURVE_MASK)
+        rank <= n && (widths[rank] += 1)
+    end
+    cumsum!(widths, widths)
+    return (; groups, rows, offsets, events, widths, totals=Ref((0, n, 0, 0, 0, n)))
 end
 
 # Advance the upper endpoint first. A row changes width exactly while
 # the endpoints differ, and a narrow hit requires lo >= target and hi < full.
 function _continuation_curve_advance!(index, group, low, high)
     always, never, changed, full_rows, narrow, empty_rows = index.totals[]
-    events = group.events
-    while group.upper < length(events) && events[group.upper + 1][1] <= high
+    events = index.events
+    while group.upper < group.stop && events[group.upper + 1] <= high
         group.upper += 1
-        i = events[group.upper][2]
+        i = _continuation_curve_row(events[group.upper])
         lo, hi, target = index.rows[i]
         full = index.offsets[i + 1] - index.offsets[i]
         changed += lo == hi
@@ -140,9 +173,9 @@ function _continuation_curve_advance!(index, group, low, high)
         narrow -= hi == full && lo >= target
         index.rows[i] = (lo, hi, target)
     end
-    while group.lower < group.upper && events[group.lower + 1][1] <= low
+    while group.lower < group.upper && events[group.lower + 1] <= low
         group.lower += 1
-        i = events[group.lower][2]
+        i = _continuation_curve_row(events[group.lower])
         lo, hi, target = index.rows[i]
         full = index.offsets[i + 1] - index.offsets[i]
         lo += Int32(1)
@@ -156,20 +189,29 @@ function _continuation_curve_advance!(index, group, low, high)
 end
 
 function _continuation_curve_counts!(index, work, inputs)
-    (; fits, thresholds, observed) = work
+    (; fits, observed) = work
+    # Dense and sparse sweeps are mutually exclusive. Borrow the spare
+    # group-sized delta buffer for ranks, preserving equal thresholds.
+    ranks = work.deltas.hits
+    for (i, (threshold, _)) in enumerate(fits)
+        ranks[i] = isinf(threshold) ? inputs.n + 1 : searchsortedlast(inputs.losses, threshold)
+    end
     retained = 0
     min_mean_size, max_mean_size = Inf, 0.0
     for (i, (threshold, label)) in enumerate(fits)
         group = index.groups[label]
-        low = thresholds[i == 1 ? 2 : 1]
-        high = thresholds[i == length(fits) ? end - 1 : end]
-        _continuation_curve_advance!(index, group, low, high)
+        low = ranks[i == 1 ? 2 : 1]
+        high = ranks[i == length(fits) ? i - 1 : length(fits)]
+        _continuation_curve_advance!(index, group, _continuation_curve_key(group, low, _CURVE_MASK),
+                                     _continuation_curve_key(group, high, _CURVE_MASK))
         # The held-out population is the entire batch minus this group.
         own = inputs.calibration[label]
         count = inputs.n - length(own)
-        hits = searchsortedlast(inputs.losses, threshold) - searchsortedlast(own, threshold)
-        size = searchsortedlast(inputs.logprobs, -threshold; lt=(>)) -
-               searchsortedlast(group.events, (threshold, 0); by=first, lt=(<))
+        rank = ranks[i]
+        hits = min(rank, inputs.n) - searchsortedlast(own, threshold)
+        own_events = view(index.events, group.start:group.stop)
+        size = rank > inputs.n ? length(index.events) - length(own_events) :
+               index.widths[rank] - searchsortedlast(own_events, _continuation_curve_key(group, rank, _CURVE_MASK))
         observed[i] = hits / count
         mean_size = size / count
         min_mean_size = min(min_mean_size, mean_size)
@@ -249,8 +291,8 @@ rotation as [`evaluate_continuation_splits`](@ref). Supply a nonempty
 vector or tuple of distinct targets in (0, 1] at Float64 precision.
 Each question is evaluated once per group other than its own. Reports
 are normalized once. Equal thresholds reuse the same evaluation. For dense
-grids with many different thresholds, the sweep may use extra temporary
-storage linear in the number of distinct candidates across all questions.
+grids with many different thresholds, the sweep reuses the score buffer
+and keeps additional counters per question and group.
 
 Return `count`, `group_count`, `temperature`, `ranking` and `points` in
 the requested order. Each point gives the requested `target`, the range

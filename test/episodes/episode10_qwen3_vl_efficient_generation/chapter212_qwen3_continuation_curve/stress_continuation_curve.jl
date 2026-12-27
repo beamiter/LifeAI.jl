@@ -167,4 +167,35 @@ end
     @info "Allocated bytes for curve sweeps" one many
     @test many <= one + 1024 * length(grid)
 end
+
+@testset "Dense ranks keep ties together and reserve the infinite cutoff" begin
+    # Every group sees the same rows. Two candidates enter together at
+    # each finite rank. The last three scores lie beyond all target losses.
+    labels = [typemax(Int), 0, typemax(Int) - 1, 1]
+    m, g = 256, length(labels)
+    reports = [report_for([0.0, -j / 100, -j / 100, -100.0, -300.0, -500.0])
+               for j in 1:m for _ in labels]
+    targets = fill(3, length(reports))
+    groups = repeat(labels, m)
+    single = [0.5]
+    last_finite = m / (m + 1)
+    grid = [nextfloat(last_finite), last_finite, (collect(64:-1:1) ./ 64)...]
+    run(cs) = LifeAI.evaluate_continuation_curve(reports, targets, groups; coverages=cs)
+    run(single)
+    curve = run(grid)
+    @test curve.points[1].always_keep_all == m * g
+    @test curve.points[2].always_narrow_hit == m * g
+    @test curve.points[2].mean_size == 3.0
+    for (j, p) in zip(64:-1:1, curve.points[3:end])
+        rank = cld((m + 1) * j, 64)
+        @test p.always_hit == g * min(rank, m)
+        @test p.mean_size == (rank > m ? 6.0 : 1 + 2 * rank / m)
+        @test p.size_changed == p.hit_changed == 0
+    end
+    # Enough room for grid output and per-row counters, but not another
+    # (Float64, Int) event vector covering every distinct candidate.
+    one = @allocated run(single)
+    many = @allocated run(grid)
+    @test many <= one + 1024 * length(grid)
+end
 end
