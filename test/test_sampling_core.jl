@@ -306,6 +306,42 @@ end
     @test logits == original
 end
 
+@testset "Fast host choices preserve greedy order and singleton draws" begin
+    rng, reference = Xoshiro(728), Xoshiro(728)
+    request = _sampling_request(0.3f0, 1, 0.07, 1)
+    uniform = prevfloat(1.0)
+    for T in (Float32, Float64)
+        raw = repeat(T[-3, 0, -1, 0], 1024)
+        logits = view(raw, 1:2:length(raw))
+        logits[begin] = logits[end] = 2
+        @test _sample_token(logits, rng, nothing) == argmax(logits) == 1
+        @test _sample_token(logits, rng, nothing, nothing, (1,)) == length(logits)
+        @test _sample_token(logits, rng, request, uniform, (1,)) == length(logits)
+        @test _sample_token(T[-0.0, 0, -1], rng, nothing) == argmax(T[-0.0, 0, -1])
+        @test _sample_token(T[-0.0, 0, -1], rng, request, uniform) == 1
+        @test _sample_token(T[-3, -2, -3], rng, nothing) == 2
+        for invalid in (T(Inf), T(-Inf), T(NaN))
+            logits[end] = invalid
+            @test_throws ArgumentError _sample_token(logits, rng, nothing)
+            @test_throws ArgumentError _sample_token(logits, rng, request, nothing, (length(logits),))
+        end
+    end
+    # Greedy uses the original precision, while temperature sampling uses Float32.
+    precise = [1.0, nextfloat(1.0)]
+    @test _sample_token(precise, rng, nothing) == 2
+    @test _sample_token(precise, rng, request, uniform) == 1
+    for invalid in (true, NaN, Inf, -eps(), 1.0)
+        @test_throws ArgumentError _sample_token(precise, rng, request, invalid)
+    end
+    @test rand(rng, UInt64) == rand(reference, UInt64)
+    for x in (Float32[1], Float32[4, 5, 5], randn(Xoshiro(812), Float32, 32_768))
+        _, probs = _sampling_distribution(x; temperature=0.3f0, top_k=1, top_p=0.07, min_p=1)
+        @test _sample_token(x, rng, request) == _sample_categorical(reference, probs)
+    end
+    @test rand(rng, UInt64) == rand(reference, UInt64)
+    @test isempty(request.workspace.probabilities)
+end
+
 @testset "request-local sampling replays draws with bounded scratch" begin
     logits = randn(Xoshiro(917), Float32, 32_768)
     rng, reference = Xoshiro(109), Xoshiro(109)

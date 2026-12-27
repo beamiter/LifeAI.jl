@@ -412,10 +412,12 @@ function _sampling_overflow_scores(logits, temperature, suppressed, scaled)
     return scores
 end
 
+# Top-k uses numeric equality, including -0 before +0. The selected
+# score's sign must be preserved even if maximum returned +0.
+_sampling_singleton_id(scores) = findfirst(==(maximum(scores)), scores)
+
 function _sampling_singleton!(scores, probabilities)
-    # Numeric ties prefer the first ID, including -0 before +0. Keep
-    # that particular score's sign even if maximum returned +0.
-    id = findfirst(==(maximum(scores)), scores)
+    id = _sampling_singleton_id(scores)
     best = scores[id]
     fill!(scores, -Inf)
     scores[id] = best
@@ -483,13 +485,42 @@ function _sample_token(
     return _sample_token(logits, rng, request, sample_uniform)
 end
 
+function _sampling_greedy_id(logits)
+    all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
+    return argmax(logits)
+end
+
+# Separating the value reduction from the first-index search lets the CPU
+# vectorize the scan without relaxing finite checks or changing precision.
+function _sampling_greedy_id(logits::StridedVector{<:Union{Float32,Float64}})
+    valid = true
+    @inbounds @simd for i in eachindex(logits)
+        valid &= isfinite(logits[i])
+    end
+    valid || throw(ArgumentError("`logits` contains non-finite values"))
+    peak = maximum(logits)
+    # Greedy argmax orders +0 ahead of -0, unlike numeric top-k ties.
+    iszero(peak) && return argmax(logits)
+    return findfirst(==(peak), logits)
+end
+
 function _sample_token(logits, rng, request, sample_uniform=nothing, suppressed=())
     if request === nothing
         _sampling_length(logits, "logits")
-        all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
-        best = argmax(logits)
+        best = _sampling_greedy_id(logits)
         best in suppressed || return best
         return argmax(i -> logits[i], (i for i in eachindex(logits) if i ∉ suppressed))
+    end
+
+    if request.options.top_k === 1
+        # Rank scaled scores, since rounding and overflow can affect ties.
+        # The only survivor has unit mass. Keep exactly one draw or validate
+        # the supplied uniform, without building a vocabulary-sized distribution.
+        _sampling_length(logits, "logits")
+        scores = _sampling_scores(logits, request.options.temperature, request.workspace, suppressed)
+        id = _sampling_singleton_id(scores)
+        _sample_categorical((1f0,), sample_uniform === nothing ? rand(rng, Float32) : sample_uniform)
+        return id
     end
 
     _, probabilities = _sampling_distribution(logits, request.options, request.workspace, suppressed)
