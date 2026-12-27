@@ -9,13 +9,14 @@ end
 
 function _continuation_calibration_items(reports, targets, n)
     items = @NamedTuple{question::Int, scores::Vector{Float64}, winner::Int, slot::Int}[]
+    indices, scores = Int[], Float64[]
     for i in 0:(n - 1)
         report, target = reports[begin + i], targets[begin + i]
         # Validate every report, even when the correct answer is absent.
-        (; indices, scores, winner) = _continuation_scores(report)
+        (; winner) = _continuation_scores!(indices, scores, report)
         isnothing(target) && continue
         slot = _continuation_target_slot(report.results, indices, target)
-        push!(items, (; question=i + 1, scores, winner, slot))
+        push!(items, (; question=i + 1, scores=copy(scores), winner, slot))
     end
     isempty(items) && throw(ArgumentError("calibration requires at least one covered target"))
     return items

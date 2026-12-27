@@ -54,6 +54,53 @@ end
     @test trial.temperature === 2.0 && iszero(trial.mean_nll) && iszero(trial.mean_brier)
 end
 
+@testset "Round a tiny Brier score after summing all squared errors" begin
+    # At T=1 each squared error rounds to zero in the binary case, but
+    # their sum is the least positive Float64. Rounding early ties the grid.
+    gap = 372.7
+    for n in (1, 64)
+        rows = [(; token_ids=[i], logprob=i == 1 ? 0.0 : -gap) for i in 1:n+1]
+        report = (; ranking=:sum, results=rows)
+        expected = setprecision(BigFloat, 128) do
+            w = exp(-BigFloat(gap))
+            Float64(n * (n + 1) * (w / (1 + n * w))^2)
+        end
+        @test expected > 0
+        q = evaluate_continuations(report, 1)
+        @test only(q.results).brier == q.mean_brier == expected
+        fit = fit_continuation_temperature(report, 1; temperatures=(1.0, 0.9), metric=:brier)
+        @test [t.mean_brier for t in fit.trials] == [expected, 0.0]
+        @test fit.temperature == 0.9
+    end
+end
+
+@testset "Alternate small, large and uncovered reports in the same batch" begin
+    row(i) = (; token_ids=[i, 1], logprob=-Float64(i))
+    rows = row.([9, 7, 6, 5, 4, 3, 2, 7, 2, 1, 1])
+    small = (; ranking=:sum, results=view(rows, Base.IdentityUnitRange(2:9)))
+    large = (; ranking=:sum, results=view(rows, Base.IdentityUnitRange(2:11)))
+    one = (; ranking=:sum, results=[row(2)])
+    reports = [small, large, one, small, large, small]
+    targets = [8, 10, 1, nothing, 7, 1]
+    snapshot = deepcopy(reports)
+    fit = fit_continuation_temperature(reports, targets)
+    @test fit.covered == 5
+    for (; temperature, mean_nll, mean_brier) in fit.trials
+        batch = evaluate_continuations(reports, targets; temperature)
+        @test batch.results == [only(evaluate_continuations(r, t; temperature).results)
+                                for (r, t) in zip(reports, targets)]
+        @test [r.target_index for r in batch.results] == [6, 9, 1, nothing, 1, 1]
+        @test batch.mean_nll ≈ mean_nll && batch.mean_brier ≈ mean_brier
+    end
+    @test reports == snapshot
+    for report in (small, large)
+        bad = deepcopy(report)
+        bad.results[end] = merge(bad.results[end], (; logprob=-100.0))
+        @test_throws ArgumentError evaluate_continuations([one, bad], (1, nothing))
+        @test_throws ArgumentError fit_continuation_temperature([one, bad], (1, nothing))
+    end
+end
+
 @testset "A nonfinite loss disqualifies only the affected metric" begin
     report = (; ranking=:sum, results=[(; token_ids=[1], logprob=0.0),
                                        (; token_ids=[2], logprob=-floatmax(Float64))])

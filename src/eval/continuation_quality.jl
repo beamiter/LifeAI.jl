@@ -11,18 +11,26 @@ function _continuation_target_slot(rows, indices, target)
     return findfirst(i -> rows[begin + (i - 1)].token_ids == ids, indices)
 end
 
-function _continuation_quality_row(report, target, temperature)
-    d = _continuation_distribution(report, temperature)
+# With both covered and absent labels, an untyped map widens the result
+# to abstract NamedTuples and boxes every row and every scalar reduction.
+const _ContinuationQualityRow{I,F} = @NamedTuple{best_index::Int, target_index::I,
+    correct::Bool, probability::F, nll::F, brier::F}
+
+function _continuation_quality_row!(indices, scores, probabilities, report, target, temperature)
+    (; winner) = _continuation_scores!(indices, scores, report)
+    best_index = indices[winner]
     if isnothing(target)
-        return (; d.best_index, target_index=nothing, correct=false,
+        return (; best_index, target_index=nothing, correct=false,
                 probability=nothing, nll=nothing, brier=nothing)
     end
-    slot = _continuation_target_slot(report.results, d.indices, target)
-    target_index = d.indices[slot]
-    correct = d.best_index == target_index
-    probability = d.probabilities[slot]
-    (; nll, brier) = _continuation_losses(d.probabilities, d.logprobs, slot)
-    return (; d.best_index, target_index, correct, probability, nll, brier)
+    slot = _continuation_target_slot(report.results, indices, target)
+    target_index = indices[slot]
+    correct = best_index == target_index
+    resize!(probabilities, length(scores))
+    _normalize_continuations!(probabilities, scores, scores, winner, temperature)
+    probability = probabilities[slot]
+    (; nll, brier) = _continuation_losses(probabilities, scores, slot)
+    return (; best_index, target_index, correct, probability, nll, brier)
 end
 
 function _continuation_losses(probabilities, logprobs, slot)
@@ -31,10 +39,14 @@ function _continuation_losses(probabilities, logprobs, slot)
     # The target probability can round to one while its log still resolves
     # the small residual. All other classes have a target weight of zero.
     residual = expm1(logp)
-    brier = sum(eachindex(probabilities)) do i
-        abs2(i == slot ? residual : probabilities[i])
+    # Tiny squared errors may each round to zero while their sum is
+    # representable. Scale by a power of two and round only the total.
+    tiny = sqrt(floatmin(Float64))
+    scale = abs(residual) < tiny * length(probabilities) ? inv(tiny) : 1.0
+    squared = sum(eachindex(probabilities)) do i
+        abs2(scale * (i == slot ? residual : probabilities[i]))
     end
-    return (; nll, brier)
+    return (; nll, brier=squared / abs2(scale))
 end
 
 function _continuation_evaluation_length(reports, targets)
@@ -93,8 +105,12 @@ function evaluate_continuations(reports, targets; temperature=1)
     n = _continuation_evaluation_length(reports, targets)
 
     # Pair by position even when the two input vectors have different axes.
-    results = map(0:(n - 1)) do i
-        _continuation_quality_row(reports[begin + i], targets[begin + i], t)
+    indices, scores, probabilities = Int[], Float64[], Float64[]
+    results = Vector{Union{_ContinuationQualityRow{Int,Float64},
+                           _ContinuationQualityRow{Nothing,Nothing}}}(undef, n)
+    for i in 0:(n - 1)
+        results[i + 1] = _continuation_quality_row!(indices, scores, probabilities,
+                                                   reports[begin + i], targets[begin + i], t)
     end
     covered = count(row -> !isnothing(row.target_index), results)
     correct = count(row -> row.correct, results)

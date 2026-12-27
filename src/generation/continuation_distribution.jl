@@ -27,11 +27,22 @@ function _continuation_scaled_gap(score, peak, temperature)
     end
 end
 
-function _continuation_scores(report)
+_continuation_scores(report) = _continuation_scores!(Int[], Float64[], report)
+
+# On small multiple-choice questions the retained indices already serve as
+# a short lookup table. Bound the linear scan and hash larger reports.
+function _continuation_slot(rows, indices, ids)
+    for slot in eachindex(indices)
+        rows[begin + (indices[slot] - 1)].token_ids == ids && return slot
+    end
+    return length(indices) + 1
+end
+
+function _continuation_scores!(indices, scores, report)
     report isa NamedTuple && haskey(report, :ranking) && haskey(report, :results) &&
         report.results isa AbstractVector ||
         throw(ArgumentError("expected a continuation scoring report"))
-    _sampling_length(report.results, "results")
+    n = _sampling_length(report.results, "results")
     haskey(report, :indices) && throw(ArgumentError(
         "a distribution requires complete input-order scores from score_hf_continuations"))
     ranking = report.ranking
@@ -39,8 +50,9 @@ function _continuation_scores(report)
 
     # Keep raw scores until all duplicates have been checked. Compare before
     # scaling, since temperature or underflow can make distinct scores tie.
-    seen = Dict{Vector{Int},Int}()
-    indices, scores = Int[], Float64[]
+    empty!(indices)
+    empty!(scores)
+    seen = n <= 8 ? nothing : Dict{Vector{Int},Int}()
     winner = total = 0
     for (i, row) in enumerate(report.results)
         row isa NamedTuple && haskey(row, :token_ids) &&
@@ -52,7 +64,8 @@ function _continuation_scores(report)
         all(>(0), row.token_ids) || throw(ArgumentError("token IDs must be positive"))
         raw = ranking === :sum ? get(row, :logprob, nothing) : get(row, :mean_logprob, nothing)
         score = _continuation_float(raw, "candidate score")
-        slot = get!(seen, row.token_ids, length(indices) + 1)
+        slot = isnothing(seen) ? _continuation_slot(report.results, indices, row.token_ids) :
+                                get!(seen, row.token_ids, length(indices) + 1)
         if slot <= length(indices)
             scores[slot] == score || throw(ArgumentError(
                 "duplicate candidates have inconsistent scores"))
