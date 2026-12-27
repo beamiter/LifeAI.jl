@@ -103,6 +103,13 @@ if lowercase(get(ENV, "LIFEAI_TEST_XLA", "false")) in ("1", "true", "yes")
             @test Int(decoder.cache.position) == decoder.host_position == 0
             @test decoder.cache.max_seq_len == 4 && decoder.cache.model_max_seq_len == 12
         end
+        options = (; temperature=0.8, top_k=7, top_p=0.9, min_p=0.2, max_new_tokens=3)
+        expected, _ = LifeAI.generate_cached(model, ps, st, [1, 2]; options..., rng=Xoshiro(717))
+        @test_throws ArgumentError LifeAI.generate_xla_cached!(decoder, [1, 2]; options..., min_p=-1)
+        @test decoder.host_position == 0
+        actual, _ = LifeAI.generate_xla_cached!(decoder, [1, 2]; options..., rng=Xoshiro(717))
+        @test actual == expected
+        LifeAI._reset_xla_cache!(decoder)
         # A full-window cache fits the same model but not these compiled shapes.
         decoder.cache = LifeAI._xla_static_cache(model, 1, Float32, decoder.device)
         @test_throws DimensionMismatch LifeAI.xla_prefill!(decoder, [1, 2])

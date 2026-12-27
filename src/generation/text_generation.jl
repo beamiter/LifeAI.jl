@@ -5,6 +5,10 @@ using Random: AbstractRNG, default_rng
     generate(model, ps, st, prompt_tokens; kwargs...)
 
 Autoregressively generate token ids. The returned token vector includes the prompt.
+
+At positive temperature, apply `top_k`, `top_p` and `min_p` in that order.
+`min_p` retains tokens with at least this fraction of the peak probability.
+Each filter defaults to `nothing`. Set `temperature=0` for greedy decoding.
 """
 function generate(
     model,
@@ -15,6 +19,7 @@ function generate(
     temperature::Real=1.0f0,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
     rng::AbstractRNG=default_rng(),
     device=get_device(ps),
 )
@@ -28,6 +33,8 @@ function generate(
         "prompt token id is outside 1:$(model.vocab_size)",
     ))
 
+    max_new_tokens == 0 && return generated, st
+    sampling = _sampling_request(temperature, top_k, top_p, min_p)
     st_current = st
     host = cpu_device()
 
@@ -43,13 +50,7 @@ function generate(
         )
 
         last_logits = vec(host(@view(logits[:, end, 1])))
-        next_id = _sample_token(
-            last_logits,
-            rng;
-            temperature,
-            top_k,
-            top_p,
-        )
+        next_id = _sample_token(last_logits, rng, sampling)
 
         push!(generated, next_id)
     end

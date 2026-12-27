@@ -42,6 +42,7 @@ function _sample_categorical(probabilities, uniform::Real)
 
     for index in eachindex(probabilities)
         probability = Float64(probabilities[index])
+        iszero(probability) && continue
         # Neumaier compensation keeps long, highly skewed distributions from
         # losing small positive masses while preserving one linear pass.
         next = cumulative + probability
@@ -49,10 +50,8 @@ function _sample_categorical(probabilities, uniform::Real)
             (cumulative - next) + probability :
             (probability - next) + cumulative
         cumulative = next
-        if probability > 0
-            last_positive = index
-            threshold < cumulative + compensation && return index
-        end
+        last_positive = index
+        threshold < cumulative + compensation && return index
     end
 
     # Protect against the final cumulative value being 0.99999994 because of
@@ -176,15 +175,27 @@ function _sampling_sparse_softmax!(probabilities, values, ids, mass)
     return
 end
 
+_sampling_sparse(probabilities, k) = probabilities isa Vector && 8k <= length(probabilities)
+
 function _sampling_nucleus!(values, ranked, probabilities, cumulative, p, min_p)
     # Only the ordered scores affect the nucleus boundary. Equal scores can
     # trade places in this copy because IDs are resolved on the original values.
     sort!(copyto!(ranked, values); rev=true, alg=Base.Sort.QuickSort)
     k = length(ranked)
-    if k == length(probabilities)
+    n = length(probabilities)
+    if k == n
         softmax!(probabilities, ranked)
-    elseif probabilities isa Vector && 8k <= length(probabilities)
+    elseif _sampling_sparse(probabilities, k)
         _sampling_sparse_softmax!(probabilities, ranked, 1:k, view(cumulative, 1:1))
+        # Julia 1.12's pairwise cumsum seeds the first element, then splits
+        # the remaining n-1 at floor((n-1)/2). Keep an entire left subtree
+        # containing all k candidates. Truncating directly to k could change
+        # rounding at the nucleus boundary. Within a leaf the sum is serial.
+        while n > k
+            left = 1 + (n - 1) ÷ 2
+            left < k && break
+            n = left
+        end
     else
         # Preserve the full zero-mass tail. Shorter softmax and cumsum
         # reductions can move a Float32 cutoff by a token.
@@ -192,8 +203,9 @@ function _sampling_nucleus!(values, ranked, probabilities, cumulative, p, min_p)
         copyto!(cumulative, ranked)
         softmax!(probabilities, cumulative)
     end
-    cumsum!(cumulative, probabilities)
-    cutoff = min(k, something(findfirst(>=(p), cumulative), k))
+    cdf = n == length(probabilities) ? cumsum!(cumulative, probabilities) :
+        cumsum!(view(cumulative, 1:n), view(probabilities, 1:n))
+    cutoff = min(k, something(findfirst(>=(p), cdf), k))
     # Match descending sortperm: +0 precedes -0, and exact ties keep the
     # earliest vocabulary IDs. Top-k deliberately uses numeric ties instead.
     threshold = ranked[cutoff]
@@ -212,8 +224,21 @@ function _sampling_nucleus!(values, ranked, probabilities, cumulative, p, min_p)
     return
 end
 
-function _sampling_top_p!(scores, probabilities, k::Int, p::Float32, min_p, workspace)
-    ranked = workspace === nothing ? similar(scores, k) : resize!(workspace.ranked, k)
+function _sampling_filtered_softmax!(scores, probabilities, k::Int, p::Float32, min_p, workspace)
+    sparse = _sampling_sparse(probabilities, k)
+    # At p=1 skip the nucleus. A rounded Float32 cumulative sum may reach one
+    # before small positive tail masses. Sparse top-k still benefits from
+    # exponentiating only the retained candidates.
+    if p == 1f0 && !sparse
+        _sampling_top_k!(scores, probabilities, k)
+        if min_p !== nothing && min_p > 0
+            _sampling_min_p!(scores, min_p)
+        end
+        softmax!(probabilities, scores)
+        return
+    end
+    nranked = p == 1f0 ? 1 : k
+    ranked = workspace === nothing ? similar(scores, nranked) : resize!(workspace.ranked, nranked)
     scratch = workspace === nothing ? similar(scores, k) : resize!(workspace.scratch, k)
     if k == length(scores)
         # The original scores are already in vocabulary order. No IDs needed.
@@ -236,12 +261,16 @@ function _sampling_top_p!(scores, probabilities, k::Int, p::Float32, min_p, work
         end
     end
     @assert count == k
-    _sampling_nucleus!(scratch, ranked, probabilities, scores, p, min_p)
+    if p < 1f0
+        _sampling_nucleus!(scratch, ranked, probabilities, scores, p, min_p)
+    elseif min_p !== nothing && min_p > 0
+        _sampling_min_p!(scratch, min_p)
+    end
     fill!(scores, -Inf)
     for i in eachindex(ids)
         scores[ids[i]] = scratch[i]
     end
-    if probabilities isa Vector && 8k <= length(probabilities)
+    if sparse
         _sampling_sparse_softmax!(probabilities, scratch, ids, view(ranked, 1:1))
     else
         softmax!(probabilities, scores)
@@ -292,56 +321,23 @@ function _sampling_min_p!(scores, min_p::Float32)
     return
 end
 
-function _sampling_distribution(
-    logits::AbstractVector;
-    temperature::Real=1.0f0,
-    top_k=nothing,
-    top_p=nothing,
-    min_p=nothing,
-    workspace=nothing,
-)
-    _sampling_length(logits, "logits")
+function _sampling_options(temperature, top_k, top_p, min_p)
     temperature isa Bool && throw(ArgumentError("`temperature` must not be Bool"))
     min_p = _sampling_min_p(min_p)
     temperature > 0 || throw(ArgumentError("`temperature` must be positive for sampling"))
     isfinite(temperature) || throw(ArgumentError("`temperature` must be finite"))
-    all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
 
     resolved_temperature = Float32(temperature)
     isfinite(resolved_temperature) && resolved_temperature > 0 || throw(ArgumentError(
         "`temperature` must remain finite and positive at Float32 sampling precision",
     ))
-    # Without scratch the returned arrays are owned by the caller. Host
-    # generation consumes them before the next draw reuses the workspace.
-    scores = workspace === nothing ? _sampling_float32(logits) :
-        _sampling_float32!(workspace.scores, logits)
-    all(isfinite, scores) || throw(ArgumentError(
-        "`logits` must remain finite at Float32 sampling precision",
-    ))
-    scores ./= resolved_temperature
-    if !all(isfinite, scores)
-        # Keep the ordinary Float32 path bitwise unchanged. For a finite but
-        # very small temperature, unshifted logits can overflow before softmax
-        # has a chance to subtract their maximum. Float64 can represent every
-        # difference/temperature ratio of finite Float32 inputs; centering also
-        # keeps tied maxima at zero rather than turning them into Inf - Inf.
-        # Keep this rare branch in Float64 without retaining a second pair
-        # of full-vocabulary buffers in every request.
-        workspace = nothing
-        scores = Float64.(_sampling_float32(logits))
-        scores .-= maximum(scores)
-        scores ./= Float64(resolved_temperature)
-    end
-    k = length(scores)
-    probabilities = workspace === nothing ? similar(scores) :
-        resize!(workspace.probabilities, k)
     if top_k !== nothing
         top_k isa Integer && !(top_k isa Bool) || throw(ArgumentError(
             "`top_k` must be an integer other than Bool, or nothing",
         ))
         top_k > 0 || throw(ArgumentError("`top_k` must be positive"))
         top_k <= typemax(Int) || throw(ArgumentError("`top_k` is too large"))
-        k = min(Int(top_k), length(scores))
+        top_k = Int(top_k)
     end
 
     resolved_top_p = 1f0
@@ -358,24 +354,81 @@ function _sampling_distribution(
         ))
     end
 
-    if k == 1
-        _sampling_top_k!(scores, probabilities, k)
-        # A singleton has unit mass even on the Float64 temperature fallback.
-        fill!(probabilities, 0)
-        probabilities[findfirst(isfinite, scores)] = 1
-        return scores, probabilities
+    return (; temperature=resolved_temperature, top_k, top_p=resolved_top_p, min_p)
+end
+
+# Fuse copying, temperature scaling and validation for the usual host input.
+# Only an exceptional result needs another pass to distinguish an invalid
+# logit from a finite score that overflowed during division.
+function _sampling_scores(logits::StridedVector{Float32}, temperature, workspace)
+    scores = workspace === nothing ? similar(logits) :
+        resize!(workspace.scores, length(logits))
+    valid = true
+    @inbounds @simd for i in eachindex(scores, logits)
+        value = logits[i] / temperature
+        scores[i] = value
+        valid &= isfinite(value)
     end
-    # At p=1 skip the nucleus. A rounded Float32 cumulative sum may
-    # reach one before small positive tail masses.
-    if resolved_top_p < 1f0
-        _sampling_top_p!(scores, probabilities, k, resolved_top_p, min_p, workspace)
-    else
-        _sampling_top_k!(scores, probabilities, k)
-        if min_p !== nothing && min_p > 0
-            _sampling_min_p!(scores, min_p)
-        end
-        softmax!(probabilities, scores)
-    end
+    valid && return scores
+    all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
+    return _sampling_wide_scores(logits, temperature)
+end
+
+function _sampling_scores(logits, temperature, workspace)
+    all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
+    scores = workspace === nothing ? _sampling_float32(logits) :
+        _sampling_float32!(workspace.scores, logits)
+    all(isfinite, scores) || throw(ArgumentError(
+        "`logits` must remain finite at Float32 sampling precision",
+    ))
+    scores ./= temperature
+    return all(isfinite, scores) ? scores : _sampling_wide_scores(logits, temperature)
+end
+
+function _sampling_wide_scores(logits, temperature)
+    # A tiny temperature can overflow before softmax subtracts the maximum.
+    # Center in Float64 to keep all differences finite and tied maxima at zero.
+    scores = Float64.(_sampling_float32(logits))
+    scores .-= maximum(scores)
+    scores ./= Float64(temperature)
+    return scores
+end
+
+function _sampling_singleton!(scores, probabilities)
+    # Numeric ties prefer the first ID, including -0 before +0. Keep
+    # that particular score's sign even if maximum returned +0.
+    id = findfirst(==(maximum(scores)), scores)
+    best = scores[id]
+    fill!(scores, -Inf)
+    scores[id] = best
+    fill!(probabilities, 0)
+    probabilities[id] = 1
+    return scores, probabilities
+end
+
+function _sampling_distribution(
+    logits::AbstractVector;
+    temperature::Real=1.0f0,
+    top_k=nothing,
+    top_p=nothing,
+    min_p=nothing,
+    workspace=nothing,
+)
+    options = _sampling_options(temperature, top_k, top_p, min_p)
+    return _sampling_distribution(logits, options, workspace)
+end
+
+function _sampling_distribution(logits, options, workspace)
+    _sampling_length(logits, "logits")
+    (; temperature, top_k, top_p, min_p) = options
+    scores = _sampling_scores(logits, temperature, workspace)
+    # Keep the rare Float64 fallback separate from request-local Float32 scratch.
+    eltype(scores) === Float32 || (workspace = nothing)
+    probabilities = workspace === nothing ? similar(scores) :
+        resize!(workspace.probabilities, length(scores))
+    k = top_k === nothing ? length(scores) : min(top_k, length(scores))
+    k == 1 && return _sampling_singleton!(scores, probabilities)
+    _sampling_filtered_softmax!(scores, probabilities, k, top_p, min_p, workspace)
     total = sum(Float64, probabilities)
     isfinite(total) && total > 0 || throw(ArgumentError(
         "sampling filters removed every candidate token",
@@ -389,23 +442,37 @@ function _sampling_distribution(
     return scores, probabilities
 end
 
+# Validate before prefill and keep scratch local to a single generation.
+# Greedy decoding never allocates a sampling workspace or consumes the RNG.
+function _sampling_request(temperature, top_k, top_p, min_p; reuse=true)
+    temperature isa Bool && throw(ArgumentError("`temperature` must not be Bool"))
+    temperature >= 0 || throw(ArgumentError("`temperature` must be non-negative"))
+    temperature == 0 && return nothing
+    options = _sampling_options(temperature, top_k, top_p, min_p)
+    return (; options, workspace=reuse ? _SamplingWorkspace() : nothing)
+end
+
 function _sample_token(
     logits::AbstractVector,
     rng::AbstractRNG;
     temperature::Real=1.0f0,
     top_k=nothing,
     top_p=nothing,
+    min_p=nothing,
     sample_uniform=nothing,
 )
-    _sampling_length(logits, "logits")
-    temperature isa Bool && throw(ArgumentError("`temperature` must not be Bool"))
-    temperature >= 0 || throw(ArgumentError("`temperature` must be non-negative"))
-    if temperature == 0
+    request = _sampling_request(temperature, top_k, top_p, min_p; reuse=false)
+    return _sample_token(logits, rng, request, sample_uniform)
+end
+
+function _sample_token(logits, rng, request, sample_uniform=nothing)
+    if request === nothing
+        _sampling_length(logits, "logits")
         all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
         return argmax(logits)
     end
 
-    _, probabilities = _sampling_distribution(logits; temperature, top_k, top_p)
+    _, probabilities = _sampling_distribution(logits, request.options, request.workspace)
     return sample_uniform === nothing ?
         _sample_categorical(rng, probabilities) :
         _sample_categorical(probabilities, sample_uniform)

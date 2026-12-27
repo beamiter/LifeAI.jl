@@ -593,6 +593,9 @@ KV-cached decoding. The return value matches `generate`:
 
 Unlike the sliding-window eager `generate`, this first implementation requires
 the complete processed context to fit in `model.max_seq_len`.
+
+Host sampling supports the same `temperature`, `top_k`, `top_p` and `min_p`
+options as [`generate`](@ref).
 """
 function generate_cached(
     model::GPTModel,
@@ -602,6 +605,8 @@ function generate_cached(
     max_new_tokens::Int=100,
     temperature::Real=1.0f0,
     top_k=nothing,
+    top_p=nothing,
+    min_p=nothing,
     rng::AbstractRNG=default_rng(),
     device=get_device(ps),
 )
@@ -615,12 +620,12 @@ function generate_cached(
     max_new_tokens == 0 && return generated, st
 
     # The final sampled token does not need to be fed back into the model.
-    processed_tokens = length(generated) + max_new_tokens - 1
-    processed_tokens <= model.max_seq_len || throw(ArgumentError(
+    length(generated) <= model.max_seq_len - (max_new_tokens - 1) || throw(ArgumentError(
         "prompt plus generated context exceeds model.max_seq_len; " *
         "reduce `max_new_tokens` or use `generate` with sliding context",
     ))
 
+    sampling = _sampling_request(temperature, top_k, top_p, min_p)
     cache = init_kv_cache(model; batch_size=1)
     logits, cache, st_current = prefill(
         model,
@@ -635,12 +640,7 @@ function generate_cached(
 
     for step in 1:max_new_tokens
         last_logits = vec(host(@view(logits[:, end, 1])))
-        next_id = _sample_token(
-            last_logits,
-            rng;
-            temperature,
-            top_k,
-        )
+        next_id = _sample_token(last_logits, rng, sampling)
         push!(generated, next_id)
 
         if step < max_new_tokens

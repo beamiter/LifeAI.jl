@@ -1083,6 +1083,9 @@ end
 Autoregressively generate one sequence with compiled XLA prefill and decode
 steps. The decoder retains compiled thunks, so it can be reused for later
 prompts without recompiling matching shapes.
+
+Host sampling supports the same `temperature`, `top_k`, `top_p` and `min_p`
+options as [`generate`](@ref). Sampling buffers are local to this call.
 """
 function generate_xla_cached!(
     decoder::XLAKVDecoder,
@@ -1090,6 +1093,8 @@ function generate_xla_cached!(
     max_new_tokens::Int=100,
     temperature::Real=1.0f0,
     top_k=nothing,
+    top_p=nothing,
+    min_p=nothing,
     rng::AbstractRNG=default_rng(),
 )
     decoder.cache.batch_size == 1 ||
@@ -1107,17 +1112,13 @@ function generate_xla_cached!(
         "prompt plus generated context exceeds cache.max_seq_len",
     ))
 
+    sampling = _sampling_request(temperature, top_k, top_p, min_p)
     logits, _, _ = xla_prefill!(decoder, generated)
     host = cpu_device()
 
     for step in 1:max_new_tokens
         last_logits = vec(host(@view(logits[:, end, 1])))
-        next_id = _sample_token(
-            last_logits,
-            rng;
-            temperature,
-            top_k,
-        )
+        next_id = _sample_token(last_logits, rng, sampling)
         push!(generated, next_id)
 
         if step < max_new_tokens

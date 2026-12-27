@@ -10,6 +10,8 @@ using LifeAI:
     StaticGPTKVCache,
     StaticLayerKVCache,
     _append_kv,
+    _sampling_distribution,
+    _sample_categorical,
     decode_step,
     generate,
     generate_cached,
@@ -594,6 +596,35 @@ end
     )
 
     @test cached_tokens == eager_tokens
+end
+
+@testset "eager and cached generation share host sampling controls" begin
+    model = GPTModel(17, 24, 3, 2; max_seq_len=12, use_rope=true)
+    ps, st = Lux.setup(Xoshiro(7), model)
+    prompt = [2, 4, 6]
+    for (p, ratio) in ((0.6, 0.0), (1.0, 1.0), (0.95, 0.4))
+        options = (; temperature=0.8, top_k=10, top_p=p, min_p=ratio)
+        expected = copy(prompt)
+        reference = Xoshiro(834)
+        for _ in 1:5
+            logits, _ = model(reshape(expected, :, 1), ps, st)
+            _, probabilities = _sampling_distribution(logits[:, end, 1]; options...)
+            push!(expected, _sample_categorical(reference, probabilities))
+        end
+        next_draw = rand(reference, UInt64)
+        for decode in (generate, generate_cached)
+            rng = Xoshiro(834)
+            actual, _ = decode(model, ps, st, prompt; max_new_tokens=5, options..., rng)
+            @test actual == expected
+            @test rand(rng, UInt64) == next_draw
+        end
+    end
+    for decode in (generate, generate_cached)
+        fail = x -> error("invalid sampling controls should be rejected before inference")
+        @test_throws ArgumentError decode(model, ps, st, prompt; max_new_tokens=2, device=fail, top_p=0)
+        @test_throws ArgumentError decode(model, ps, st, prompt; max_new_tokens=2, device=fail, min_p=true)
+    end
+    @test_throws ArgumentError generate_cached(model, ps, st, prompt; max_new_tokens=typemax(Int))
 end
 
 @testset "KV cache validation" begin

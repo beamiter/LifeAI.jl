@@ -11,6 +11,7 @@ if isdefined(@__MODULE__, :LifeAI)
         device_sample_token,
         _sample_categorical,
         _sample_token,
+        _sampling_request,
         _SamplingWorkspace,
         _sampling_distribution
 else
@@ -196,6 +197,13 @@ end
         # Sparse top-k compacts multiple candidate blocks before top-p.
         (randn(rng, Float32, 65_536), 0.8f0, 256),
         (repeat(Float32[-0.0, 0, -1, 0], 16_384), 1f0, 256),
+        # Even and odd pairwise CDF splits around the sparse path boundary.
+        (randn(rng, Float32, 1031), 0.8f0, 129),
+        (randn(rng, Float32, 1032), 0.8f0, 129),
+        (randn(rng, Float32, 8195), 0.8f0, 257),
+        # At -O0 on Julia 1.12.6, cumsum of just the first 229 entries
+        # misses the full CDF at rank 114 (0.6684217 vs 0.6684218).
+        (randn(Xoshiro(3), Float32, 12_781), 0.8f0, 229),
         # Off-centre peaks, including a tie across the cutoff.
         (vcat(Float32.(1:4000), zeros(Float32, 96)), 32f0, 16),
         (Float32[8 - abs(i - 2901) for i in 1:4096], 1f0, 16),
@@ -223,6 +231,51 @@ end
             @test isequal(reuse, (actual, probs))
         end
         @test isequal(logits, original)
+    end
+end
+
+@testset "sparse top-k without nucleus preserves scores and tail mass" begin
+    rng = Xoshiro(368)
+    workspace = _SamplingWorkspace()
+    input = randn(rng, Float32, 8192)
+    input[2:2:end] .= NaN # outside the strided host view
+    for logits in (view(input, 1:2:8192), repeat(Float32[-0.0, 0, -1, -2], 512),
+                   vcat(0f0, fill(-20f0, 1024))), k in (1, 40, 128), ratio in (0f0, 0.5f0, 1f0)
+        expected = collect(logits)
+        order = sortperm(expected; lt=(>), alg=Base.Sort.MergeSort)
+        expected[order[(k + 1):end]] .= -Inf
+        peak = Float64(maximum(expected))
+        expected[exp.(Float64.(expected) .- peak) .< ratio] .= -Inf
+        for p in (nothing, 1.0)
+            scores, probs = _sampling_distribution(logits; top_k=k, top_p=p, min_p=ratio, workspace)
+            @test isequal(scores, expected)
+            @test isequal(probs, softmax(expected))
+        end
+    end
+    for bad in (Inf32, -Inf32, NaN32)
+        input[8191] = bad
+        @test_throws ArgumentError _sampling_distribution(view(input, 1:2:8192);
+            temperature=nextfloat(0f0), top_k=1, workspace)
+    end
+end
+
+@testset "request-local sampling replays draws with bounded scratch" begin
+    logits = randn(Xoshiro(917), Float32, 32_768)
+    rng, reference = Xoshiro(109), Xoshiro(109)
+    greedy = _sampling_request(0, nothing, nothing, nothing)
+    @test _sample_token(logits, rng, greedy) == argmax(logits)
+    for p in (0.9f0, 1f0)
+        request = _sampling_request(0.8, 40, p, 0.1)
+        for values in (logits, Float32[3, 3, 0, -1], reverse(logits))
+            _, probs = _sampling_distribution(values; temperature=0.8,
+                top_k=40, top_p=p, min_p=0.1)
+            @test _sample_token(values, rng, request) ==
+                  _sample_categorical(probs, rand(reference, Float32))
+            @test _sample_token(values, rng, request, prevfloat(1.0)) ==
+                  _sample_categorical(probs, prevfloat(1.0))
+        end
+        @test rand(rng, UInt64) == rand(reference, UInt64)
+        @test (@allocated _sample_token(logits, rng, request, 0.5)) < 16_384
     end
 end
 
