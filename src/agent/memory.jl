@@ -1369,25 +1369,57 @@ function agent_memory_context(
     return validate_agent_memory_context(context)
 end
 
-function _agent_memory_context_limit(value)
+function _agent_memory_context_limit(value, name)
     value === nothing && return nothing
-    limit = _strict_host_int(value, "max_context_bytes")
-    limit >= 0 || throw(ArgumentError("max_context_bytes must be nonnegative"))
+    limit = _strict_host_int(value, name)
+    limit >= 0 || throw(ArgumentError("$name must be nonnegative"))
     return limit
 end
+
+function _agent_memory_context_limits(max_bytes, max_tokens, tokenizer)
+    bytes = _agent_memory_context_limit(max_bytes, "max_context_bytes")
+    tokens = _agent_memory_context_limit(max_tokens, "max_context_tokens")
+    if isnothing(tokens)
+        isnothing(tokenizer) || throw(ArgumentError("tokenizer requires max_context_tokens"))
+    else
+        tokenizer isa AbstractTokenizer && applicable(encode, tokenizer, "") ||
+            throw(ArgumentError("max_context_tokens requires an explicit AbstractTokenizer"))
+        # Without normalization or boundary tokens this codec emits exactly
+        # one ID per raw byte. Fold the two caps into the linear byte path.
+        if iszero(tokens) || (tokenizer isa ByteTokenizer && tokenizer.normalization === :none)
+            return (; bytes=min(something(bytes, tokens), tokens), tokens=nothing, tokenizer=nothing)
+        end
+    end
+    return (; bytes, tokens, tokenizer)
+end
+
+const _AGENT_MEMORY_CONTEXT_OPEN = _AGENT_MEMORY_CONTEXT_HEADER * "["
+const _AGENT_MEMORY_CONTEXT_CLOSE = "]" * _AGENT_MEMORY_CONTEXT_FOOTER
 
 # Compact the private retrieval result in place. JSON3 emits a compact array,
 # so each retained object costs its own escaped bytes and at most one comma.
 # Avoid serializing a large record when even its raw text cannot fit.
-function _fit_agent_memory_hits!(hits, limit)
-    remaining = limit - ncodeunits(_AGENT_MEMORY_CONTEXT_HEADER) -
-                ncodeunits(_AGENT_MEMORY_CONTEXT_FOOTER) - 2 # array brackets
+function _fit_agent_memory_hits!(hits, limits)
+    remaining = something(limits.bytes, typemax(Int)) - ncodeunits(_AGENT_MEMORY_CONTEXT_OPEN) -
+                ncodeunits(_AGENT_MEMORY_CONTEXT_CLOSE)
     kept = 0
+    accepted = nothing
     for hit in hits
         remaining <= 0 && break
         ncodeunits(hit.text) + ncodeunits(hit.id) > remaining && continue
-        cost = ncodeunits(JSON3.write(_agent_memory_context_row(hit))) + (kept > 0)
+        row = JSON3.write(_agent_memory_context_row(hit))
+        cost = ncodeunits(row) + (kept > 0)
         cost > remaining && continue
+        if limits.tokens !== nothing
+            # Reuse the accepted JSON, but encode the complete proposed text.
+            # BPE can merge across commas, brackets and the closing tag.
+            prefix = isnothing(accepted) ? _AGENT_MEMORY_CONTEXT_OPEN :
+                     chopsuffix(accepted, _AGENT_MEMORY_CONTEXT_CLOSE)
+            candidate = string(prefix, kept > 0 ? "," : "", row, _AGENT_MEMORY_CONTEXT_CLOSE)
+            ids = encode(limits.tokenizer, candidate; add_special_tokens=false)
+            length(ids) <= limits.tokens || continue
+            accepted = candidate
+        end
         remaining -= cost
         kept += 1
         if kept != hit.rank
@@ -1396,33 +1428,45 @@ function _fit_agent_memory_hits!(hits, limit)
             )
         end
     end
-    return resize!(hits, kept)
+    resize!(hits, kept)
+    return accepted
 end
 
-function _retrieved_agent_memory_context(index, query, hits, limit)
-    limit === nothing || _fit_agent_memory_hits!(hits, limit)
+function _retrieved_agent_memory_context(index, query, hits, limits)
+    accepted = if limits.bytes !== nothing || limits.tokens !== nothing
+        _fit_agent_memory_hits!(hits, limits)
+    end
     if isempty(hits)
         isempty(strip(query)) && throw(ArgumentError("memory query must not be empty"))
         return nothing
     end
     context = agent_memory_context(query, hits; store_sha256=index.store_sha256)
-    limit === nothing || ncodeunits(context.rendered) <= limit ||
+    limits.bytes === nothing || ncodeunits(context.rendered) <= limits.bytes ||
         error("rendered memory context exceeds max_context_bytes")
+    limits.tokens === nothing || context.rendered == accepted ||
+        error("rendered memory context differs from the tokenized text")
     return context
 end
 
 """
     retrieve_agent_memory_context(index, query, query_embedding; top_k=5, min_score=nothing,
-                                  metadata_filter=nothing, max_context_bytes=nothing)
+                                  metadata_filter=nothing, max_context_bytes=nothing,
+                                  max_context_tokens=nothing, tokenizer=nothing)
 
 Build a context from the qualifying hits. An optional nonnegative integer
 `max_context_bytes` caps the UTF-8 byte length of `context.rendered`, including
-the warning, tags, JSON punctuation and escaping. It excludes the rest of the
-prompt and does not bound the number of tokens.
+the warning, tags, JSON punctuation and escaping. To cap tokens, supply both
+`max_context_tokens` (a nonnegative integer) and the consuming model's
+`tokenizer::AbstractTokenizer`. The limit applies to
+`length(encode(tokenizer, context.rendered; add_special_tokens=false))`.
+Both limits can be used together. Neither counts the surrounding prompt or
+chat template. Zero for either limit disables context.
 
 Consider the filtered `top_k` hits in rank order. Skip each record that does
 not fit and continue with the next, keeping whole records and renumbering the
 retained ranks from one. Return `nothing` when no record qualifies or fits.
+For general tokenizers, each candidate that fits the byte limit needs one
+encoding of the full proposed context. Keep `top_k` bounded for long lists.
 """
 function retrieve_agent_memory_context(
     index::AgentMemoryIndex,
@@ -1432,10 +1476,12 @@ function retrieve_agent_memory_context(
     min_score=nothing,
     metadata_filter=nothing,
     max_context_bytes=nothing,
+    max_context_tokens=nothing,
+    tokenizer=nothing,
 )
-    limit = _agent_memory_context_limit(max_context_bytes)
+    limits = _agent_memory_context_limits(max_context_bytes, max_context_tokens, tokenizer)
     hits = retrieve_agent_memory(index, query_embedding; top_k, min_score, metadata_filter)
-    return _retrieved_agent_memory_context(index, query, hits, limit)
+    return _retrieved_agent_memory_context(index, query, hits, limits)
 end
 
 """
@@ -1501,10 +1547,13 @@ end
 
 """
     search_agent_memory_context(bundle, index, query; top_k=5, min_score=nothing,
-                                metadata_filter=nothing, max_context_bytes=nothing, kwargs...)
+                                metadata_filter=nothing, max_context_bytes=nothing,
+                                max_context_tokens=nothing, tokenizer=nothing, kwargs...)
 
-Embed the query and build a context. The optional `max_context_bytes` budget
-uses the same whole-record selection as [`retrieve_agent_memory_context`](@ref).
+Embed the query and build a context. The optional byte and token budgets use
+the same whole-record selection as [`retrieve_agent_memory_context`](@ref).
+Supply the consuming tokenizer explicitly with `max_context_tokens`, even
+when the embedding bundle contains its own tokenizer.
 Return `nothing` if no hit qualifies or fits.
 """
 function search_agent_memory_context(
@@ -1516,9 +1565,11 @@ function search_agent_memory_context(
     min_score=nothing,
     metadata_filter=nothing,
     max_context_bytes=nothing,
+    max_context_tokens=nothing,
+    tokenizer=nothing,
     max_length::Integer=bundle.model.max_seq_len,
 )
-    limit = _agent_memory_context_limit(max_context_bytes)
+    limits = _agent_memory_context_limits(max_context_bytes, max_context_tokens, tokenizer)
     hits = search_agent_memory(
         bundle,
         index,
@@ -1529,5 +1580,5 @@ function search_agent_memory_context(
         metadata_filter,
         max_length,
     )
-    return _retrieved_agent_memory_context(index, query, hits, limit)
+    return _retrieved_agent_memory_context(index, query, hits, limits)
 end

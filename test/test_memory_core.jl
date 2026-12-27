@@ -363,6 +363,90 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    struct _MemoryContextTokenizer <: LifeAI.AbstractTokenizer
+        inputs::Vector{String}
+    end
+
+    function LifeAI.encode(t::_MemoryContextTokenizer, text::AbstractString; add_special_tokens=true)
+        @test add_special_tokens === false
+        push!(t.inputs, text)
+        return ones(Int, length(text))
+    end
+
+    @testset "memory token limits cover complete escaped contexts and cross-row BPE" begin
+        mktempdir() do directory
+            store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
+            texts = ["x"^512, "e\u0301 \"quoted\"\\\n\0🧠", "y"^512, "乙"]
+            for (i, text) in enumerate(texts)
+                append_agent_memory!(store, text; id="row-$i", metadata=(; group=string(i % 2)))
+            end
+            index = LifeAI.build_agent_memory_index(store, Float32[1 4 3 3; 0 3 4 4])
+            query = Float32[1, 0]
+            hits = LifeAI.retrieve_agent_memory(index, query; top_k=4)
+            render(rows) = LifeAI.render_agent_memory_context(hits[rows])
+            expected = render([2, 4])
+            first_only = render([2])
+            byte_cap = ncodeunits(expected)
+            fixture = _MemoryEmbeddingFixture(Vector{String}[])
+            retrieve(; kwargs...) = LifeAI.retrieve_agent_memory_context(
+                index, "alpha", query; top_k=4, kwargs...,
+            )
+            search(; kwargs...) = LifeAI.search_agent_memory_context(
+                fixture, index, "alpha"; top_k=4, max_length=32, kwargs...,
+            )
+            # The only BPE merge crosses the object/comma boundary. Counting
+            # the two rows independently would reject the second fitting row.
+            bpe = LifeAI.fit_byte_bpe(["},", "},"]; vocab_size=260)
+            plain = LifeAI.ByteTokenizer()
+            nfc = LifeAI.ByteTokenizer(; normalization=:nfc)
+            chars = LifeAI.fit_tokenizer(expected; add_unk=true)
+            count_tokens(t) = length(LifeAI.encode(t, expected; add_special_tokens=false))
+            @test count_tokens(bpe) == byte_cap - 1
+            @test length(LifeAI.encode(bpe, expected; add_special_tokens=true)) == byte_cap + 1
+            @test count_tokens(nfc) == byte_cap - 1
+            @test count_tokens(chars) == length(expected) < byte_cap
+            for get_context in (retrieve, search)
+                empty!(fixture.batches)
+                for invalid in ((; tokenizer=bpe), (; max_context_tokens=0),
+                                (; tokenizer="bpe", max_context_tokens=20),
+                                (; tokenizer=bpe, max_context_tokens=1, max_context_bytes=-1))
+                    @test_throws ArgumentError get_context(; invalid...)
+                end
+                for invalid in (-1, true, false, 1.0, Inf, missing, "100", big(typemax(Int)) + 1)
+                    @test_throws ArgumentError get_context(; tokenizer=bpe, max_context_tokens=invalid)
+                end
+                @test isempty(fixture.batches)
+                for tokenizer in (plain, nfc, chars, bpe)
+                    cap = count_tokens(tokenizer)
+                    options = (; tokenizer, max_context_tokens=big(cap))
+                    context = get_context(; options...)
+                    @test context.rendered == expected
+                    @test [h.rank for h in context.hits] == [1, 2]
+                    @test [h.sequence for h in context.hits] == [2, 4]
+                    @test LifeAI.validate_agent_memory_context(context; store) === context
+                    @test get_context(; options..., max_context_tokens=cap - 1).rendered == first_only
+                    @test get_context(; options..., max_context_bytes=byte_cap).rendered == expected
+                    @test get_context(; options..., max_context_bytes=byte_cap - 1).rendered == first_only
+                    @test get_context(; options..., max_context_tokens=0) === nothing
+                    @test get_context(; options..., max_context_bytes=0) === nothing
+                    @test get_context(; options..., metadata_filter=(; group="1")) === nothing
+                    @test get_context(; options..., min_score=0.7).rendered == first_only
+                end
+                recorder = _MemoryContextTokenizer(String[])
+                @test get_context(; tokenizer=recorder, max_context_tokens=length(expected),
+                                  max_context_bytes=byte_cap).rendered == expected
+                @test recorder.inputs == [first_only, expected]
+                empty!(recorder.inputs)
+                @test get_context(; tokenizer=recorder, max_context_tokens=length(expected)).rendered == expected
+                @test recorder.inputs == [render([1]), first_only, render([2, 3]), expected]
+            end
+            @test_throws ArgumentError retrieve(; tokenizer=LifeAI.fit_tokenizer("x"), max_context_tokens=50)
+            @test_throws DimensionMismatch LifeAI.retrieve_agent_memory_context(
+                index, "alpha", ones(3); top_k=1, tokenizer=bpe, max_context_tokens=0,
+            )
+        end
+    end
+
     @testset "agent memory filters records before ranking" begin
         mktempdir() do directory
             store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
