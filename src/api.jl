@@ -239,7 +239,7 @@ export validate_agent_environment_memory_record
 export agent_environment_memory_records
 export retrieve_gridworld_memory_context, select_gridworld_memory_context
 export plan_gridworld_memory_route, plan_gridworld_transfer, run_gridworld_navigation
-export run_gridworld_guided_exploration
+export run_gridworld_guided_exploration, run_gridworld_retries
 
 # Cross-adapter action safety contracts (Episode 08 / Chapter 150)
 export AGENT_SAFETY_FORMAT_VERSION

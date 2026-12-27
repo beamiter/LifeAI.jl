@@ -31,6 +31,17 @@ function run_gridworld_navigation(spec::GridWorldSpec)
     return _run_gridworld_navigation(spec, nothing, true)
 end
 
+function _gridworld_seeded_explorer(initial, spec_sha256, views)
+    explorer = GridWorldExplorer(initial; spec_sha256)
+    for view in views
+        # A one-move survey has no second nonterminal view from
+        # which to infer that its own start cell was open.
+        explorer.passable[view.position] = true
+        _merge_gridworld_neighbors!(explorer.passable, view.position, view.legal_actions)
+    end
+    return explorer
+end
+
 function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing)
     env = GridWorldEnvironment(spec)
     # One key per move, including tasks longer than the default cache limit.
@@ -48,17 +59,9 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing
     local status
     if isnothing(plan) || (plan.status === :no_known_route && explore_on_miss)
         mode = isnothing(guidance) ? :explore : :guided
-        explorer = GridWorldExplorer(initial; spec_sha256=spec.sha256)
-        prior = nothing
-        if !isnothing(guidance)
-            prior = guidance.lookup
-            for view in guidance.views
-                # A one-move survey has no second nonterminal view from
-                # which to infer that its own start cell was open.
-                explorer.passable[view.position] = true
-                _merge_gridworld_neighbors!(explorer.passable, view.position, view.legal_actions)
-            end
-        end
+        prior = isnothing(guidance) ? nothing : guidance.lookup
+        explorer = _gridworld_seeded_explorer(initial, spec.sha256,
+            isnothing(guidance) ? () : guidance.views)
         while true
             decision = !isnothing(guidance) && guidance.strategy === :lookahead ?
                 plan_gridworld_lookahead(explorer) : _gridworld_exploration_decision(explorer, prior)

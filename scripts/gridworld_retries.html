@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>失败后，再走一次 · LifeAI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5f0;color:#142f30;font:16px/1.55 system-ui,"Noto Sans CJK SC",sans-serif}
+main{max-width:1050px;margin:auto;padding:35px 26px 28px}
+h1,h2,p{margin:0}h1{font-size:clamp(27px,4vw,42px);line-height:1.3;margin:8px 0}
+h2{font-size:20px}p{color:#506363;font-size:15px}
+.eyebrow{font:700 13px/1.5 ui-monospace,monospace;letter-spacing:2px;color:#166758}
+button{font:inherit;border:1px solid #c5d2cc;background:white;color:#234039;padding:8px 14px;cursor:pointer;border-radius:9px;white-space:nowrap}
+button:disabled{cursor:default;opacity:.44}
+button[aria-pressed=true],#next{color:white;background:#145f54;border-color:#145f54}
+button:hover:not(:disabled){box-shadow:inset 0 0 0 2px #53ad98}
+:focus-visible{outline:3px solid #dc6a28;outline-offset:3px}
+.row,.tabs,.controls,.legend{display:flex;align-items:center;gap:8px}
+.row{justify-content:space-between}
+.tabs,.legend{flex-wrap:wrap}
+.tools{flex-wrap:wrap;gap:12px;margin:19px 0;font-size:14px}
+#limits button{min-width:36px;padding:8px 9px}
+section{background:white;border:1px solid #dce3dd;border-radius:19px;padding:24px;display:grid;grid-template-columns:1.42fr 1fr;gap:28px}
+#progress{color:#4e6362;font-size:14px}
+#board{display:grid;margin:17px 0 12px;gap:5px;position:relative}
+.cell{position:relative;display:grid;place-items:center;border-radius:9px;font-weight:650;font-size:17px}
+.unknown{color:#8c9d9e;background:#ecefed}
+.open{background:#fcfcf9;box-shadow:inset 0 0 0 1px #d7e0da}
+.wall{background:repeating-linear-gradient(-45deg,#3f5153 0 6px,#4e6264 6px 12px)}
+.past{background:#d9ece5;color:#116557;font-size:14px}
+.seen{background:#ffebd2;color:#944518}
+.here{background:#c05b21;color:white;box-shadow:none}
+.frontier{outline:2px dashed #116557;outline-offset:-4px}
+.goal{color:#165e52;font-weight:700}
+.legend{justify-content:center;font-size:13px;color:#526967;gap:5px 12px}
+.legend span:before{content:"";display:inline-block;background:var(--color);width:12px;height:12px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.legend span:last-child:before{outline:2px dashed #116557;outline-offset:-1px}
+aside{display:flex;flex-direction:column;gap:15px}
+.reason{padding:17px;background:#edf4ef;border-radius:12px;flex:1}
+.reason p{margin-top:6px;color:#37544d}
+#attempts{display:grid;gap:7px}
+#attempts button{display:flex;align-items:center;justify-content:space-between;text-align:left;font-size:14px}
+#attempts button[aria-pressed=true]{background:#fef2df;border-color:#da905e;color:#814317}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;font-size:13px;color:#5e706b}
+.metrics span{padding:8px 10px;border-radius:10px;background:#f5f6f2}
+.metrics b{display:block;color:#193a35;font-size:22px;font-variant-numeric:tabular-nums}
+.controls{margin:14px 0 12px;gap:12px;font-size:15px}
+input{accent-color:#145f54;min-width:0;width:100%;flex:1;cursor:pointer}
+output{font-size:14px;font-variant-numeric:tabular-nums}
+footer{font-size:13px;color:#566963}
+@media(max-width:780px){
+main{padding:22px 14px}section{grid-template-columns:1fr;padding:16px;gap:17px}
+.metrics span{padding:5px 11px;display:flex;align-items:center;justify-content:space-between}
+.metrics b{font-size:18px}aside{gap:9px}.tools{margin:14px 0}
+#board{max-width:480px;margin:12px auto}.reason{padding:13px}
+#attempts{grid-template-columns:repeat(2,1fr)}#attempts button{padding:7px 9px;font-size:13px}
+h2{font-size:18px}.cell{font-size:15px}
+}
+@media(max-width:510px){
+main{padding:16px 12px}.tabs{gap:5px}.tools{gap:9px;font-size:13px}
+button{padding:7px 9px}section{padding:12px;gap:13px}p{font-size:14px}
+#worlds{display:grid;grid-template-columns:repeat(4,1fr);width:100%}#worlds button{padding:7px 2px}
+.legend{font-size:12px;gap:4px 9px}.metrics span{font-size:12px;padding:5px 6px}
+#board{gap:4px}.cell{font-size:13px;border-radius:6px}.controls{font-size:14px;gap:6px}
+#attempts button{padding:7px 6px;font-size:12px}.metrics b{font-size:16px}
+#progress,output{font-size:12px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="eyebrow">LIFEAI　/　GRIDWORLD　226</div>
+<h1>走进死路后，还记得什么？</h1>
+<p>每次从原点出发，最多走 6 步。位置和步数重置，路口的观测留下来。切换地图或调整次数上限，看看下一次会怎么走。</p>
+</header>
+<div class="row tools">
+<div class="tabs" id="worlds" role="group" aria-label="地图">
+<button data-id="fork">两处岔路</button><button data-id="closed">两路封闭</button>
+<button data-id="budget">绕路太远</button><button data-id="fourth">第四次</button>
+</div>
+<div class="tabs" id="limits" role="group" aria-label="尝试次数上限">最多尝试
+<button>1</button><button>2</button><button>3</button><button>4</button> 次</div>
+</div>
+<section>
+<div>
+<div class="row"><h2 id="round"></h2><span id="progress"></span></div>
+<div id="board" role="img"></div>
+<div class="legend"><span style="--color:#d9ece5">旧观测</span><span style="--color:#ffebd2">本次足迹</span>
+<span style="--color:#3f5153">墙体</span><span style="--color:#ecefed">未知</span><span>下一路口</span></div>
+</div>
+<aside>
+<div class="metrics">
+<span>剩余步数<b id="left"></b></span><span>沿用路口<b id="prior"></b></span><span>累计移动<b id="total"></b></span>
+</div>
+<div class="reason" aria-live="polite"><h2 id="action"></h2><p id="why"></p></div>
+<div id="attempts" role="group" aria-label="跳到本次起点"></div>
+</aside>
+</section>
+<div class="controls">
+<button id="prev">上一步</button><input id="slider" type="range" min="0" value="0" aria-label="回放进度">
+<output id="frame" for="slider"></output><button id="next">下一步</button>
+</div>
+<footer>白格已确认可走，问号表示未知。浅绿格中的数字表示首次看清这个路口的尝试编号。墙体只在进入相邻路口后显示。重试增加的移动计入总数，模拟器重置本身不计步。</footer>
+</main>
+<script>
+const cases=__RETRY_DATA__;
+const get=id=>document.getElementById(id);
+const delta={north:[0,-1],east:[1,0],south:[0,1],west:[-1,0]};
+const names={north:'北',east:'东',south:'南',west:'西'};
+let world=cases[0],limit=3,index=0,frames=[],starts=[];
+function refresh(){
+  frames=[];starts=[];
+  world.attempts.slice(0,limit).forEach((a,i)=>{
+    starts.push(frames.length);
+    a.frames.forEach((f,j)=>frames.push({a,i,f,j}));
+  });
+  get('slider').max=frames.length-1;
+  document.querySelectorAll('#worlds button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===world.id));
+  document.querySelectorAll('#limits button').forEach(b=>b.setAttribute('aria-pressed',Number(b.textContent)===limit));
+  get('attempts').replaceChildren(...starts.map((start,i)=>{
+    const b=document.createElement('button');
+    b.onclick=()=>show(start);
+    b.innerHTML='<b>第 '+(i+1)+' 次</b><span></span>';
+    return b;
+  }));
+}
+function mapAt(i,j,f){
+  const known=new Map([[String(world.goal),'open']]),past=new Map(),seen=new Set();
+  for (const v of world.views){
+    if(v.attempt>i+1 || (v.attempt===i+1 && v.source_step>j)) continue;
+    const [x,y]=v.position;
+    known.set(String(v.position),'open');
+    if(v.attempt<=i) past.set(String(v.position),v.attempt);
+    for (const [d,[dx,dy]] of Object.entries(delta))
+      known.set(String([x+dx,y+dy]),v.legal_actions.includes(d)?'open':'wall');
+  }
+  for(const step of world.attempts[i].frames.slice(0,j+1))seen.add(String(step.position));
+  const board=get('board'),cells=[],labels=[];
+  board.style.gridTemplateColumns='repeat('+world.width+',1fr)';
+  board.style.aspectRatio=world.width===4?'1.5':'1.8';
+  for(let y=1;y<=world.height;y++)for(let x=1;x<=world.width;x++){
+    const key=String([x,y]),el=document.createElement('div');
+    const kind=known.get(key)||'unknown';
+    el.className='cell '+kind;
+    el.dataset.kind=kind;
+    let label=kind==='unknown'?'?':'';
+    if(past.has(key)){el.classList.add('past');label=past.get(key)}
+    if(seen.has(key)){el.classList.add('seen');label=key===String(world.start)?'起':'●'}
+    if(key===String(world.goal)){el.classList.add('goal');label='终'}
+    if(key===String(f.position)){el.classList.add('here');label=f.status==='succeeded'?'到达':'我'}
+    if(f.direction && key===String(f.frontier))el.classList.add('frontier');
+    el.textContent=label;cells.push(el);
+    labels.push(key+' '+(label|| (kind==='wall'?'墙':'可走')));
+  }
+  board.replaceChildren(...cells);
+  board.setAttribute('aria-label',labels.join('，'));
+}
+function show(n){
+  index=Math.min(frames.length-1,Math.max(0,n));
+  const {a,i,f,j}=frames[index],moved=index-i;
+  mapAt(i,j,f);
+  get('round').textContent='第 '+(i+1)+' 次出发';
+  get('progress').textContent='本次已走 '+j+' 步';
+  get('left').textContent=f.remaining_actions;
+  get('prior').textContent=a.prior_views;
+  get('total').textContent=moved;
+  let title,info;
+  if(f.direction){
+    title='下一步向'+names[f.direction];
+    const prev=f.view_index?world.views[f.view_index-1]:null;
+    info=prev?'第 '+prev.attempt+' 次曾在 ('+prev.position.join(', ')+') 看到通往虚线格的出口。':
+      (j===0 && i>0?'重新获得 6 步预算，保留之前看过的出口。':'虚线框标出准备前往的格子。');
+    info+='按目前所知，到终点至少还需 '+f.lower_bound+' 步。';
+  }else if(f.status==='succeeded'){
+    title='到达终点';
+    info='本次走了 '+j+' 步。算上之前的尝试，累计走了 '+moved+' 步。';
+  }else if(a.stop==='unreachable'){
+    title='起点与终点不连通';info='从起点能到达的路口都看过了，没有通向终点的出口。停止重试。';
+  }else if(a.stop==='insufficient_budget'){
+    title='重新出发也走不完';info='从起点到终点至少要 '+a.restart_bound+' 步，超过每次 6 步的上限。停止重试。';
+  }else{
+    title=i+1===limit?'已达尝试上限':'本次剩余步数不足';
+    info='从当前位置至少还要 '+f.lower_bound+' 步，只剩 '+f.remaining_actions+' 步。';
+    info+=i+1===limit?'还不能判定目标不可达。可调高上限继续查看。':'保留沿途观测，再从起点出发。';
+  }
+  get('action').textContent=title;get('why').textContent=info;
+  [...get('attempts').children].forEach((b,k)=>{
+    const round=world.attempts[k];
+    b.setAttribute('aria-pressed',k===i);
+    b.lastElementChild.textContent=k>i?'跳到起点':k===i?'已走 '+j+' 步':round.verified_outcomes+' 步后停止';
+  });
+  get('slider').value=index;get('frame').textContent=(index+1)+' / '+frames.length;
+  get('prev').disabled=index===0;get('next').disabled=index===frames.length-1;
+  get('next').textContent=!f.direction && index<frames.length-1?'再出发':'下一步';
+}
+document.querySelectorAll('#worlds button').forEach(b=>b.onclick=()=>{
+  world=cases.find(x=>x.id===b.dataset.id);refresh();show(0);
+});
+document.querySelectorAll('#limits button').forEach(b=>b.onclick=()=>{
+  limit=Number(b.textContent);refresh();show(index);
+});
+get('slider').oninput=e=>show(Number(e.target.value));
+get('next').onclick=()=>show(index+1);
+get('prev').onclick=()=>show(index-1);
+refresh();show(starts[1]);
+</script>
+</body>
+</html>

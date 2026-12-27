@@ -484,6 +484,14 @@ end
             "test_gridworld_lookahead.jl",
         ))
     end
+
+    @testset "Chapter 226 — Reuse failed GridWorld observations across bounded retries" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter226_gridworld_retries",
+            "test_gridworld_retries.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))
