@@ -83,9 +83,9 @@ function _sampling_top_k_cutoff!(scores, scratch, k)
     # probability buffer. Limit accepted challengers on adversarial inputs.
     n = length(scores)
     budget = n ÷ min(16, k)
-    # Allow a few 4k batches on medium vocabularies too, provided the
-    # extra work stays bounded by one fifth of the vocabulary.
-    if scores isa Vector && scratch isa Vector && (budget >= 16k || n >= 80k)
+    # Allow a few 4k batches on medium vocabularies for small k. Larger
+    # prefixes cost more to reorder, so keep their original budget.
+    if scores isa Vector && scratch isa Vector && (budget >= 16k || (k <= 64 && n >= 80k))
         budget = max(budget, 16k)
         top = view(scratch, 1:k)
         # For scores rising to a peak then falling, move a k-wide window

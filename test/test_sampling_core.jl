@@ -263,7 +263,8 @@ end
     rng = Xoshiro(730)
     workspace = _SamplingWorkspace()
     for (n, k) in ((3199, 40), (3200, 40), (3201, 40), (4096, 40),
-                   (4096, 256), (18_810, 40), (18_812, 40), (18_814, 40), (32_768, 256))
+                   (4096, 256), (8192, 64), (8192, 65), (18_810, 40), (18_812, 40),
+                   (18_814, 40), (32_768, 256))
         # A late rising block hides the peak from the initial window and
         # uses up the candidate budget. At the three sizes near 18,812
         # the compacted pool has 8191, 8192 and 8193 entries respectively.
