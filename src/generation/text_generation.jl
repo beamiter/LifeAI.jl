@@ -1,10 +1,29 @@
 using MLDataDevices: cpu_device, get_device
 using Random: AbstractRNG, default_rng
 
+# Keep the three-argument call for arbitrary models. The built-in GPT output
+# layers act independently on each position, including tied token embeddings.
+_generation_forward(model, tokens, ps, st) = model(tokens, ps, st)
+function _generation_forward(model::GPTModel, tokens, ps, st::NamedTuple)
+    # The field-wise constructor can also wrap custom layers with state or
+    # dependencies across positions. Preserve their original call shape.
+    norm, head = model.final_norm, model.lm_head
+    standard_norm = norm isa RMSNormLayer ||
+        (norm isa LayerNorm && norm.dims === 1 && norm.shape == (model.d_model, 1) &&
+         norm.activation === identity)
+    standard_head = head isa TiedOutputProjection || (head isa Dense && head.activation === identity)
+    standard_norm && standard_head || return model(tokens, ps, st)
+    return _gpt_forward(model, tokens, ps, st, 1)
+end
+
 """
     generate(model, ps, st, prompt_tokens; kwargs...)
 
 Autoregressively generate token ids. The returned token vector includes the prompt.
+Each step recomputes up to `model.max_seq_len` recent tokens. With GPTModel's
+standard output layers, only the last position is normalized and projected
+to the vocabulary. Changing the projection shape can slightly change
+floating-point rounding.
 
 At positive temperature, apply `top_k`, `top_p` and `min_p` in that order.
 `min_p` retains tokens with at least this fraction of the peak probability.
@@ -43,11 +62,7 @@ function generate(
         context = generated[context_start:end]
         input_tokens = device(reshape(context, length(context), 1))
 
-        logits, st_current = model(
-            input_tokens,
-            ps,
-            st_current,
-        )
+        logits, st_current = _generation_forward(model, input_tokens, ps, st_current)
 
         last_logits = vec(host(@view(logits[:, end, 1])))
         next_id = _sample_token(last_logits, rng, sampling)

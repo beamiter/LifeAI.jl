@@ -408,14 +408,6 @@ function _prefill_logits_to_keep(value, seq_len::Int)
     return keep
 end
 
-# All blocks must populate the full cache. Only the final normalization and
-# vocabulary projection are independent of the unrequested prompt positions.
-function _prefill_projection_input(hidden, keep::Int)
-    n = size(hidden, 2)
-    (keep == 0 || keep == n) && return hidden
-    return view(hidden, :, (n - keep + 1):n, :)
-end
-
 function _gpt_with_kv_cache(
     model::GPTModel,
     tokens,
@@ -585,14 +577,16 @@ function decode_step(
 end
 
 """
-    generate_cached(model, ps, st, prompt_tokens; kwargs...)
+    generate_cached(model, ps, st, prompt_tokens; cache=:dynamic, kwargs...)
 
 Autoregressively generate token ids using prompt prefill followed by one-token
 KV-cached decoding. The return value matches `generate`:
 `(generated_tokens, updated_state)`.
 
-Unlike the sliding-window eager `generate`, this first implementation requires
-the complete processed context to fit in `model.max_seq_len`.
+The processed context must fit in `model.max_seq_len`. By default the cache
+grows with the sequence. Set `cache=:static` to preallocate exactly
+`length(prompt_tokens) + max_new_tokens - 1` positions for a positive budget.
+The last generated token never needs to enter the cache.
 
 Host sampling supports the same `temperature`, `top_k`, `top_p` and `min_p`
 options as [`generate`](@ref).
@@ -602,6 +596,7 @@ function generate_cached(
     ps,
     st::NamedTuple,
     prompt_tokens;
+    cache::Symbol=:dynamic,
     max_new_tokens::Int=100,
     temperature::Real=1.0f0,
     top_k=nothing,
@@ -612,6 +607,7 @@ function generate_cached(
 )
     max_new_tokens >= 0 ||
         throw(ArgumentError("`max_new_tokens` must be non-negative"))
+    cache in (:dynamic, :static) || throw(ArgumentError("cache must be :dynamic or :static"))
 
     generated = Int.(collect(prompt_tokens))
     isempty(generated) && throw(ArgumentError("`prompt_tokens` must not be empty"))
@@ -626,13 +622,18 @@ function generate_cached(
     ))
 
     sampling = _sampling_request(temperature, top_k, top_p, min_p)
-    cache = init_kv_cache(model; batch_size=1)
-    logits, cache, st_current = prefill(
+    initial = if cache === :static
+        init_static_kv_cache(model; capacity=length(generated) + (max_new_tokens - 1),
+                             dtype=_parameter_cache_eltype(ps), device)
+    else
+        init_kv_cache(model; batch_size=1)
+    end
+    logits, kv, st_current = prefill(
         model,
         ps,
         st,
         generated,
-        cache;
+        initial;
         device,
         logits_to_keep=1,
     )
@@ -644,12 +645,12 @@ function generate_cached(
         push!(generated, next_id)
 
         if step < max_new_tokens
-            logits, cache, st_current = decode_step(
+            logits, kv, st_current = decode_step(
                 model,
                 ps,
                 st_current,
                 next_id,
-                cache;
+                kv;
                 device,
             )
         end

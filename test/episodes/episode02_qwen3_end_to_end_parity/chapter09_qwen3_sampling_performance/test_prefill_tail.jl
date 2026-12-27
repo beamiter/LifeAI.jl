@@ -1,7 +1,7 @@
 using Test
 using Random: Xoshiro
 using Lux
-using LifeAI: GPTModel, init_kv_cache, init_static_kv_cache, prefill, decode_step
+using LifeAI: GPTModel, init_kv_cache, init_static_kv_cache, prefill, decode_step, generate_cached
 import LifeAI
 
 @testset "GPT prefill projects the requested tail and retains the full KV prefix" begin
@@ -17,6 +17,16 @@ import LifeAI
             prompt = batch_size == 1 ? [7, 1, 3, 2, 4] : [7 3; 1 5; 3 9; 2 6; 4 8]
             n = size(prompt, 1)
             tokens = reshape(prompt, n, batch_size)
+            if init === init_kv_cache
+                # Training still sees every position. Generation needs just
+                # the last one, for both tied and independent output heads.
+                train_logits, train_state = model(tokens, ps, st)
+                tail, tail_state = LifeAI._generation_forward(model, tokens, ps, st)
+                @test size(train_logits) == (model.vocab_size, n, batch_size)
+                @test size(tail) == (model.vocab_size, 1, batch_size)
+                @test tail ≈ train_logits[:, end:end, :] atol=2f-5
+                @test tail_state == train_state
+            end
             fresh() = init(model; batch_size)
             full, ref_cache, ref_state = prefill(model, ps, st, prompt, fresh())
             @test size(full) == (model.vocab_size, n, batch_size)
@@ -51,6 +61,28 @@ import LifeAI
                 @test next_state == ref_next_state
             end
         end
+
+        # A full-window request uses N prompt slots and all but the final
+        # generated token. Smaller requests must not reserve the whole window.
+        prompt = [7, 1, 3, 2, 4]
+        for budget in (1, 4)
+            slots = Int[]
+            device(x) = (ndims(x) == 4 && push!(slots, size(x, 3)); x)
+            opts = (; max_new_tokens=budget, temperature=0.8, top_k=9, top_p=0.95, min_p=0.2)
+            left, right = Xoshiro(47), Xoshiro(47)
+            expected = generate_cached(model, ps, st, prompt; opts..., rng=left)
+            actual = generate_cached(model, ps, st, prompt; opts..., rng=right, cache=:static, device)
+            @test actual == expected
+            @test rand(left, UInt64) == rand(right, UInt64)
+            @test slots == fill(length(prompt) + budget - 1, 2 * model.num_layers)
+        end
+        fail = _ -> error("unexpected cache allocation or device transfer")
+        run_cached(n; cache=:static) = generate_cached(
+            model, ps, st, prompt; cache, max_new_tokens=n, device=fail)
+        @test run_cached(0) == (prompt, st)
+        @test_throws ArgumentError run_cached(1; cache=:other)
+        @test_throws ArgumentError run_cached(5)
+        @test_throws ArgumentError run_cached(typemax(Int))
     end
 end
 

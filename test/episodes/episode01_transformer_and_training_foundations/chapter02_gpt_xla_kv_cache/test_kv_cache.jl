@@ -10,6 +10,7 @@ using LifeAI:
     StaticGPTKVCache,
     StaticLayerKVCache,
     _append_kv,
+    _generation_forward,
     _sampling_distribution,
     _sample_categorical,
     decode_step,
@@ -563,6 +564,70 @@ end
         rtol=1.0f-4,
     )
     @test length(cache) == 4
+end
+
+# A generic model need only support its original three-argument call.
+# Track every window in a non-Lux state and always project all positions.
+struct _Ch02WindowModel{M}
+    model::M
+    vocab_size::Int
+    max_seq_len::Int
+end
+
+function (wrapper::_Ch02WindowModel)(tokens, ps, st)
+    logits, state = wrapper.model(tokens, ps, st[1])
+    return logits, (state, (st[2]..., size(logits, 2)))
+end
+
+@testset "GPT tail projection preserves sliding windows and generic models" begin
+    model = GPTModel(17, 24, 3, 2; max_seq_len=6)
+    ps, st = Lux.setup(Xoshiro(84), model)
+    reference = _Ch02WindowModel(model, model.vocab_size, model.max_seq_len)
+    for temperature in (0, 0.8)
+        left, right = Xoshiro(9), Xoshiro(9)
+        opts = (; max_new_tokens=5, temperature, top_k=8, top_p=0.85)
+        prompt = [2, 4, 6, 8]
+        expected, (expected_state, lengths) = generate(reference, ps, (st, ()), prompt;
+                                                       opts..., rng=left)
+        ids, state = generate(model, ps, st, prompt; opts..., rng=right)
+        @test lengths == (4, 5, 6, 6, 6)
+        @test ids == expected
+        @test state == expected_state
+        @test rand(left, UInt64) == rand(right, UInt64)
+        @test prompt == [2, 4, 6, 8]
+    end
+
+    for n in (1, model.max_seq_len, model.max_seq_len + 2)
+        prompt = collect(1:n)
+        opts = (; max_new_tokens=1, temperature=0)
+        expected, (_, lengths) = generate(reference, ps, (st, ()), prompt; opts...)
+        @test only(lengths) == min(n, model.max_seq_len)
+        @test first(generate(model, ps, st, prompt; opts...)) == expected
+    end
+    @test_throws ArgumentError generate(model, ps, st, Int[]; max_new_tokens=1)
+    @test_throws ArgumentError generate(model, ps, st, [0, 1, 2, 3, 4, 5, 6]; max_new_tokens=1)
+
+    # A custom GPT output head may use the whole sequence to update its state.
+    function custom_head(x, ps, st)
+        logits, _ = model.lm_head(x, ps, st)
+        return logits, (; positions=size(x, 2))
+    end
+    fields = fieldnames(typeof(model))
+    function replace_layer(field, layer)
+        raw = map(name -> name == field ? layer : getfield(model, name), fields)
+        return GPTModel(raw...)
+    end
+    custom = replace_layer(:lm_head, custom_head)
+    _, state = generate(custom, ps, st, [2, 4, 6]; max_new_tokens=1, temperature=0)
+    @test state.lm_head.positions == 3
+
+    # Even a Dense or LayerNorm can have a user-supplied activation.
+    tokens = reshape([2, 4, 6], :, 1)
+    for custom in (replace_layer(:lm_head, Lux.Dense(24, 17, tanh; use_bias=false)),
+                   replace_layer(:final_norm, Lux.LayerNorm((24, 1), tanh; dims=1)),
+                   replace_layer(:final_norm, Lux.LayerNorm((24, 1); dims=2)))
+        @test _generation_forward(custom, tokens, ps, st) == custom(tokens, ps, st)
+    end
 end
 
 @testset "KV-cached greedy generation matches eager generation" begin

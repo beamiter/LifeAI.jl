@@ -578,7 +578,17 @@ end
 # step. Avoid data-dependent Julia control flow while Reactant is tracing.
 _validate_token_ids(tokens, vocab_size::Int) = nothing
 
-function (model::GPTModel)(tokens, ps, st::NamedTuple)
+# Every block sees the full sequence. Only the final normalization and
+# vocabulary projection can skip positions when generating or prefilling.
+function _prefill_projection_input(hidden, keep::Int)
+    n = size(hidden, 2)
+    (keep == 0 || keep == n) && return hidden
+    return view(hidden, :, (n - keep + 1):n, :)
+end
+
+(model::GPTModel)(tokens, ps, st::NamedTuple) = _gpt_forward(model, tokens, ps, st, 0)
+
+function _gpt_forward(model::GPTModel, tokens, ps, st::NamedTuple, logits_to_keep::Int)
     @assert ndims(tokens) == 2 "`tokens` must have shape (seq_len, batch)"
 
     seq_len, _ = size(tokens)
@@ -596,6 +606,7 @@ function (model::GPTModel)(tokens, ps, st::NamedTuple)
     x = _add_position_embedding(model, x, ps, 1)
 
     x, st_blocks = model.blocks(x, ps.blocks, st.blocks)
+    x = _prefill_projection_input(x, logits_to_keep)
     x, st_final_norm = model.final_norm(x, ps.final_norm, st.final_norm)
     logits, st_lm_head = _project_logits(model, x, ps, st.lm_head)
 
