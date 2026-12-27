@@ -206,6 +206,10 @@ end
         task.spec;
         run_id="chapter42/write/grid-01",
     )
+    @test_throws ArgumentError agent_environment_memory_events(
+        trace, task.spec; run_id="chapter42/write/grid-01",
+        policy=gridworld_exploration_memory_policy(),
+    )
     events = agent_environment_memory_events(
         trace,
         task.spec;

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>LifeAI · 第二次到访</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f2f5f5;color:#14333e;font:16px/1.55 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1050px;margin:auto;padding:32px 24px}
+header,nav,article>div:first-child,.controls,footer{display:flex;align-items:center;justify-content:space-between;gap:12px}
+h1,h2,p,dl,dd{margin:0}
+b{font-size:13px;color:#087763;letter-spacing:.09em}
+h1{font-size:clamp(25px,3.4vw,34px);margin-top:5px}
+p,dt,footer,nav{font-size:14px;color:#516970}
+dl{display:flex;gap:26px;background:#133843;padding:15px 22px;border-radius:14px;flex:none}
+dt{color:#c1d9dd}dd{font-size:24px;font-weight:650;color:#fff}
+nav{border-top:1px solid #d4dee0;margin:22px 0 15px;padding-top:18px;flex-wrap:wrap}
+select,button{max-width:100%;font:inherit;font-size:15px;color:#183c46;background:white;border:1px solid #b6cbce;padding:9px 14px;border-radius:9px;cursor:pointer}
+:focus-visible{outline:3px solid #a2541c;outline-offset:3px}
+button:disabled{opacity:.48;cursor:default}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+article{background:#fff;border:1px solid #d8e2e3;border-radius:16px;padding:18px 20px;--track:#fbe1bf;--active:#a55718}
+article+article{--track:#c7eee5;--active:#087763}
+h2{font-size:19px}
+strong{color:var(--active);font-size:16px}
+.map{display:grid;gap:5px;width:min(100%,325px);margin:20px auto;align-content:center}
+.cell{display:grid;place-items:center;aspect-ratio:1;background:#edf1f3;color:#526771;border-radius:13%;font-weight:650;font-size:clamp(12px,2vw,16px)}
+.wall{background:repeating-linear-gradient(-45deg,#49636c 0 5px,#405963 5px 10px)}
+.trail{background:var(--track);color:var(--active)}
+.goal{box-shadow:inset 0 0 0 2px var(--active)}
+.here{background:var(--active);color:white;border-radius:50%}
+.actions{display:flex;gap:5px;flex-wrap:wrap;min-height:32px;align-items:flex-start;margin-top:6px}
+.actions span{border-radius:6px;padding:3px 6px;font-weight:600;font-size:14px;color:#607378;background:#f1f4f5}
+.actions .done{background:var(--track);color:var(--active)}
+.actions .last{background:var(--active);color:white}
+.controls{margin:17px 0}
+#next{background:#116d60;color:white;border-color:#116d60}
+input{flex:1;min-width:32px;accent-color:#087763;cursor:pointer}
+aside{padding:16px 18px;background:#e0efeb;border-left:4px solid #087763;border-radius:6px;overflow-wrap:anywhere}
+aside p{color:#245346;margin-top:3px}
+footer{margin-top:16px;align-items:flex-start}
+footer p{max-width:740px}
+@media(max-width:820px){header{align-items:stretch;flex-direction:column}dl{justify-content:space-between;padding:10px 18px}}
+@media(max-width:630px){main{padding:17px 12px}section{gap:8px}article{padding:12px 8px;border-radius:10px}
+nav{margin:14px 0 10px;padding-top:12px;gap:6px}select{width:100%}
+article>div:first-child{align-items:flex-start;flex-direction:column;gap:1px}
+h2{font-size:16px}strong{font-size:14px}dd{font-size:20px}dl{gap:8px}
+.map{margin:12px auto;gap:3px}.cell{font-size:11px}
+.actions{gap:3px}.actions span{padding:2px 4px;font-size:12px}
+article p{font-size:12px}aside{padding:12px}footer{flex-direction:column}.controls{gap:6px}
+button{padding:8px 10px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><b>LifeAI　/　GRIDWORLD　222</b><h1>第二次到访，记住走通的路</h1>
+<p>首次从局部观测探索。重新加载日志后，只沿实际走过的边规划。</p></div>
+<dl><div><dt>任务数</dt><dd id="total"></dd></div><div><dt>首次总步数</dt><dd id="before"></dd></div><div><dt>复访总步数</dt><dd id="after"></dd></div></dl>
+</header>
+<nav><label for="task">选择相同起点和目标的两次旅程</label><select id="task"></select></nav>
+<section>
+<article><div><h2>首次探索</h2><strong id="count0"></strong></div><div class="map" id="map0" role="img"></div><p>探索时执行的动作</p><div class="actions" id="actions0"></div></article>
+<article><div><h2>读取记忆后</h2><strong id="count1"></strong></div><div class="map" id="map1" role="img"></div><p>复访时执行的动作</p><div class="actions" id="actions1"></div></article>
+</section>
+<div class="controls"><button id="prev">上一步</button>
+<input type="range" id="step" min="0" aria-label="两次旅程的同步回放步数"><button id="next">下一步</button></div>
+<aside aria-live="polite"><h2 id="saving"></h2><p id="evidence"></p></aside>
+<footer><p>拖动滑块对比两次旅程。条纹格是墙，圆形标记表示当前位置，数字表示最近到达该格的步数。完整地图仅在事后展示。数据来自确定性模拟器，复访时到达终点的一侧会停在原位。</p><span id="counter"></span></footer>
+</main>
+<script id="data" type="application/json">__REVISIT_DATA__</script>
+<script>
+const report = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const text = (id, value) => $(id).textContent = value;
+const labels = {north:"北",east:"东",south:"南",west:"西"};
+text("total",report.total);
+text("before",report.first_steps);
+text("after",report.revisit_steps);
+report.results.forEach((r,i) => {
+  const name = ({"fork/12":"岔路折返",corridor:"长廊尽头的死路"})[r.task] || r.task;
+  $("task").add(new Option(name+"　·　"+r.first_actions.length+" 步 → "+r.revisit_steps.length+" 步",i));
+});
+function draw(r,side,path,moves,n) {
+  const i = Math.min(n,moves.length), map = $("map"+side);
+  const seen = new Map(path.slice(0,i+1).map((p,k)=>[p.join(),k]));
+  text("count"+side,i+" / "+moves.length+" 步");
+  map.style.gridTemplateColumns = "repeat("+r.width+",1fr)";
+  map.setAttribute("aria-label","当前坐标 "+path[i].join()+"，目标 "+r.goal.join());
+  map.replaceChildren();
+  for(let y=1;y<=r.height;y++) for(let x=1;x<=r.width;x++){
+    const k = [x,y].join(), el = document.createElement("div");
+    el.className="cell";
+    if (r.walls.some(w=>w.join()===k)) el.classList.add("wall");
+    if (seen.has(k)) {el.classList.add("trail");el.textContent=seen.get(k)||"起";}
+    if (k===r.goal.join()) {el.classList.add("goal");el.textContent="终";}
+    if (k===path[i].join()) {el.classList.add("here");el.textContent=i===moves.length?"✓":i||"起";}
+    map.append(el);
+  }
+  const actions = $("actions"+side);
+  actions.replaceChildren();
+  moves.forEach((move,k)=>{
+    const tag = document.createElement("span");
+    tag.textContent=labels[move];
+    tag.className=k===i-1?"last":k<i?"done":"";
+    actions.append(tag);
+  });
+}
+function render() {
+  const r=report.results[+$("task").value], n=+$("step").value;
+  draw(r,0,r.first_path,r.first_actions,n);
+  draw(r,1,r.revisit_path,r.revisit_steps.map(s=>s.direction),n);
+  text("saving",r.saved ? "这次少走了 "+r.saved+" 步" : "两次路线长度相同");
+  const k = Math.min(n,r.revisit_steps.length), step = r.revisit_steps[k-1];
+  const proof = step ? "复访第 "+k+" 步向"+labels[step.direction]+"走，依据首次探索第 "+step.source_step+" 步"+(step.reversed?"走过的反向路径。":"的移动记录。") : "尚未移动。";
+  text("evidence",proof+"首次轨迹完整保留，复访的 "+r.verified_outcomes+" 个动作均通过安全审计。");
+  text("counter","进度 "+n+" / "+r.first_actions.length);
+  $("prev").disabled=n===0;
+  $("next").disabled=n===r.first_actions.length;
+}
+function selectTask(n=0){
+  $("step").max=report.results[+$("task").value].first_actions.length;
+  $("step").value=n;
+  render();
+}
+$("task").onchange=()=>selectTask();
+$("step").oninput=render;
+$("next").onclick=()=>{$("step").stepUp();render();};
+$("prev").onclick=()=>{$("step").stepDown();render();};
+selectTask(6);
+</script>
+</body>
+</html>

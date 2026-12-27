@@ -452,6 +452,14 @@ end
             "test_gridworld_exploration.jl",
         ))
     end
+
+    @testset "Chapter 222 — Verified exploration memory and revisits" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter222_gridworld_revisits",
+            "test_gridworld_revisits.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

@@ -13,9 +13,13 @@ function fork(; budget=12, detour=true)
                          walls, max_actions=budget)
 end
 
-function explore(spec)
-    adapter = SafeEnvironmentAdapter(GridWorldEnvironment(spec))
+explore(spec::GridWorldSpec) = explore(SafeEnvironmentAdapter(GridWorldEnvironment(spec)))
+
+function explore(adapter::SafeEnvironmentAdapter{GridWorldEnvironment})
+    spec = adapter.environment.spec
     initial = observe_agent_environment(adapter)
+    adapter.sequence == 0 && isempty(adapter.safety_events) && initial.step == 0 ||
+        throw(ArgumentError("exploration requires a fresh single-episode adapter"))
     explorer = GridWorldExplorer(initial; spec_sha256=gridworld_spec_fingerprint(spec))
     frames = NamedTuple[]
     while true

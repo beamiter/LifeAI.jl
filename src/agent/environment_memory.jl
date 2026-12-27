@@ -12,13 +12,14 @@ route after the environment has reached a clean terminal state.
 const AGENT_ENVIRONMENT_MEMORY_EVENT_VERSION = 1
 const _GRIDWORLD_SUCCESSFUL_EPISODE_EVENT = "verified_successful_episode"
 const _GRIDWORLD_SUCCESSFUL_EPISODE_POLICY = :verified_successful_episode_v1
+const _GRIDWORLD_EXPLORATION_POLICY = :verified_exploration_v1
 
 """A closed, versioned allowlist of environment facts that may enter memory."""
 struct AgentEnvironmentMemoryPolicy
     name::Symbol
 
     function AgentEnvironmentMemoryPolicy(name::Symbol)
-        name === _GRIDWORLD_SUCCESSFUL_EPISODE_POLICY || throw(ArgumentError(
+        name in (_GRIDWORLD_SUCCESSFUL_EPISODE_POLICY, _GRIDWORLD_EXPLORATION_POLICY) || throw(ArgumentError(
             "unsupported environment memory policy $(repr(name))",
         ))
         return new(name)
@@ -453,6 +454,8 @@ function _agent_environment_memory_selection(
     run_id::AbstractString,
     policy::AgentEnvironmentMemoryPolicy,
 )
+    policy.name === _GRIDWORLD_SUCCESSFUL_EPISODE_POLICY ||
+        throw(ArgumentError("model traces require the successful-episode policy"))
     run_id_value = _environment_memory_run_id(run_id)
     validated = _validate_environment_memory_trace(trace, spec)
     if trace.feedback !== :full
@@ -471,10 +474,14 @@ function _agent_environment_memory_selection(
         return (; events=AgentEnvironmentMemoryEvent[], reason="policy_requires_clean_tool_chain", validated)
     end
 
+    return _admit_gridworld_episode(spec, run_id_value, policy, validated)
+end
+
+function _admit_gridworld_episode(spec, run_id_value, policy, validated)
     payload = _gridworld_successful_episode_payload(
-        trace.task_id,
-        validated.initial.position,
-        validated.initial.goal,
+        spec.id,
+        spec.start,
+        spec.goal,
         validated.actions,
     )
     text = String(JSON3.write(payload))
@@ -486,15 +493,15 @@ function _agent_environment_memory_selection(
         "record_kind" => "environment_event",
         "event_schema_version" => string(AGENT_ENVIRONMENT_MEMORY_EVENT_VERSION),
         "policy" => String(policy.name),
-        "environment" => trace.environment,
+        "environment" => "deterministic_gridworld",
         "run_id" => run_id_value,
-        "task_id" => trace.task_id,
-        "spec_sha256" => trace.spec_sha256,
+        "task_id" => spec.id,
+        "spec_sha256" => spec.sha256,
         "event_type" => _GRIDWORLD_SUCCESSFUL_EPISODE_EVENT,
         "event_sha256" => event_sha256,
         "source_trace_sha256" => validated.source_trace_sha256,
         "transition_chain_sha256" => validated.transition_chain_sha256,
-        "final_state_sha256" => trace.final_state_sha256,
+        "final_state_sha256" => validated.final_observation.state_sha256,
     )
     event = AgentEnvironmentMemoryEvent(
         event_id,
@@ -514,10 +521,12 @@ end
 
 Validate a complete trace and mechanically derive the records admitted by an
 explicit policy. A well-formed but ineligible run returns an empty vector;
-malformed traces and unknown adapters fail closed.
+malformed traces and unknown adapters fail closed. For a completed local
+exploration, pass its single-episode safety adapter and the explicit
+[`gridworld_exploration_memory_policy`](@ref).
 """
 function agent_environment_memory_events(
-    trace::AgentEnvironmentTrace,
+    trace::Union{AgentEnvironmentTrace,SafeEnvironmentAdapter{GridWorldEnvironment}},
     spec::GridWorldSpec,
     ;
     run_id::AbstractString,
@@ -543,10 +552,12 @@ end
 Post-commit writeback with whole-batch preflight. Retrying the same `run_id` and
 trace is a no-op; an occupied ID with different canonical bytes fails before any
 new record is appended. The underlying journal remains a single-writer JSONL.
+For local exploration use the same adapter and policy as for
+[`agent_environment_memory_events`](@ref).
 """
 function append_agent_environment_events!(
     store::AgentMemoryStore,
-    trace::AgentEnvironmentTrace,
+    trace::Union{AgentEnvironmentTrace,SafeEnvironmentAdapter{GridWorldEnvironment}},
     spec::GridWorldSpec,
     ;
     run_id::AbstractString,
@@ -631,12 +642,7 @@ function validate_agent_environment_memory_record(record::AgentMemoryRecord)
         string(AGENT_ENVIRONMENT_MEMORY_EVENT_VERSION) || throw(ArgumentError(
             "unsupported environment memory event schema version",
         ))
-    policy = AgentEnvironmentMemoryPolicy(Symbol(
-        _environment_memory_required_metadata(record, "policy"),
-    ))
-    policy.name === _GRIDWORLD_SUCCESSFUL_EPISODE_POLICY || error(
-        "unreachable environment memory policy",
-    )
+    AgentEnvironmentMemoryPolicy(Symbol(_environment_memory_required_metadata(record, "policy")))
     _environment_memory_required_metadata(record, "environment") ==
         "deterministic_gridworld" || throw(ArgumentError(
             "unsupported persisted environment event adapter",
@@ -795,6 +801,23 @@ function _verified_gridworld_replay(record, spec)
     final.state_sha256 == record.metadata["final_state_sha256"] || throw(ArgumentError(
         "environment memory final state digest does not match authoritative replay",
     ))
+    policy_name = Symbol(record.metadata["policy"])
+    if policy_name === _GRIDWORLD_EXPLORATION_POLICY
+        _matches_gridworld_exploration(initial, spec.sha256, transitions) ||
+            throw(ArgumentError("recorded route disagrees with the exploration policy"))
+    end
+    evidence = _gridworld_success_evidence(spec, initial, final, transitions, policy_name)
+    evidence.transition_chain_sha256 == event.transition_chain_sha256 || throw(ArgumentError(
+        "environment memory transition-chain digest does not match authoritative replay",
+    ))
+    evidence.source_trace_sha256 == event.source_trace_sha256 ||
+        throw(ArgumentError(
+            "environment memory source-trace digest does not match authoritative replay",
+        ))
+    return (; event, transitions)
+end
+
+function _gridworld_success_evidence(spec, initial, final, transitions, policy_name)
     chain_payload = (;
         schema_version=AGENT_ENVIRONMENT_MEMORY_EVENT_VERSION,
         genesis_state_sha256=initial.state_sha256,
@@ -802,9 +825,6 @@ function _verified_gridworld_replay(record, spec)
         final_state_sha256=final.state_sha256,
     )
     chain_sha256 = _sha256_hex(String(JSON3.write(chain_payload)))
-    chain_sha256 == event.transition_chain_sha256 || throw(ArgumentError(
-        "environment memory transition-chain digest does not match authoritative replay",
-    ))
     source_payload = (;
         schema_version=AGENT_ENVIRONMENT_MEMORY_EVENT_VERSION,
         environment="deterministic_gridworld",
@@ -817,11 +837,13 @@ function _verified_gridworld_replay(record, spec)
         success=true,
         final_state_sha256=final.state_sha256,
     )
-    _sha256_hex(String(JSON3.write(source_payload))) == event.source_trace_sha256 ||
-        throw(ArgumentError(
-            "environment memory source-trace digest does not match authoritative replay",
-        ))
-    return (; event, transitions)
+    # Keep the frozen Chapter 42 source bytes identical. Bind local
+    # explorations to their own versioned policy, including on fresh load.
+    if policy_name === _GRIDWORLD_EXPLORATION_POLICY
+        source_payload = merge(source_payload, (; policy=String(policy_name)))
+    end
+    return (; transition_chain_sha256=chain_sha256,
+            source_trace_sha256=_sha256_hex(String(JSON3.write(source_payload))))
 end
 
 function _environment_memory_record(hit::AgentMemoryHit)
