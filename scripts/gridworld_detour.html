@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>同样远，往哪走？ · LifeAI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5f0;color:#152f32;font:16px/1.55 system-ui,"Noto Sans CJK SC",sans-serif}
+main{max-width:1030px;margin:auto;padding:26px}
+h1,h2,p{margin:0}h1{font-size:clamp(28px,4vw,40px);margin:6px 0;line-height:1.25}
+h2{font-size:19px}p,footer{font-size:14px;color:#485f61}
+b{font-weight:650}.brand{font:700 13px/1.4 ui-monospace,monospace;letter-spacing:2px;color:#196959}
+header,nav,.legend,.control,.paths{display:flex;align-items:center;gap:8px}
+header{justify-content:space-between}
+nav{flex-wrap:wrap;margin:16px 0}
+button{font:inherit;font-size:14px;border:1px solid #bfcec9;border-radius:9px;color:#264641;background:white;padding:8px 15px;cursor:pointer}
+button[aria-pressed=true],#next{background:#145c52;color:white;border-color:#145c52}
+button:disabled{opacity:.4;cursor:default}
+button:hover:not(:disabled){box-shadow:inset 0 0 0 2px #70b6a3}
+:focus-visible{outline:3px solid #de7736;outline-offset:3px}
+section{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+article{padding:16px 20px;border:1px solid #dce4df;border-radius:16px;background:white;--tone:#a55122;--trail:#ffecd8}
+article+article{--tone:#116754;--trail:#d6eee4}
+header span{font-size:14px;color:#556969}
+.board{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;aspect-ratio:1.6;position:relative;margin:13px 0}
+.cell{display:grid;place-items:center;border-radius:8px;background:#edf0ed;color:#778786;font-weight:650;position:relative}
+.open{background:#fbfcf9;color:#32594f;box-shadow:inset 0 0 0 1px #d2dfd9}
+.wall{background:repeating-linear-gradient(-45deg,#485b5e 0 6px,#3c5053 6px 12px)}
+.past{background:#e1e9ea;color:#577174;box-shadow:none}
+.trail{background:var(--trail);color:var(--tone);box-shadow:none}
+.here{background:var(--tone);color:white}
+.cell span{position:relative;z-index:2}
+svg{position:absolute;width:100%;height:100%;inset:0;z-index:1;pointer-events:none}
+polyline{stroke:#168a73;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:6 7;fill:none}
+strong{display:block;color:var(--tone);font-size:18px;margin-bottom:3px}
+.legend{flex-wrap:wrap;justify-content:center;font-size:13px;color:#405853;gap:5px 16px;margin:11px 0}
+.legend i{display:inline-block;border-radius:3px;background:var(--color);width:13px;height:13px;vertical-align:-2px;margin-right:5px}
+.control{gap:12px;margin:12px 0}
+input{accent-color:#145c52;flex:1;min-width:0;cursor:pointer}
+output{font-size:14px}
+aside{padding:14px 18px;background:#e5eee7;border:1px solid #d9e5dc;border-radius:13px}
+.paths{justify-content:space-between;flex-wrap:wrap;margin-bottom:4px}
+#path{font-size:13px;padding:5px 11px}
+#why{color:#38544e}
+footer{font-size:13px;margin-top:10px}
+@media(max-width:720px){
+main{padding:18px 12px}nav{gap:5px;display:grid;grid-template-columns:repeat(4,1fr)}
+button{padding:7px 8px;font-size:13px}nav button{padding:8px 2px}
+article{padding:11px 9px}h2{font-size:16px}article header{flex-direction:column;align-items:start;gap:1px}
+.board{aspect-ratio:.95;gap:3px;margin:10px 0}.cell{font-size:13px;border-radius:5px}
+article p,header span{font-size:12px}strong{font-size:15px}.legend{font-size:12px;gap:4px 9px}
+section{gap:8px}.control{gap:7px}output{font-size:12px}aside{padding:12px}footer{font-size:12px}
+}
+</style>
+</head>
+<body>
+<main>
+<div class="brand">LIFEAI　/　GRIDWORLD　227</div>
+<h1>同样远，往哪走？</h1>
+<p>两位智能体都只看得到相邻格子。每次最多走 6 步，可以从起点出发 3 次。切换隐藏的墙，看看同样的决定会带来什么结果。</p>
+<nav aria-label="地图"><button data-id="gain">避开死路</button><button data-id="cost">反而绕路</button><button data-id="retry">重试成功</button><button data-id="blocked">终点被围</button></nav>
+<section>
+<article><header><h2>按距离探索</h2><span id="pos0"></span></header>
+<div class="board" id="board0" role="img"></div><strong id="action0"></strong><p id="info0"></p></article>
+<article><header><h2>比较最短路线数</h2><span id="pos1"></span></header>
+<div class="board" id="board1" role="img"></div><strong id="action1"></strong><p id="info1"></p></article>
+</section>
+<div class="legend"><span><i style="--color:#fff;box-shadow:inset 0 0 0 1px #c9d9d4"></i>白格可走</span><span><i style="--color:#435558"></i>墙体</span><span>？ 未知</span><span>○ 旧路口</span><span>● 本次足迹</span></div>
+<div class="control"><button id="prev">上一步</button><input type="range" id="slider" min="0" aria-label="回放进度"><output for="slider" id="count"></output><button id="next">下一步</button></div>
+<aside aria-live="polite"><div class="paths"><h2 id="title"></h2><button id="path">查看路线</button></div><p id="why"></p></aside>
+<footer>右图的虚线仅为推测，点“查看路线”可逐条切换。路线可能共用同一处未知格，条数不代表成功概率。两边按决策帧同步，重置时保留已见路口，结束后停在原位。</footer>
+</main>
+<script>
+const data=__DETOUR_DATA__, el=id=>document.getElementById(id);
+const delta={north:[0,-1],east:[1,0],south:[0,1],west:[-1,0]},label={north:'北',east:'东',south:'南',west:'西'};
+let scene=data[0],index=1,paths=[],cursor=-1;
+function board(policy,k){
+  const frames=policy.frames, f=frames[Math.min(index,frames.length-1)];
+  const known=new Map([[String(scene.goal),'open']]),past=new Set();
+  for(const v of policy.views){
+    if(v.attempt>f.attempt || (v.attempt===f.attempt && v.source_step>f.step))continue;
+    const [x,y]=v.position;
+    known.set(String(v.position),'open');
+    if(v.attempt<f.attempt)past.add(String(v.position));
+    for(const [d,[dx,dy]] of Object.entries(delta))
+      known.set(String([x+dx,y+dy]),v.legal_actions.includes(d)?'open':'wall');
+  }
+  const trail=new Set(frames.filter(x=>x.attempt===f.attempt && x.step<=f.step).map(x=>String(x.position)));
+  const cells=[],alt=[];
+  for(let y=1;y<=scene.height;y++)for(let x=1;x<=scene.width;x++){
+    const key=String([x,y]),kind=known.get(key)||'unknown';
+    const cell=document.createElement('div'),span=document.createElement('span');
+    cell.dataset.kind=kind;cell.className='cell '+kind;
+    let text=kind==='unknown'?'?':'';
+    if(past.has(key)){cell.classList.add('past');text='○'}
+    if(trail.has(key)){cell.classList.add('trail');text=key===String(scene.start)?'起':'●'}
+    if(key===String(scene.goal))text='终';
+    if(key===String(f.position)){cell.classList.add('here');text=f.status==='succeeded'?'到达':'我'}
+    alt.push(key+' '+(text||(kind==='wall'?'墙':'通路')));
+    span.textContent=text;cell.append(span);cells.push(cell);
+  }
+  el('board'+k).replaceChildren(...cells);
+  el('board'+k).setAttribute('aria-label',alt.join('，'));
+  el('pos'+k).textContent='第 '+f.attempt+' 次 · 已走 '+f.step+' 步';
+  const ended=frames.length-1<=index;
+  const status=ended?policy.status:f.status;
+  const stop={succeeded:'到达终点',attempt_limit:'尝试次数用完',unreachable:'没有通路',insufficient_budget:ended?'单次预算不足':'准备重新出发'};
+  el('action'+k).textContent=f.direction?'下一步向'+label[f.direction]:stop[status];
+  el('info'+k).textContent='累计 '+f.total+' 步'+(f.direction?' · 至少还需 '+f.lower_bound+' 步':' · 本次剩 '+f.remaining_actions+' 步');
+  return {f,known,ended};
+}
+// All four examples start in the upper left, with exactly the Manhattan
+// budget. Every feasible route must use only east and south moves.
+function enumerate(view){
+  paths=[];cursor=-1;
+  const {f,known}=view;
+  if(!f.direction)return;
+  function visit(path){
+    const [x,y]=path.at(-1);
+    if(x===scene.width && y===scene.height){paths.push(path);return}
+    for(const p of [[x+1,y],[x,y+1]])
+      if(p[0]<=scene.width && p[1]<=scene.height && known.get(String(p))!=='wall')visit([...path,p]);
+  }
+  visit([f.position]);
+  // Show the policy's proposed direction before other hypothetical routes.
+  const step=delta[f.direction];
+  const chosen=p=>p[1][0]-p[0][0]===step[0] && p[1][1]-p[0][1]===step[1];
+  paths.sort((a,b)=>Number(chosen(b))-Number(chosen(a)));
+  for(const c of f.choices){
+    const d=delta[c.direction],x=f.position[0]+d[0],y=f.position[1]+d[1];
+    if(paths.filter(p=>p[1][0]===x && p[1][1]===y).length!==c.routes)throw Error('route count mismatch');
+  }
+}
+function draw(){
+  const b=el('board1');
+  b.querySelector('svg')?.remove();
+  el('path').hidden=!paths.length;
+  if(!paths.length)return;
+  if(cursor<0){el('path').textContent='查看路线 · 共 '+paths.length+' 条';return}
+  const route=paths[cursor],dir=route[1][0]>route[0][0]?'东':'南';
+  el('path').textContent='预览向'+dir+' '+(cursor+1)+' / '+paths.length+'　下一条';
+  const rect=b.getBoundingClientRect(), points=route.map(([x,y])=>{
+    const c=b.children[(y-1)*scene.width+x-1].getBoundingClientRect();
+    return [c.left+c.width/2-rect.left,c.top+c.height/2-rect.top];
+  });
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('aria-hidden','true');
+  const line=document.createElementNS(svg.namespaceURI,'polyline');
+  line.setAttribute('points',points.map(p=>p.join(',')).join(' '));
+  svg.append(line);b.append(svg);
+}
+function render(n){
+  const max=Math.max(scene.frontier.frames.length,scene.detour.frames.length)-1;
+  index=Math.max(0,Math.min(n,max));
+  const a=board(scene.frontier,0),b=board(scene.detour,1),f=b.f;
+  enumerate(b);
+  el('prev').disabled=index===0;el('next').disabled=index===max;
+  el('slider').max=max;el('slider').value=index;el('count').textContent=(index+1)+' / '+(max+1);
+  let title,why;
+  if(f.direction){
+    title=f.choices.map(c=>'向'+label[c.direction]+' '+c.routes+' 条').join('　');
+    why='假设未知格可走，绕开所有已知墙体。';
+    if(f.choices.length===1)why+='最短路线都要先向'+label[f.direction]+'走。';
+    else if(f.choices[0].routes!==f.choices[1].routes)why+='先向'+label[f.direction]+'走，保留的最短路线更多。';
+    else if(f.choices[0].unknown!==f.choices[1].unknown)why+='条数相同，优先选择未知格最少的路线。';
+    else why+='条数和最少未知格数都相同，按北、东、南、西的顺序选择。';
+  }else if(!b.ended){
+    title='右侧要重新出发';why='本次至少还需 '+f.lower_bound+' 步，剩余 '+f.remaining_actions+' 步。带着观测回到起点后再试。';
+  }else{
+    title=a.ended?'两次实验均已结束':'右侧已结束，左侧继续探索';
+    why=({succeeded:'右侧累计走了 '+f.total+' 步到达终点。',insufficient_budget:'根据已见的墙，即使回到起点，6 步也无法到达。',unreachable:'根据已见的墙，起点无法通往终点。',attempt_limit:'还有可能的通路，但尝试次数已用完。'})[scene.detour.status];
+    if(a.ended)why+='左侧累计走了 '+a.f.total+' 步。';
+  }
+  el('title').textContent=title;el('why').textContent=why;
+  document.querySelectorAll('nav button').forEach(btn=>btn.setAttribute('aria-pressed',btn.dataset.id===scene.id));
+  draw();
+}
+document.querySelectorAll('nav button').forEach(btn=>btn.onclick=()=>{scene=data.find(s=>s.id===btn.dataset.id);render(1)});
+el('prev').onclick=()=>render(index-1);el('next').onclick=()=>render(index+1);
+el('slider').oninput=ev=>render(Number(ev.target.value));
+el('path').onclick=()=>{cursor=cursor+1===paths.length?-1:cursor+1;draw()};
+window.addEventListener('resize',draw);
+render(1);
+</script>
+</body>
+</html>

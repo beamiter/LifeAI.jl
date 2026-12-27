@@ -492,6 +492,14 @@ end
             "test_gridworld_retries.jl",
         ))
     end
+
+    @testset "Chapter 227 — Optimistic shortest routes around observed walls" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter227_gridworld_detour",
+            "test_gridworld_detour.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

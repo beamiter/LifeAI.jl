@@ -1,0 +1,105 @@
+# The positive quadrant has no known upper boundary. Surround the observed
+# cells and the goal by one extra lane of unknown cells. Any route leaving
+# this rectangle can be shortened by projecting the excursion onto that
+# lane, which contains no known walls. This preserves all shortest routes.
+function _gridworld_detour_bounds(explorer)
+    xmin, ymin = explorer.goal
+    xmax, ymax = explorer.goal
+    for (x, y) in keys(explorer.passable)
+        x > 0 && y > 0 || continue
+        xmin, xmax = min(xmin, x), max(xmax, x)
+        ymin, ymax = min(ymin, y), max(ymax, y)
+    end
+    xmin, ymin = max(1, xmin - 1), max(1, ymin - 1)
+    xmax += xmax < typemax(Int)
+    ymax += ymax < typemax(Int)
+    return (; xmin, xmax, ymin, ymax)
+end
+
+# Count shortest suffixes without enumerating paths. A full BFS layer is
+# finalized before any successor uses its count or minimum unknown count.
+function _gridworld_detour_distances(explorer, bounds)
+    (; xmin, xmax, ymin, ymax) = bounds
+    queue = [explorer.goal]
+    nodes = Dict(explorer.goal => (distance=0, routes=1, unknown=0))
+    head = 1
+    while head <= length(queue)
+        cell = queue[head]
+        head += 1
+        cell == explorer.position && break
+        source = nodes[cell]
+        distance = source.distance + 1
+        for direction in GRIDWORLD_DIRECTIONS
+            next = _gridworld_target(cell, direction)
+            xmin <= next[1] <= xmax && ymin <= next[2] <= ymax || continue
+            open = get(explorer.passable, next, nothing)
+            open === false && continue
+            old = get(nodes, next, nothing)
+            unknown = source.unknown + isnothing(open)
+            if isnothing(old)
+                nodes[next] = (; distance, source.routes, unknown)
+                push!(queue, next)
+            elseif old.distance == distance
+                routes = old.routes + min(typemax(Int) - old.routes, source.routes)
+                nodes[next] = (; distance, routes, unknown=min(unknown, old.unknown))
+            end
+        end
+    end
+    return nodes
+end
+
+"""
+    plan_gridworld_detour(explorer::GridWorldExplorer)
+
+Plan one move around observed walls. Unknown cells are provisionally open.
+`lower_bound` is the shortest distance on this optimistic map. For each
+first direction on a shortest route, `choices` reports the number of such
+routes (saturated at `typemax(Int)`) and the fewest unknown cells on any
+of them. Prefer more routes, then fewer unknowns, then north, east, south,
+west. Counts are not independent alternatives or success probabilities.
+
+Only `:ready` issues an action, always through an observed open exit. Replan
+after each move. An optimistic route can disappear with new observations.
+If the rectangle around the observations and goal, including a one-cell
+margin, exceeds 65,536 cells, use the frontier policy for that decision
+(`method=:frontier`, `choices=nothing`) instead of searching the rectangle.
+"""
+plan_gridworld_detour(explorer::GridWorldExplorer) = _gridworld_detour_decision(explorer, nothing)
+
+function _gridworld_detour_decision(explorer, prior)
+    obs = explorer.observation
+    bounds = _gridworld_detour_bounds(explorer)
+    (; xmin, xmax, ymin, ymax) = bounds
+    if widen(xmax - xmin + 1) * (ymax - ymin + 1) > 65_536
+        plan = _gridworld_exploration_decision(explorer, prior)
+        return (; plan..., method=:frontier, choices=nothing)
+    end
+    choices = @NamedTuple{direction::String, routes::Int, unknown::Int}[]
+    action = nothing
+    lower_bound = obs.success ? 0 : nothing
+    status = obs.success ? :succeeded : :exhausted
+    if !obs.terminal
+        nodes = _gridworld_detour_distances(explorer, bounds)
+        here = get(nodes, explorer.position, nothing)
+        if isnothing(here)
+            status = :unreachable
+        else
+            lower_bound = here.distance
+            status = lower_bound <= explorer.remaining ? :ready : :insufficient_budget
+            for direction in GRIDWORLD_DIRECTIONS
+                next = _gridworld_target(explorer.position, direction)
+                get(explorer.passable, next, false) || continue
+                node = get(nodes, next, nothing)
+                isnothing(node) && continue
+                node.distance + 1 == lower_bound || continue
+                push!(choices, (; direction, node.routes, node.unknown))
+            end
+            if status === :ready
+                best = argmin(c -> (-c.routes, c.unknown), choices)
+                action = AgentEnvironmentAction("move", best.direction)
+            end
+        end
+    end
+    return (; status, action, lower_bound, choices, method=:detour, remaining_actions=explorer.remaining,
+            visited_cells=length(explorer.visited), explorer.position, explorer.goal, obs.state_sha256)
+end

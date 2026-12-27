@@ -12,27 +12,30 @@ function _remember_gridworld_attempt!(views, lookup, initial, transitions, spec_
 end
 
 """
-    run_gridworld_retries(spec::GridWorldSpec; max_attempts=3)
+    run_gridworld_retries(spec::GridWorldSpec; max_attempts=3, strategy=:frontier)
 
 Explore the same deterministic GridWorld from its original start at most
 `max_attempts` times, including the first try. Each attempt has a fresh
 simulator, safety adapter and full `spec.max_actions` budget. The first uses
 only its own observations. Later attempts also use nonterminal views from
-earlier attempts with the same frontier policy. Nothing is written to a
-journal and no live environment is reset.
+earlier attempts. The default `:frontier` policy follows the original local
+exploration rule. Set `strategy=:detour` to use [`plan_gridworld_detour`](@ref)
+both during exploration and at each restart. Nothing is written to a journal
+and no live environment is reset.
 
 Return the audited `attempts`, total `verified_outcomes` across all attempts,
 and deduplicated `views` with their first `attempt` and zero-based `source_step`.
 Each attempt's `prior_views` counts the prefix of `views` available at its
-start. A frame's nonempty `view_index` can refer only to that prefix.
+start. With `:frontier`, a frame's nonempty `view_index` can refer only to that prefix.
 
 After failure, `restart_plan` checks a fresh start against the accumulated
-observations. Stop if no frontier remains (`:unreachable`) or even the
+observations. Stop if no possible route remains (`:unreachable`) or even the
 optimistic route exceeds a fresh budget (`:insufficient_budget`). If another
 try is possible but the limit was reached, return `:attempt_limit` without
 claiming failure is inevitable. Success returns `:succeeded` and no restart plan.
 """
-function run_gridworld_retries(spec::GridWorldSpec; max_attempts=3)
+function run_gridworld_retries(spec::GridWorldSpec; max_attempts=3, strategy::Symbol=:frontier)
+    strategy in (:frontier, :detour) || throw(ArgumentError("strategy must be :frontier or :detour"))
     limit = _strict_host_int(max_attempts, "max_attempts")
     limit > 0 || throw(ArgumentError("max_attempts must be positive"))
     _validate_environment_memory_spec(spec)
@@ -45,7 +48,7 @@ function run_gridworld_retries(spec::GridWorldSpec; max_attempts=3)
     status = :attempt_limit
     for attempt in 1:limit
         frames = NamedTuple[]
-        guidance = (; views, lookup, frames, strategy=:frontier)
+        guidance = (; views, lookup, frames, strategy)
         run = _run_gridworld_navigation(spec, nothing, true; guidance)
         verified_outcomes = Base.checked_add(verified_outcomes, run.verified_outcomes)
         prior_views = length(views)
@@ -60,7 +63,7 @@ function run_gridworld_retries(spec::GridWorldSpec; max_attempts=3)
         # Distinguish the remaining budget *here* from the full budget
         # at the start. A failed step can rule out all further attempts.
         explorer = _gridworld_seeded_explorer(initial, spec.sha256, views)
-        restart_plan = _gridworld_exploration_decision(explorer, lookup)
+        restart_plan = _gridworld_guided_decision(explorer, lookup, strategy)
         if restart_plan.status !== :ready
             status = restart_plan.status
             break

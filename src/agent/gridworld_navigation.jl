@@ -42,6 +42,12 @@ function _gridworld_seeded_explorer(initial, spec_sha256, views)
     return explorer
 end
 
+function _gridworld_guided_decision(explorer, prior, strategy)
+    strategy === :detour && return _gridworld_detour_decision(explorer, prior)
+    strategy === :lookahead && return plan_gridworld_lookahead(explorer)
+    return _gridworld_exploration_decision(explorer, prior)
+end
+
 function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing)
     env = GridWorldEnvironment(spec)
     # One key per move, including tasks longer than the default cache limit.
@@ -62,9 +68,9 @@ function _run_gridworld_navigation(spec, plan, explore_on_miss; guidance=nothing
         prior = isnothing(guidance) ? nothing : guidance.lookup
         explorer = _gridworld_seeded_explorer(initial, spec.sha256,
             isnothing(guidance) ? () : guidance.views)
+        strategy = isnothing(guidance) ? :frontier : guidance.strategy
         while true
-            decision = !isnothing(guidance) && guidance.strategy === :lookahead ?
-                plan_gridworld_lookahead(explorer) : _gridworld_exploration_decision(explorer, prior)
+            decision = _gridworld_guided_decision(explorer, prior, strategy)
             isnothing(guidance) || push!(guidance.frames, decision)
             status = decision.status
             status === :ready || break
@@ -110,6 +116,8 @@ frontier, or is `nothing` for a current observation or absent frontier.
 Set `strategy=:lookahead` to use [`plan_gridworld_lookahead`](@ref) instead.
 Its frames report `optimistic` and `chosen` candidates, using the occupancy
 revealed by all observations, without attributing a route to one view.
+Set `strategy=:detour` to compare optimistic shortest routes around known
+walls with [`plan_gridworld_detour`](@ref).
 `visited_cells` counts only positions visited during this run. Decisions
 are optimistic and may take detours even if a complete old route exists.
 """
@@ -120,8 +128,8 @@ function run_gridworld_guided_exploration(
     source_specs::AbstractDict,
     strategy::Symbol=:frontier,
 )
-    strategy in (:frontier, :lookahead) ||
-        throw(ArgumentError("strategy must be :frontier or :lookahead"))
+    strategy in (:frontier, :lookahead, :detour) ||
+        throw(ArgumentError("strategy must be :frontier, :lookahead or :detour"))
     views = NamedTuple[]
     lookup = Dict{_GridCell,Int}()
     sources = _visit_gridworld_sources(spec, context, store, source_specs) do id, source, replay
