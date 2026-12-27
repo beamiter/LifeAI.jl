@@ -128,3 +128,29 @@ end
         @test_throws ArgumentError evaluate_continuation_curve((report, bad), targets, groups)
     end
 end
+
+@testset "Dense coverage grids agree exactly with independent single-level sweeps" begin
+    # Uneven folds change threshold order. Include tied scores, repeated token
+    # paths, a singleton and an effectively zero-probability target.
+    function report(i)
+        scores = i == 1 ? (0.0,) :
+                 i == 2 ? (floatmax(Float64), -floatmax(Float64)) :
+                 (0.0, -i / 47, -i / 47, -i / 29)
+        ids = [eachindex(scores)..., lastindex(scores)]
+        return (; ranking=:sum,
+            results=[(; token_ids=[j], logprob=scores[j]) for j in ids])
+    end
+    reports = report.(1:180)
+    targets = [i % 4 == 0 ? 1 : length(r.results) for (i, r) in enumerate(reports)]
+    grid = [1.0, nextfloat(0.5), reverse(collect(1:99) ./ 100)...]
+    for groups in (repeat([0, typemax(Int)], 90), [fill(2, 17); fill(5, 80); fill(0, 83)])
+        before = deepcopy((reports, targets, groups, grid))
+        curve = evaluate_continuation_curve(reports, targets, groups; coverages=grid)
+        @test length(curve.points) == length(grid)
+        for (target, point) in zip(grid, curve.points)
+            single = evaluate_continuation_curve(reports, targets, groups; coverages=(target,))
+            @test isequal(point, only(single.points))
+        end
+        @test (reports, targets, groups, grid) == before
+    end
+end
