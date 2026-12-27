@@ -367,3 +367,58 @@ end
     bad[1] = (; id=bad[1].id, success=true, terminal=false, actions=1, invalid_actions=0)
     @test_throws ArgumentError gridworld_task_report(task_set, bad)
 end
+
+@testset "Chapter 40 — success and action cost at observed budgets" begin
+    fixture = load_gridworld_tasks(CHAPTER40_TASKS)
+    sample = GridWorldTaskSet(fixture.tasks[1:4], fixture.source, fixture.coordinate_system, fixture.sha256)
+    a, b, c, d = sample.tasks
+    rows = [
+        (; id=a.id, success=true, terminal=true, actions=4, invalid_actions=0),
+        (; id=b.id, success=true, terminal=true, actions=6, invalid_actions=1),
+        (; id=c.id, success=false, terminal=true, actions=8, invalid_actions=4),
+        # Tool failures can occur without a move.
+        (; id=d.id, success=false, terminal=false, actions=0, invalid_actions=2),
+    ]
+    budgets = (6, 0, 4, 5, typemax(Int))
+    summary = gridworld_task_report(sample, rows)
+    @test summary.actions == 18 && summary.invalid_actions == 7 && summary.terminal == 3
+    @test summary.mean_excess_actions == 1.0
+    once = Iterators.Stateful(reverse(rows))
+    report = gridworld_task_report(sample, once; action_budgets=budgets)
+    @test isempty(once)
+    @test all(k -> report[k] === summary[k], keys(summary))
+    @test report == gridworld_task_report(sample, Any[rows...]; action_budgets=collect(budgets))
+    points = report.by_budget
+    @test [p.budget for p in points] == collect(budgets)
+    @test [p.successes for p in points] == [2, 0, 1, 1, 2]
+    @test [p.success_rate for p in points] == [0.5, 0, 0.25, 0.25, 0.5]
+    @test [p.actions for p in points] == [16, 0, 12, 14, 18]
+    @test [p.mean_actions for p in points] == [4, 0, 3, 3.5, 4.5]
+    @test [p.mean_excess_actions for p in points] == [1.0, nothing, 0.0, 0.0, 1.0]
+    @test points[end].wilson_lower === summary.wilson_lower
+    @test points[end].wilson_upper === summary.wilson_upper
+    @test all(p -> p.wilson_lower <= p.success_rate <= p.wilson_upper, points)
+    for bad in ((), Int[], 1, (-1,), (true,), (1.0,), (1, 1), (big(typemax(Int)) + 1,))
+        @test_throws ArgumentError gridworld_task_report(sample, rows; action_budgets=bad)
+    end
+    for invalid in (rows[1:3], [rows; rows[1]], [rows[1:3]; merge(rows[4], (; id="other"))])
+        @test_throws ArgumentError gridworld_task_report(sample, invalid; action_budgets=(0, 4))
+    end
+    for change in ((; actions=typemax(Int)), (; invalid_actions=typemax(Int)))
+        huge = [merge(rows[1], change); rows[2:end]]
+        @test_throws OverflowError gridworld_task_report(sample, huge)
+    end
+end
+
+@testset "Chapter 40 — action budget range bounds" begin
+    fixture = load_gridworld_tasks(CHAPTER40_TASKS)
+    for budgets in (1:typemax(Int), typemin(Int):typemax(Int))
+        err = try
+            gridworld_task_report(fixture, (); action_budgets=budgets)
+        catch error
+            error
+        end
+        @test err isa ArgumentError
+        @test occursin("action_budgets", sprint(showerror, err))
+    end
+end

@@ -136,58 +136,137 @@ function gridworld_task_result(task::GridWorldTask, trace::AgentEnvironmentTrace
     )
 end
 
-function _gridworld_result_field(row, field::Symbol)
+@inline function _gridworld_result_field(row, field::Symbol)
     hasproperty(row, field) || throw(ArgumentError(
         "GridWorld result row is missing $(repr(String(field)))",
     ))
     return getproperty(row, field)
 end
 
-"""Task success, invalid action, and path-efficiency report over frozen IDs."""
-function gridworld_task_report(task_set::GridWorldTaskSet, rows)
-    by_id = Dict{String,Any}()
-    for row in rows
-        id = String(_gridworld_result_field(row, :id))
-        haskey(by_id, id) && throw(ArgumentError(
-            "duplicate GridWorld result for $(repr(id))",
-        ))
-        by_id[id] = row
-    end
-    Set(keys(by_id)) == Set(task.id for task in task_set.tasks) || throw(ArgumentError(
-        "GridWorld results do not match the frozen task IDs",
+function _gridworld_result_counts(row)
+    id = String(_gridworld_result_field(row, :id))
+    success = _gridworld_result_field(row, :success)
+    terminal = _gridworld_result_field(row, :terminal)
+    success isa Bool && terminal isa Bool || throw(ArgumentError(
+        "GridWorld success/terminal fields must be booleans",
     ))
-    successes = 0
-    terminal = 0
-    invalid_actions = 0
-    actions = 0
-    excess = Int[]
-    for task in task_set.tasks
-        row = by_id[task.id]
-        success = _gridworld_result_field(row, :success)
-        terminal_value = _gridworld_result_field(row, :terminal)
-        success isa Bool && terminal_value isa Bool || throw(ArgumentError(
-            "GridWorld success/terminal fields must be booleans",
-        ))
-        success && !terminal_value && throw(ArgumentError(
-            "GridWorld success cannot be non-terminal",
-        ))
-        action_count = _gridworld_result_field(row, :actions)
-        invalid_count = _gridworld_result_field(row, :invalid_actions)
-        action_count isa Integer && invalid_count isa Integer || throw(ArgumentError(
-            "GridWorld action counts must be integers",
-        ))
-        action_count >= 0 && invalid_count >= 0 || throw(ArgumentError(
-            "GridWorld action counts must be non-negative",
-        ))
-        successes += success
-        terminal += terminal_value
-        actions += Int(action_count)
-        invalid_actions += Int(invalid_count)
-        success && push!(excess, Int(action_count) - task.shortest_steps)
+    success && !terminal && throw(ArgumentError(
+        "GridWorld success cannot be non-terminal",
+    ))
+    actions = _gridworld_result_field(row, :actions)
+    invalid = _gridworld_result_field(row, :invalid_actions)
+    actions isa Integer && invalid isa Integer || throw(ArgumentError(
+        "GridWorld action counts must be integers",
+    ))
+    actions >= 0 && invalid >= 0 || throw(ArgumentError(
+        "GridWorld action counts must be non-negative",
+    ))
+    # Tool failures count as invalid even if they produced no transition.
+    return id, success, terminal, Int(actions), Int(invalid)
+end
+
+function _gridworld_action_budgets(values)
+    values isa Union{AbstractVector,Tuple} ||
+        throw(ArgumentError("action_budgets must be a nonempty vector or tuple"))
+    n = try
+        Base.checked_length(values)
+    catch err
+        err isa OverflowError || rethrow()
+        throw(ArgumentError("action_budgets length exceeds the host integer range"))
     end
+    n > 0 || throw(ArgumentError("action_budgets must not be empty"))
+    n <= typemax(Int) ÷ sizeof(_GridWorldBudgetPoint) ||
+        throw(ArgumentError("action_budgets result cannot fit in a host array"))
+    budgets = Int[_strict_host_int(b, "action budget") for b in values]
+    all(>=(0), budgets) && allunique(budgets) ||
+        throw(ArgumentError("action budgets must be distinct nonnegative integers"))
+    return budgets
+end
+
+const _GridWorldBudgetPoint = @NamedTuple{
+    budget::Int, successes::Int, success_rate::Float64, wilson_lower::Float64,
+    wilson_upper::Float64, actions::Int, mean_actions::Float64,
+    mean_excess_actions::Union{Nothing,Float64},
+}
+
+function _gridworld_budget_curve(groups, budgets, total)
+    lengths = sort!(collect(keys(groups)))
+    points = Vector{_GridWorldBudgetPoint}(undef, length(budgets))
+    next = 1
+    finished = successes = spent = excess = 0
+    for i in sortperm(budgets)
+        budget = budgets[i]
+        while next <= length(lengths) && lengths[next] <= budget
+            steps = lengths[next]
+            n, wins, extra = groups[steps]
+            finished += n
+            successes += wins
+            spent += steps * n
+            excess += extra
+            next += 1
+        end
+        # Unfinished rows each spend the full budget. This clipped sum is
+        # bounded by the already checked total, even at typemax(Int).
+        actions = spent + (total - finished) * budget
+        interval = wilson_interval(successes, total)
+        points[i] = (; budget, successes, success_rate=interval.point,
+                     wilson_lower=interval.lower, wilson_upper=interval.upper,
+                     actions, mean_actions=actions / total,
+                     mean_excess_actions=iszero(successes) ? nothing : excess / successes)
+    end
+    return points
+end
+
+"""
+    gridworld_task_report(task_set, rows; action_budgets=nothing)
+
+Task success, invalid actions and path efficiency over the frozen task IDs.
+Each task requires exactly one result. Rows can be a single-pass iterator.
+
+Pass a nonempty vector or tuple of distinct nonnegative integer action budgets
+to also get `by_budget` in request order. At budget `b`, a recorded success
+counts if it took at most `b` actions. Every task contributes
+`min(actions, b)` to the action cost, including failures. The success rate
+and its Wilson interval use all tasks. Mean excess uses only those that
+succeeded within budget, or `nothing` if none did.
+
+These are truncated observations of the supplied runs. A policy rerun with a
+different budget may choose different actions. Tool failures without transitions
+do not consume actions, and their timing cannot be inferred from summary rows.
+"""
+function gridworld_task_report(task_set::GridWorldTaskSet, rows; action_budgets=nothing)
+    budgets = isnothing(action_budgets) ? nothing : _gridworld_action_budgets(action_budgets)
+    groups = isnothing(budgets) ? nothing : Dict{Int,NTuple{3,Int}}()
     total = length(task_set.tasks)
+    pending = Dict(task.id => task.shortest_steps for task in task_set.tasks)
+    length(pending) == total || throw(ArgumentError("GridWorld task ids are not unique"))
+    successes = terminal = invalid_actions = actions = excess = 0
+    for row in rows
+        # Replay also supplies heterogeneous vectors. Recover concrete fields
+        # once per row so all dictionary lookups and reductions stay typed.
+        values = _gridworld_result_counts(row)::Tuple{String,Bool,Bool,Int,Int}
+        id, success, ended, steps, invalid = values
+        shortest = pop!(pending, id, nothing)
+        if isnothing(shortest)
+            any(task -> task.id == id, task_set.tasks) && throw(ArgumentError(
+                "duplicate GridWorld result for $(repr(id))",
+            ))
+            throw(ArgumentError("GridWorld results do not match the frozen task IDs"))
+        end
+        successes += success
+        terminal += ended
+        actions = Base.checked_add(actions, steps)
+        invalid_actions = Base.checked_add(invalid_actions, invalid)
+        extra = success ? steps - shortest : 0
+        excess += extra
+        if !isnothing(groups)
+            n, wins, over = get(groups, steps, (0, 0, 0))
+            groups[steps] = (n + 1, wins + success, over + extra)
+        end
+    end
+    isempty(pending) || throw(ArgumentError("GridWorld results do not match the frozen task IDs"))
     interval = wilson_interval(successes, total)
-    return (;
+    report = (;
         total,
         successes,
         success_rate=interval.point,
@@ -197,6 +276,8 @@ function gridworld_task_report(task_set::GridWorldTaskSet, rows)
         actions,
         invalid_actions,
         mean_actions=actions / total,
-        mean_excess_actions=isempty(excess) ? nothing : sum(excess) / length(excess),
+        mean_excess_actions=iszero(successes) ? nothing : excess / successes,
     )
+    isnothing(budgets) && return report
+    return (; report..., by_budget=_gridworld_budget_curve(groups, budgets, total))
 end
