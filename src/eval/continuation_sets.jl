@@ -20,12 +20,17 @@ function _continuation_set_example(report, target, temperature, ranking)
     return d, iszero(logp) ? 0.0 : -logp
 end
 
-function _continuation_set_cutoff!(losses, c)
-    n = length(losses)
+function _continuation_set_rank(n, c)
     # Find the first k with k / (n + 1) >= c. Multiplication alone
     # can round e.g. 3 * nextfloat(2 / 3) down to exactly 2.
     rank = floor(Int, (n + 1) * c)
     rank / (n + 1) < c && (rank += 1)
+    return rank
+end
+
+function _continuation_set_cutoff!(losses, c)
+    n = length(losses)
+    rank = _continuation_set_rank(n, c)
     threshold = rank == n + 1 ? Inf : partialsort!(losses, rank)
     return rank, threshold
 end

@@ -19,6 +19,8 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 212 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter212_qwen3_continuation_curve.md)用 `evaluate_continuation_curve` 比较不同目标覆盖率下能排除多少候选。用 200 道 MMLU 题轮换校准，目标从 80% 提到 90% 后，每轮都保留正确答案的题数从 151 增至 178，其中每轮都能排除至少一项的题数从 80 降至 40。[离线脚本](scripts/mmlu_coverage_curve.jl)可导出 CSV 和可展开的中文 HTML 报告。
+
 [第 211 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter211_qwen3_continuation_splits.md)用 `evaluate_continuation_splits` 检查更换校准题后，正确答案是否仍在预测集合里。[离线脚本](scripts/compare_mmlu_splits.jl)轮换 5 组 MMLU 校准题，目标覆盖率固定为 90%。200 道题中，55 道题保留的选项数发生变化，其中 9 道题的正确答案有时被保留、有时被排除。
 
 [第 210 章](notes/episodes/episode10_qwen3_vl_efficient_generation/chapter210_qwen3_continuation_sets.md)用独立题集校准候选答案的保留门槛。[离线脚本](scripts/predict_mmlu_sets.jl)同时给出正确答案的覆盖率和每题保留的选项数。目标覆盖率设为 90% 时，160 道 MMLU 评估题中有 151 道保留了正确答案，但有 119 道保留了全部四项。用 `--jsonl` 可以逐题查看结果。

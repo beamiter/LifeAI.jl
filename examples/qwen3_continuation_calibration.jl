@@ -1,15 +1,7 @@
 # OPENBLAS_NUM_THREADS=1 julia --project=. -O0 examples/qwen3_continuation_calibration.jl MODEL_DIR
 using LifeAI
 
-function mmlu_calibration_reports(bundle)
-    path = joinpath(@__DIR__, "..", "test", "episodes", "episode07_agent_closed_loop",
-                    "chapter37_qwen3_task_quality", "fixtures", "eval_tasks.json")
-    items = load_eval_tasks(path).mmlu
-    # A fixed pair per subject for a small CPU example. Choose the split
-    # before scoring, without looking at the labels or model predictions.
-    calibration = filter(item -> endswith(item.id, "/0"), items)
-    held_out = filter(item -> endswith(item.id, "/1"), items)
-    @assert length(calibration) == length(held_out) == 8
+function mmlu_candidate_scorer(bundle)
     options = [" A", " B", " C", " D"]
     labels = prepare_hf_candidates(bundle, options)
     function score(item)
@@ -21,6 +13,19 @@ function mmlu_calibration_reports(bundle)
         # Release the prompt cache after each question. Only keep its report.
         return score_hf_continuations(bundle, prefix, labels; cache=:static)
     end
+    return score
+end
+
+function mmlu_calibration_reports(bundle)
+    path = joinpath(@__DIR__, "..", "test", "episodes", "episode07_agent_closed_loop",
+                    "chapter37_qwen3_task_quality", "fixtures", "eval_tasks.json")
+    items = load_eval_tasks(path).mmlu
+    # A fixed pair per subject for a small CPU example. Choose the split
+    # before scoring, without looking at the labels or model predictions.
+    calibration = filter(item -> endswith(item.id, "/0"), items)
+    held_out = filter(item -> endswith(item.id, "/1"), items)
+    @assert length(calibration) == length(held_out) == 8
+    score = mmlu_candidate_scorer(bundle)
     target_indices(group) = [item.answer_index + 1 for item in group]
     return (; calibration_reports=map(score, calibration), calibration_targets=target_indices(calibration),
             reports=map(score, held_out), targets=target_indices(held_out),

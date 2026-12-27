@@ -30,8 +30,6 @@ function _continuation_split_interval!(changes, start, stop, size, full, hit)
 end
 
 function _continuation_split_row!(changes, thresholds, own, group, logprobs, loss)
-    # The log-probability buffer belongs to this evaluation, not the report.
-    sort!(logprobs; rev=true)
     first_hit = searchsortedfirst(thresholds, loss)
     hits = 0
     min_size, max_size = length(logprobs), 0
@@ -89,6 +87,39 @@ function _continuation_split_summaries(fits, changes, n)
     return sort!(splits; by=s -> s.group)
 end
 
+function _continuation_split_inputs(reports, targets, groups, t)
+    n = _continuation_evaluation_length(reports, targets)
+    labels = _continuation_groups(groups, n)
+    calibration = Dict{Int,Vector{Float64}}()
+    logprobs = Vector{Vector{Float64}}(undef, n)
+    losses = Vector{Float64}(undef, n)
+    ranking = nothing
+    for i in 1:n
+        report, target = reports[begin + (i - 1)], targets[begin + (i - 1)]
+        d, loss = _continuation_set_example(report, target, t, ranking)
+        ranking = d.ranking
+        # This buffer is private. All coverage levels share its ordering.
+        logprobs[i] = sort!(d.logprobs; rev=true)
+        losses[i] = loss
+        push!(get!(Vector{Float64}, calibration, labels[i]), loss)
+    end
+    return (; n, calibration, labels, losses, logprobs, ranking)
+end
+
+function _continuation_split_sweep(inputs, fits)
+    (; n, labels, losses, logprobs) = inputs
+    sort!(fits; by=f -> (f.threshold, f.group))
+    positions = Dict(f.group => i for (i, f) in enumerate(fits))
+    thresholds = [f.threshold for f in fits]
+    changes = [_ContinuationSetChange[] for _ in eachindex(fits)]
+    results = map(1:n) do i
+        group = labels[i]
+        _continuation_split_row!(changes, thresholds, positions[group], group, logprobs[i], losses[i])
+    end
+    splits = _continuation_split_summaries(fits, changes, n)
+    return (; splits, results)
+end
+
 """
     evaluate_continuation_splits(reports, targets, groups; coverage=0.9, temperature=1)
 
@@ -115,32 +146,13 @@ as a coverage guarantee for a particular group.
 function evaluate_continuation_splits(reports, targets, groups; coverage=0.9, temperature=1)
     c = _continuation_set_coverage(coverage)
     t = _continuation_temperature(temperature)
-    n = _continuation_evaluation_length(reports, targets)
-    labels = _continuation_groups(groups, n)
-    calibration = Dict{Int,Vector{Float64}}()
-    logprobs = Vector{Vector{Float64}}(undef, n)
-    losses = Vector{Float64}(undef, n)
-    ranking = nothing
-    for i in 1:n
-        report, target = reports[begin + (i - 1)], targets[begin + (i - 1)]
-        d, loss = _continuation_set_example(report, target, t, ranking)
-        ranking = d.ranking
-        logprobs[i], losses[i] = d.logprobs, loss
-        push!(get!(Vector{Float64}, calibration, labels[i]), loss)
-    end
+    inputs = _continuation_split_inputs(reports, targets, groups, t)
+    (; n, calibration, ranking) = inputs
     fits = map(collect(keys(calibration))) do group
         values = calibration[group]
         rank, threshold = _continuation_set_cutoff!(values, c)
         (; group, calibration_count=length(values), rank, threshold)
     end
-    sort!(fits; by=f -> (f.threshold, f.group))
-    positions = Dict(f.group => i for (i, f) in enumerate(fits))
-    thresholds = [f.threshold for f in fits]
-    changes = [_ContinuationSetChange[] for _ in eachindex(fits)]
-    results = map(1:n) do i
-        group = labels[i]
-        _continuation_split_row!(changes, thresholds, positions[group], group, logprobs[i], losses[i])
-    end
-    splits = _continuation_split_summaries(fits, changes, n)
+    (; splits, results) = _continuation_split_sweep(inputs, fits)
     return (; count=n, coverage=c, temperature=t, ranking, splits, results)
 end
