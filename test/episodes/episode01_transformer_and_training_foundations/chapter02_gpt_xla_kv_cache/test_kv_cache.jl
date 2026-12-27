@@ -1307,6 +1307,54 @@ end
     end
 end
 
+@testset "Presence and frequency use the requested prompt and token window" begin
+    scores = Float32[10, 9, 8]
+    model, ps, st, calls = _ch02_scripted_model(fill(scores, 5); vocab=3, max_seq_len=8)
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        for temperature in (0, 0.7)
+            cfg = (; opts..., temperature, max_new_tokens=4, top_k=1, top_p=0.5, min_p=1)
+            predict(prompt; kwargs...) = first(run(model, ps, st, prompt; cfg..., kwargs...))
+            @test predict([1, 1]; presence_penalty=1.5) == [1, 1, 2, 1, 1, 1]
+            @test predict([1, 1]; frequency_penalty=1.5) == [1, 1, 2, 3, 2, 1]
+            @test predict([2, 2]; frequency_penalty=-1) == fill(2, 6)
+            @test predict([2]; presence_penalty=-2) == fill(2, 5)
+            @test predict([1, 1, 2]; presence_penalty=2, repetition_window=Int32(1)) ==
+                  [1, 1, 2, 1, 2, 1, 2]
+            @test predict([1, 1]; presence_penalty=1.5, penalize_prompt=false) ==
+                  [1, 1, 1, 2, 1, 1]
+            @test predict([1, 1]; repetition_penalty=2, frequency_penalty=1//4,
+                          presence_penalty=1, repetition_window=typemax(Int)) ==
+                  [1, 1, 2, 3, 1, 1]
+            rng, reference = Xoshiro(17), Xoshiro(17)
+            seen = Int[]
+            calls[] = 0
+            ids, state, details = run(model, ps, st, [1, 1]; cfg..., frequency_penalty=2,
+                penalize_prompt=false, repetition_window=2, min_new_tokens=1, stop_token_ids=1,
+                on_token=id -> push!(seen, id), return_details=true, rng)
+            @test ids == [1, 1, 2, 1] && seen == [2, 1] && calls[] == state.lm_head.step == 2
+            @test details.stop_reason === :stop_token && details.generated_tokens == 2
+            temperature > 0 && foreach(_ -> rand(reference, Float32), seen)
+            @test rand(rng, UInt64) == rand(reference, UInt64)
+        end
+        pieces = String[]
+        text, _, d = run(model, ps, st, fit_tokenizer("abc"), "aa"; opts...,
+            max_new_tokens=4, temperature=0, presence_penalty=1.5, penalize_prompt=false,
+            repetition_window=2, stop_strings="ba", on_text=s -> push!(pieces, s), return_details=true)
+        @test text == "aaa" && join(pieces) == "a"
+        @test d.stop_reason === :stop_string && d.generated_tokens == 3
+        calls[] = 0
+        fail = _ -> error("invalid history control reached device transfer")
+        for invalid in ((; presence_penalty=NaN), (; presence_penalty=2.01),
+                        (; frequency_penalty=-2.01), (; frequency_penalty=1e-100),
+                        (; repetition_window=0), (; repetition_window=true), (; penalize_prompt=1))
+            @test_throws ArgumentError run(model, ps, st, [1]; opts..., max_new_tokens=1,
+                                           invalid..., device=fail)
+        end
+        @test calls[] == 0
+    end
+end
+
 @testset "KV cache validation" begin
     rng = Xoshiro(11)
     model = GPTModel(9, 8, 2, 1; max_seq_len=3, use_rope=true)

@@ -60,7 +60,7 @@ function _generation_minimum(value, budget, stops, vocab_size)
 end
 
 # A request owns one score buffer and one history when penalties are
-# enabled. The history covers the whole sequence, not just the model window.
+# enabled. The penalty window is independent of the model context window.
 function _generation_token(logits, rng, sampling, suppressed, history, vocab_size)
     if history === nothing && isempty(suppressed)
         return _sample_token(logits, rng, sampling)
@@ -149,12 +149,20 @@ At positive temperature, apply `top_k`, `top_p` and `min_p` in that order.
 Each filter defaults to `nothing`. Set `temperature=0` for greedy decoding.
 
 Set `repetition_penalty` to a finite positive number (default `1`, disabled).
-Before greedy selection or temperature and filtering, adjust each distinct
-ID in the full prompt and generated history once, even outside the sliding
-window. Divide nonnegative logits by the penalty and multiply negative ones.
-Values above one discourage repeats and values below one encourage them.
-Active penalties use Float32 scores and must keep eligible scores finite.
-Hard suppression from `min_new_tokens` always takes precedence.
+For each distinct ID in the history, divide nonnegative logits by this
+penalty and multiply negative ones. Values above one discourage repeats,
+and values below one encourage them. For each ID appearing `count` times,
+then subtract `presence_penalty + frequency_penalty * count` once. Both
+additive penalties default to zero and accept finite values in `[-2, 2]`.
+Negative values encourage reuse. Nonzero penalties must remain finite
+and nonzero at Float32 precision.
+
+History includes the full prompt and all generated IDs by default. Set
+`penalize_prompt=false` to count only generated IDs. A positive integer
+`repetition_window=N` keeps only the most recent N IDs from that history,
+independently of the model context window. These adjustments use Float32
+scores before greedy selection, temperature and filtering. Eligible scores
+must remain finite. Hard suppression from `min_new_tokens` takes precedence.
 
 Set `stop_token_ids` to a single ID or a vector, tuple or set of one-based
 IDs. For multi-token delimiters, use e.g. `stop_token_sequences=[[2, 3], [5, 6, 7]]`.
@@ -190,6 +198,10 @@ function generate(
     top_p=nothing,
     min_p=nothing,
     repetition_penalty=1f0,
+    presence_penalty=0f0,
+    frequency_penalty=0f0,
+    repetition_window=nothing,
+    penalize_prompt=true,
     stop_token_ids=nothing,
     stop_token_sequences=nothing,
     on_token=nothing,
@@ -210,7 +222,8 @@ function generate(
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
     suppress_until = _generation_minimum(min_new_tokens, max_new_tokens, stops, model.vocab_size)
     patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
-    repetition = _hf_repetition_policy(repetition_penalty, nothing, true)
+    repetition = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
+                                       presence_penalty, frequency_penalty)
     prompt_count = length(generated)
     reason = :length
     max_new_tokens == 0 && return _generation_result(generated, st, prompt_count, reason, return_details)

@@ -589,7 +589,9 @@ grows with the sequence. Set `cache=:static` to preallocate exactly
 The last generated token never needs to enter the cache.
 
 Host sampling supports the same `temperature`, `top_k`, `top_p`, `min_p` and
-`repetition_penalty` options as [`generate`](@ref). Set `stop_token_ids` for individual IDs,
+history controls (`repetition_penalty`, `presence_penalty`, `frequency_penalty`,
+`repetition_window` and `penalize_prompt`) as [`generate`](@ref).
+Set `stop_token_ids` for individual IDs,
 `stop_token_sequences` for sequences of newly generated IDs, or return
 `:stop` from `on_token(id)`. The entire match is included in the output
 and sent to the callback, then generation ends without another decode.
@@ -612,6 +614,10 @@ function generate_cached(
     top_p=nothing,
     min_p=nothing,
     repetition_penalty=1f0,
+    presence_penalty=0f0,
+    frequency_penalty=0f0,
+    repetition_window=nothing,
+    penalize_prompt=true,
     stop_token_ids=nothing,
     stop_token_sequences=nothing,
     on_token=nothing,
@@ -630,7 +636,8 @@ function generate_cached(
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
     suppress_until = _generation_minimum(min_new_tokens, max_new_tokens, stops, model.vocab_size)
     patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
-    repetition = _hf_repetition_policy(repetition_penalty, nothing, true)
+    repetition = _hf_repetition_policy(repetition_penalty, repetition_window, penalize_prompt;
+                                       presence_penalty, frequency_penalty)
     prompt_count = length(generated)
     reason = :length
     max_new_tokens == 0 && return _generation_result(generated, st, prompt_count, reason, return_details)
