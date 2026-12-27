@@ -16,7 +16,7 @@
 - [`Episode 07 — 智能体闭环`](episodes/episode07_agent_closed_loop/README.md)：Chapter 36–39。
 - [`Episode 08 — 环境与行动闭环`](episodes/episode08_environment_action_loop/README.md)：Chapter 40、42、150（Closed）。
 - [`Episode 09 — Qwen3-VL 多模态感知`](episodes/episode09_qwen3_vl_multimodal_perception/README.md)：Chapter 43–45（Closed）。
-- [`Episode 10 — Qwen3-VL 高效生成`](episodes/episode10_qwen3_vl_efficient_generation/README.md) 收录 Chapter 46–149、151–152、157–170、190–215（Open）。
+- [`Episode 10 — Qwen3-VL 高效生成`](episodes/episode10_qwen3_vl_efficient_generation/README.md) 收录 Chapter 46–149、151–152、157–170、190–216（Open）。
 - [`Episode 11 — 具身多模态视觉-语言-行动安全闭环`](episodes/episode11_embodied_multimodal_agent/README.md) 覆盖 Chapter 153–156，已 Closed。
 - [`Episode 12 — Vision Transformers`](episodes/episode12_vision_transformers/README.md) 收录 Chapter 171（Open）。
 - [`Episode 13 — 潜变量模型`](episodes/episode13_latent_models/README.md) 收录 Chapter 172–173（Open）。

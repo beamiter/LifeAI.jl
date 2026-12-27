@@ -1,10 +1,12 @@
+abstract type _ContinuationTriageRule end
+
 """
     ContinuationTriage
 
 An audited answer policy with a separate prediction-set calibration for
 questions it declines. Construct with [`fit_continuation_triage`](@ref).
 """
-struct ContinuationTriage
+struct ContinuationTriage <: _ContinuationTriageRule
     audit::ContinuationMarginAudit
     count::Int
     calibration_count::Int
@@ -85,9 +87,11 @@ function _triage_choice(policy, scores, row)
     return (; action=:review, decision.reason, indices=Int[])
 end
 
-function _triage_row(policy, report)
+_triage_ranking(policy::ContinuationTriage) = policy.audit.fit.ranking
+
+function _triage_row(policy::ContinuationTriage, report)
     scores = _continuation_scores(report)
-    row = _continuation_margin_from_scores(scores, policy.audit.fit.ranking)
+    row = _continuation_margin_from_scores(scores, _triage_ranking(policy))
     return _triage_choice(policy, scores, row), row
 end
 
@@ -102,11 +106,15 @@ sequence. Only an audited acceptance gives `:answer` and one index. A
 `:shortlist` offers at least two and fewer than all distinct options for
 human review. Otherwise `:review` returns no indices. No scores are returned.
 
+Pass an [`audit_continuation_shortlists`](@ref) result to suppress shortlists
+on a failed audit. A suppressed shortlist returns `:review` with reason
+`:shortlist_rejected` and no indices. All other decisions are unchanged.
+
 Supply complete reports or prepared scoring prompts and a shared candidate
 list. Unlike top-two decisions, prediction sets need all candidate scores.
 A nonempty batch returns a vector of independent decisions in input order.
 """
-function apply_continuation_triage(policy::ContinuationTriage, report)
+function apply_continuation_triage(policy::_ContinuationTriageRule, report)
     decide(r) = first(_triage_row(policy, r))
     if report isa Union{AbstractVector,Tuple}
         n = _sampling_length(report, "reports")
@@ -115,15 +123,24 @@ function apply_continuation_triage(policy::ContinuationTriage, report)
     return decide(report)
 end
 
-function apply_continuation_triage(policy::ContinuationTriage,
+function apply_continuation_triage(policy::_ContinuationTriageRule,
                                    prompts::Union{HFScoringPrompt,AbstractVector,Tuple}, candidates)
-    reports = score_hf_continuations(prompts, candidates; ranking=policy.audit.fit.ranking)
+    reports = score_hf_continuations(prompts, candidates; ranking=_triage_ranking(policy))
     return apply_continuation_triage(policy, reports)
+end
+
+function _triage_result(policy, report, target)
+    choice, row = _triage_row(policy, report)
+    target_index = _continuation_margin_target(report, row, target)
+    hit = choice.action === :review ? nothing : target_index in choice.indices
+    return (; choice..., target_index, hit)
 end
 
 """
     evaluate_continuation_triage(policy, reports, targets)
 
+Pass either a [`ContinuationTriage`](@ref) or the result of
+[`audit_continuation_shortlists`](@ref). Only visible hints count as shortlists.
 Compare audited answers, unranked shortlists and full reviews on a separate
 test sample. Only automatic answers contribute to `correct`, `errors` and
 `risk`. Only displayed shortlists contribute to `shortlist_hits`,
@@ -136,17 +153,13 @@ to the [`apply_continuation_triage`](@ref) decision. An absent target
 (`nothing`) is a miss for answers and shortlists. Full reviews have no
 prediction and `hit=nothing`.
 """
-function evaluate_continuation_triage(policy::ContinuationTriage, reports, targets)
+function evaluate_continuation_triage(policy::_ContinuationTriageRule, reports, targets)
     if reports isa NamedTuple
         reports, targets = (reports,), (targets,)
     end
     n = _continuation_evaluation_length(reports, targets)
     results = map(0:(n - 1)) do i
-        report = reports[begin + i]
-        choice, row = _triage_row(policy, report)
-        target_index = _continuation_margin_target(report, row, targets[begin + i])
-        hit = choice.action === :review ? nothing : target_index in choice.indices
-        (; choice..., target_index, hit)
+        _triage_result(policy, reports[begin + i], targets[begin + i])
     end
     answered = correct = shortlisted = shortlist_hits = total_size = 0
     for r in results

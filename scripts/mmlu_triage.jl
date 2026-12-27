@@ -72,29 +72,21 @@ end
 
 include("mmlu_triage_report.jl")
 
-function main(args; io=stdout)
-    usage = "julia --project=. scripts/mmlu_triage.jl " *
-            "[MARGIN.jsonl AUDIT.jsonl SETS.jsonl TEST.jsonl] [--max-risk R] " *
-            "[--confidence C] [--coverage P] [--temperature T] [--json | --jsonl | --html]"
-    if args in (["-h"], ["--help"])
-        println(io, usage)
-        println(io, "Use four independent files with unique IDs and prompt_sha256 values, or the 40/40/40/80 demo.")
-        println(io, "Defaults are risk limit 0.25, confidence 0.95, set coverage 0.9 and temperature 1.")
-        println(io, "Use --json for totals or --jsonl for decisions without targets or scores.")
-        return println(io, "Use --html for an offline report without question IDs.")
-    end
+const TRIAGE_FLAGS = ("--max-risk", "--confidence", "--coverage", "--temperature")
+
+function parse_options(args, usage, allowed=TRIAGE_FLAGS)
     files, format, options = String[], :summary, (;)
     i = 1
     while i <= length(args)
         arg = args[i]
-        if arg in ("--max-risk", "--confidence", "--coverage", "--temperature") && i < length(args)
+        if arg in allowed && i < length(args)
             key = Symbol(replace(arg[3:end], '-' => '_'))
             haskey(options, key) && throw(ArgumentError(usage))
             i += 1
             value = tryparse(Float64, args[i])
             !isnothing(value) && isfinite(value) || throw(ArgumentError("invalid value for $arg"))
-            valid = key === :max_risk ? 0 <= value <= 1 :
-                    key === :confidence ? 0 < value < 1 :
+            valid = key in (:max_risk, :max_miss) ? 0 <= value <= 1 :
+                    key in (:confidence, :shortlist_confidence) ? 0 < value < 1 :
                     key === :coverage ? 0 < value <= 1 : value > 0
             valid || throw(ArgumentError("invalid value for $arg"))
             options = (; options..., key => value)
@@ -107,6 +99,21 @@ function main(args; io=stdout)
         end
         i += 1
     end
+    return files, format, options
+end
+
+function main(args; io=stdout)
+    usage = "julia --project=. scripts/mmlu_triage.jl " *
+            "[MARGIN.jsonl AUDIT.jsonl SETS.jsonl TEST.jsonl] [--max-risk R] " *
+            "[--confidence C] [--coverage P] [--temperature T] [--json | --jsonl | --html]"
+    if args in (["-h"], ["--help"])
+        println(io, usage)
+        println(io, "Use four independent files with unique IDs and prompt_sha256 values, or the 40/40/40/80 demo.")
+        println(io, "Defaults are risk limit 0.25, confidence 0.95, set coverage 0.9 and temperature 1.")
+        println(io, "Use --json for totals or --jsonl for decisions without targets or scores.")
+        return println(io, "Use --html for an offline report without question IDs.")
+    end
+    files, format, options = parse_options(args, usage)
     result = evaluate(files...; options...)
     format === :html && return write_html(io, result)
     format === :json && return println(io, JSON3.write(summary_fields(result)))
