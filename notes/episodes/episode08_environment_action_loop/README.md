@@ -2,7 +2,7 @@
 
 > 状态：Closed
 >
-> 本卷收录 Chapter 40、42、150。后续补充第 220–228 章。
+> 本卷收录 Chapter 40、42、150。后续补充第 220–229 章。
 
 ## 本卷主题
 
@@ -30,6 +30,7 @@ episode 经显式 policy 写入持久 journal，并用后续无反馈 episode �
 10. [Chapter 226 — 走进死路后，还记得什么？](chapter226_gridworld_retries.md)（补充实验，保留失败尝试中的观测并核算重试成本）
 11. [Chapter 227 — 同样远，往哪走？](chapter227_gridworld_detour.md)（补充实验，绕开已知墙体并比较乐观最短路线数）
 12. [Chapter 228 — 多走几步，能少猜几格？](chapter228_gridworld_tradeoff.md)（补充实验，在步数预算内权衡已知与未知路线）
+13. [Chapter 229 — 剩下几步，留给下次](chapter229_gridworld_scout.md)（补充实验，利用失败前的剩余步数探路并比较重试策略）
 
 ## 预期能力变化
 

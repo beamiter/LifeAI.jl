@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 229 章](notes/episodes/episode08_environment_action_loop/chapter229_gridworld_scout.md)让 GridWorld 在本轮已无法到达时，用剩余步数为下次尝试探路。6,000 张新图上，绕行策略开启探路后少尝试 54 次，多完成 1 张。运行 `julia --project=. scripts/compare_gridworld_scout.jl --html > scout.html` 可查看额外探路的收益和代价。重试还可单独指定 `retry_strategy`，默认延续首轮策略。
+
+[生成、记忆与评估](notes/cpu_generation_memory.md)支持复用过滤后的抽样候选、用 `AgentMemoryFilter` 保存固定筛选结果，以及一次计算多个深度的召回率和平均倒数排名。
+
 [第 228 章](notes/episodes/episode08_environment_action_loop/chapter228_gridworld_tradeoff.md)让智能体在动作预算内比较步数和未知格数。512 种有已知通道的布局中，上一章的绕行策略完成 260 种，按每个未知格加 1 分完成 500 种。另有 6,000 张无先验地图，三次内少完成 2 张。运行 `julia --project=. scripts/compare_gridworld_tradeoff.jl --html > tradeoff.html`，可切换 5 档代价查看成败两类回放。
 
 [CPU 对照](notes/cpu_generation_memory.md)记录宿主端选词、排除名单和配对检验的改进。151,936 词表的贪心选词中位耗时从 999.9 降到 108.2 微秒，未计模型前向。
