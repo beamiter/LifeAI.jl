@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 228 章](notes/episodes/episode08_environment_action_loop/chapter228_gridworld_tradeoff.md)让智能体在动作预算内比较步数和未知格数。512 种有已知通道的布局中，上一章的绕行策略完成 260 种，按每个未知格加 1 分完成 500 种。另有 6,000 张无先验地图，三次内少完成 2 张。运行 `julia --project=. scripts/compare_gridworld_tradeoff.jl --html > tradeoff.html`，可切换 5 档代价查看成败两类回放。
+
+[CPU 对照](notes/cpu_generation_memory.md)记录宿主端选词、排除名单和配对检验的改进。151,936 词表的贪心选词中位耗时从 999.9 降到 108.2 微秒，未计模型前向。
+
 [第 227 章](notes/episodes/episode08_environment_action_loop/chapter227_gridworld_detour.md)让 GridWorld 绕开已知墙体，优先保留更多条可能的最短路线。49,152 个小图对照条件中，首轮到达次数从 9,584 增至 10,252，总移动减少 12.9%。运行 `julia --project=. scripts/compare_gridworld_detour.jl --html > detour.html` 可逐条查看推测路线和绕路反例。
 
 [生成、记忆与评估](notes/cpu_generation_memory.md)新增词频和出现惩罚、历史窗口与提示词开关。用 `exclude_ids` 可让下一轮检索跳过已读记录。候选审核的预算反推减少了部分置信界计算的分配。

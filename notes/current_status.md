@@ -4,6 +4,12 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-27 路线取舍、宿主端选词与配对检验
+
+[第 228 章](episodes/episode08_environment_action_loop/chapter228_gridworld_tradeoff.md)在历史观测探索和重试入口加入可选的 `strategy=:tradeoff`。规划器列出多走几步能少经过多少未知格，按 `unknown_cost` 选择，动作预算只看步数。有完整已知通道的 512 张图上，上一章绕行策略、代价 1、代价 10 分别完成 260、500、512 张。从空白记忆开始的 6,000 张新图上，代价 1 相比上一章首次净增 8 次成功，三次内净减 2 次，仍默认使用 `:frontier`。
+
+[CPU 测试](cpu_generation_memory.md)覆盖贪心和单候选抽样、已读 ID 集合、McNemar 精确检验及单遍学科报告。大词表单候选抽样省去 607,744 字节的概率向量，排除 1,024 个 ID 的整批检索分配下降 45.2%。同时修复了窄整数计数溢出及极小双侧概率的舍入问题。
+
 ## 2026-12-27 绕开已知墙体、生成历史窗口和排除已读记录
 
 [第 227 章](episodes/episode08_environment_action_loop/chapter227_gridworld_detour.md)在重试和历史观测探索中加入可选的 `strategy=:detour`。49,152 个小图条件中，三次内到达次数从 11,317 增至 11,320，总移动从 170,322 降至 148,397。1,500 张随机 8×8 地图上，三次内新增 14 张成功、失去 1 张原本能完成的任务。默认策略保持不变。环境观测和事件回放也修复了大整数坐标的解析精度问题。
