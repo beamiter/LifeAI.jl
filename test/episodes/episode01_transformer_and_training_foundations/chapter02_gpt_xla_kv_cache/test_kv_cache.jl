@@ -1162,6 +1162,68 @@ end
     @test details == (; stop_reason=:stop_string, prompt_tokens=1, generated_tokens=1, total_tokens=2)
 end
 
+@testset "Minimum generation suppresses only explicit stop IDs before selection" begin
+    model, ps, st, calls = _ch02_scripted_model(fill(1, 6))
+    prompt = [3, 1]
+    for (run, opts) in ((generate, (;)), (generate_cached, (; cache=:dynamic)),
+                        (generate_cached, (; cache=:static)))
+        for temperature in (0, 0.7), m in (0, 2, 5)
+            # IDs 1 and 2 are forbidden, so the first legal tied maximum is 3.
+            stops = [1, 2, 1]
+            seen = Int[]
+            on_token(id) = (empty!(stops); push!(seen, id))
+            rng, reference = Xoshiro(828), Xoshiro(828)
+            calls[] = 0
+            ids, state, details = run(model, ps, st, prompt; opts..., max_new_tokens=5,
+                min_new_tokens=Int32(m), stop_token_ids=stops, temperature, top_k=1,
+                top_p=0.02, min_p=1, on_token, return_details=true, rng)
+            expected = m == 5 ? fill(3, 5) : [fill(3, m); 1]
+            @test ids == [prompt; expected] && seen == expected
+            @test state.lm_head.step == calls[] == length(expected)
+            @test details == (; stop_reason=m == 5 ? :length : :stop_token,
+                              prompt_tokens=2, generated_tokens=length(expected),
+                              total_tokens=length(expected) + 2)
+            if temperature > 0
+                for _ in expected
+                    rand(reference, Float32)
+                end
+            end
+            @test rand(reference, UInt64) == rand(rng, UInt64)
+        end
+        basic = (; opts..., max_new_tokens=4, min_new_tokens=big(3), temperature=0)
+        for stop_token_ids in (nothing, ())
+            ids, _ = run(model, ps, st, prompt; basic..., stop_token_ids)
+            @test ids == [prompt; 1; 1; 1; 1]
+        end
+        guard = (; basic..., stop_token_ids=1, return_details=true)
+        seq, _, seq_details = run(model, ps, st, prompt; guard..., stop_token_sequences=[[2, 2]])
+        @test seq == [prompt; 2; 2] && seq_details.stop_reason === :stop_sequence
+        ids, _, d = run(model, ps, st, prompt; guard..., on_token=id -> :stop)
+        @test ids == [prompt; 2] && d.stop_reason === :token_callback
+        tokenizer = fit_tokenizer("abcdefg")
+        for (stop_strings, cancel, expected, reason) in (
+            ("bb", false, "", :stop_string), (nothing, true, "b", :text_callback),
+            (nothing, false, "bbba", :stop_token))
+            pieces = String[]
+            emit(piece) = (push!(pieces, piece); cancel ? :stop : nothing)
+            text, _, d = run(model, ps, st, tokenizer, "ca"; guard..., stop_strings, on_text=emit)
+            @test text == "ca" * expected && join(pieces) == expected
+            @test d.stop_reason === reason && d.generated_tokens == (cancel ? 1 : isnothing(stop_strings) ? 4 : 2)
+        end
+        calls[] = 0
+        fail = x -> error("invalid minimum should fail before device transfer")
+        for bad in (-1, 5, true, 1.0, nothing, big(typemax(Int)) + 1)
+            @test_throws ArgumentError run(model, ps, st, prompt; basic..., min_new_tokens=bad, device=fail)
+        end
+        @test_throws ArgumentError run(model, ps, st, prompt; basic..., stop_token_ids=1:7, device=fail)
+        @test_throws ArgumentError run(model, ps, st, prompt; basic..., max_new_tokens=0, device=fail)
+        @test calls[] == 0
+    end
+    ids, _ = generate(model, ps, st, fill(1, 9); max_new_tokens=6, min_new_tokens=5,
+                      stop_token_ids=Set([1]), temperature=0)
+    @test ids == [fill(1, 9); fill(2, 5); 1]
+end
+
 @testset "KV cache validation" begin
     rng = Xoshiro(11)
     model = GPTModel(9, 8, 2, 1; max_seq_len=3, use_rope=true)

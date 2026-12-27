@@ -259,6 +259,53 @@ end
     end
 end
 
+@testset "Suppressed stop tokens have zero mass before all sampling filters" begin
+    rng, reference = Xoshiro(182), Xoshiro(182)
+    # Masked logits are still model outputs. Nonfinite scores are errors,
+    # never an excuse to fall back to a suppressed token or draw again.
+    for temperature in (0, 0.8)
+        request = _sampling_request(temperature, 1, 0.5, 1)
+        for scores in (Float32[10, -Inf, -Inf], Float32[NaN, 1, 2])
+            @test_throws ArgumentError _sample_token(scores, rng, request, nothing, (1,))
+        end
+    end
+    @test rand(rng, UInt64) == rand(reference, UInt64)
+    for T in (Float32, Float64)
+        # Center the wide-precision fallback at the allowed peak. Otherwise
+        # the distant masked maximum would round scores 2 and 3 to a tie.
+        scores = T[floatmax(Float32), 1, 2]
+        request = _sampling_request(nextfloat(0f0), 1, 0.5, 1)
+        @test _sample_token(scores, rng, request, 0f0, (1,)) == 3
+        @test _sample_token(scores, rng, request, 0f0) == 1
+    end
+    # These two distinct logits tie after scaling in Float32. A suppressed
+    # extreme must not force eligible logits into the wider precision path.
+    a = nextfloat(1.5f0, 6)
+    b = nextfloat(a)
+    for reuse in (true, false), T in (Float32, Float64)
+        request = _sampling_request(0.3f0, 1, nothing, nothing; reuse)
+        @test _sample_token(T[a, b], rng, request, 0f0) == 1
+        for c in (0f0, floatmax(Float32), -floatmax(Float32))
+            @test _sample_token(T[c, a, b], rng, request, 0f0, (1,)) == 2
+        end
+    end
+    # A finite but unrepresentable source value is still invalid, even
+    # when the token is suppressed and the rest of the vocabulary is valid.
+    request = _sampling_request(0.3f0, 1, nothing, nothing)
+    @test_throws ArgumentError _sample_token([floatmax(Float64), a, b], rng, request, 0f0, (1,))
+    # More slots than legal tokens, in both dense and sparse sampling.
+    logits = zeros(Float32, 4096)
+    logits[23] = -10
+    stops = Set(setdiff(eachindex(logits), [23]))
+    original = copy(logits)
+    for k in (1, 8, nothing), p in (0.5, 1.0)
+        r = _sampling_request(0.8, k, p, 0.2)
+        @test _sample_token(logits, rng, r, prevfloat(1.0), stops) == 23
+        @test _sample_token(logits, rng, r, 0.0) == 1
+    end
+    @test logits == original
+end
+
 @testset "request-local sampling replays draws with bounded scratch" begin
     logits = randn(Xoshiro(917), Float32, 32_768)
     rng, reference = Xoshiro(109), Xoshiro(109)

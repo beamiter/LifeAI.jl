@@ -61,7 +61,7 @@ function _sample_categorical(probabilities, uniform::Real)
 end
 
 # Return the cutoff and how many equal scores to keep in vocabulary order.
-# Scores are finite. Use numeric comparison so +0 and -0 tie.
+# Masked scores can be -Inf. Use numeric comparison so +0 and -0 tie.
 function _sampling_top_k_cutoff!(scores, scratch, k)
     k == 1 && return maximum(scores), 1
 
@@ -357,10 +357,19 @@ function _sampling_options(temperature, top_k, top_p, min_p)
     return (; temperature=resolved_temperature, top_k, top_p=resolved_top_p, min_p)
 end
 
+# Suppression is a hard constraint on a private score buffer. Validate the
+# original logits as usual, then mask before ranking or applying any cutoff.
+function _sampling_mask!(scores, suppressed)
+    for id in suppressed
+        scores[id] = -Inf
+    end
+    return scores
+end
+
 # Fuse copying, temperature scaling and validation for the usual host input.
 # Only an exceptional result needs another pass to distinguish an invalid
 # logit from a finite score that overflowed during division.
-function _sampling_scores(logits::StridedVector{Float32}, temperature, workspace)
+function _sampling_scores(logits::StridedVector{Float32}, temperature, workspace, suppressed)
     scores = workspace === nothing ? similar(logits) :
         resize!(workspace.scores, length(logits))
     valid = true
@@ -369,12 +378,12 @@ function _sampling_scores(logits::StridedVector{Float32}, temperature, workspace
         scores[i] = value
         valid &= isfinite(value)
     end
-    valid && return scores
+    valid && return _sampling_mask!(scores, suppressed)
     all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
-    return _sampling_wide_scores(logits, temperature)
+    return _sampling_overflow_scores(logits, temperature, suppressed, scores)
 end
 
-function _sampling_scores(logits, temperature, workspace)
+function _sampling_scores(logits, temperature, workspace, suppressed)
     all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
     scores = workspace === nothing ? _sampling_float32(logits) :
         _sampling_float32!(workspace.scores, logits)
@@ -382,13 +391,22 @@ function _sampling_scores(logits, temperature, workspace)
         "`logits` must remain finite at Float32 sampling precision",
     ))
     scores ./= temperature
-    return all(isfinite, scores) ? scores : _sampling_wide_scores(logits, temperature)
+    all(isfinite, scores) && return _sampling_mask!(scores, suppressed)
+    return _sampling_overflow_scores(logits, temperature, suppressed, scores)
 end
 
-function _sampling_wide_scores(logits, temperature)
+function _sampling_overflow_scores(logits, temperature, suppressed, scaled)
+    # Original logits and their Float32 conversion have already passed
+    # validation. Only overflow on an eligible ID may change the precision
+    # of the draw, since widening can break a tie after Float32 scaling.
+    if !isempty(suppressed) && all(i -> isfinite(scaled[i]) || i in suppressed, eachindex(scaled))
+        return _sampling_mask!(scaled, suppressed)
+    end
     # A tiny temperature can overflow before softmax subtracts the maximum.
     # Center in Float64 to keep all differences finite and tied maxima at zero.
     scores = Float64.(_sampling_float32(logits))
+    # A suppressed extreme must not erase differences among the allowed IDs.
+    _sampling_mask!(scores, suppressed)
     scores .-= maximum(scores)
     scores ./= Float64(temperature)
     return scores
@@ -418,10 +436,10 @@ function _sampling_distribution(
     return _sampling_distribution(logits, options, workspace)
 end
 
-function _sampling_distribution(logits, options, workspace)
+function _sampling_distribution(logits, options, workspace, suppressed=())
     _sampling_length(logits, "logits")
     (; temperature, top_k, top_p, min_p) = options
-    scores = _sampling_scores(logits, temperature, workspace)
+    scores = _sampling_scores(logits, temperature, workspace, suppressed)
     # Keep the rare Float64 fallback separate from request-local Float32 scratch.
     eltype(scores) === Float32 || (workspace = nothing)
     probabilities = workspace === nothing ? similar(scores) :
@@ -465,14 +483,16 @@ function _sample_token(
     return _sample_token(logits, rng, request, sample_uniform)
 end
 
-function _sample_token(logits, rng, request, sample_uniform=nothing)
+function _sample_token(logits, rng, request, sample_uniform=nothing, suppressed=())
     if request === nothing
         _sampling_length(logits, "logits")
         all(isfinite, logits) || throw(ArgumentError("`logits` contains non-finite values"))
-        return argmax(logits)
+        best = argmax(logits)
+        best in suppressed || return best
+        return argmax(i -> logits[i], (i for i in eachindex(logits) if i ∉ suppressed))
     end
 
-    _, probabilities = _sampling_distribution(logits, request.options, request.workspace)
+    _, probabilities = _sampling_distribution(logits, request.options, request.workspace, suppressed)
     return sample_uniform === nothing ?
         _sample_categorical(rng, probabilities) :
         _sample_categorical(probabilities, sample_uniform)

@@ -593,6 +593,8 @@ options as [`generate`](@ref). Set `stop_token_ids` for individual IDs,
 `stop_token_sequences` for sequences of newly generated IDs, or return
 `:stop` from `on_token(id)`. The entire match is included in the output
 and sent to the callback, then generation ends without another decode.
+Use `min_new_tokens=m` to suppress individual stop IDs on draws 1 through
+`m` as in [`generate`](@ref). Other stops remain active throughout.
 The full requested budget must fit even with early stopping.
 Set `return_details=true` to also return the stop reason and actual token
 counts in a third tuple element, following [`generate`](@ref).
@@ -604,6 +606,7 @@ function generate_cached(
     prompt_tokens;
     cache::Symbol=:dynamic,
     max_new_tokens::Int=100,
+    min_new_tokens=0,
     temperature::Real=1.0f0,
     top_k=nothing,
     top_p=nothing,
@@ -624,6 +627,7 @@ function generate_cached(
     _validate_generation_ids(generated, model.vocab_size)
 
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
+    suppress_until = _generation_minimum(min_new_tokens, max_new_tokens, stops, model.vocab_size)
     patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
     prompt_count = length(generated)
     reason = :length
@@ -655,7 +659,9 @@ function generate_cached(
 
     for step in 1:max_new_tokens
         last_logits = vec(host(@view(logits[:, end, 1])))
-        next_id = _sample_token(last_logits, rng, sampling)
+        next_id = step <= suppress_until ?
+            _generation_masked_token(last_logits, rng, sampling, stops, model.vocab_size) :
+            _sample_token(last_logits, rng, sampling)
         push!(generated, next_id)
         reason = _generation_stop_reason!(next_id, stops, patterns, on_token)
         reason === :length || break

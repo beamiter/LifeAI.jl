@@ -49,6 +49,23 @@ function _generation_stops(stop_token_ids, vocab_size, on_token)
     return stops
 end
 
+function _generation_minimum(value, budget, stops, vocab_size)
+    n = _strict_host_int(value, "min_new_tokens")
+    0 <= n <= budget || throw(ArgumentError("`min_new_tokens` must be in 0:max_new_tokens"))
+    (iszero(n) || isempty(stops)) && return 0
+    length(stops) < vocab_size || throw(ArgumentError(
+        "`stop_token_ids` would suppress the entire vocabulary during `min_new_tokens`",
+    ))
+    return n
+end
+
+function _generation_masked_token(logits, rng, sampling, stops, vocab_size)
+    length(logits) == vocab_size || throw(DimensionMismatch(
+        "expected one logit per vocabulary entry for stop-token suppression",
+    ))
+    return _sample_token(logits, rng, sampling, nothing, stops)
+end
+
 # One KMP cursor per delimiter. A mismatch can leave a shorter prefix
 # active even when the original tokens have slid out of the model window.
 mutable struct _GenerationStopSequence
@@ -130,6 +147,12 @@ default to `nothing` and accept empty outer collections to disable them.
 `on_token(id)` runs synchronously for every new ID, including the last.
 Return `:stop` to finish immediately after that ID. Other returns are ignored.
 
+Set `min_new_tokens=m` (default zero, at most `max_new_tokens`) to exclude
+`stop_token_ids` from the first `m` draws, before greedy selection or any
+sampling filters. These IDs first become eligible on draw `m + 1`. Only
+explicit stop IDs are suppressed. With none specified this has no effect.
+Stop sequences, literal strings and callbacks can still stop earlier.
+
 The default return is `(ids, state)`. Set `return_details=true` for
 `(ids, state, details)`, where `details` contains `stop_reason`, `prompt_tokens`,
 `generated_tokens` and `total_tokens`. Counts include the entire prompt and
@@ -143,6 +166,7 @@ function generate(
     st,
     prompt_tokens;
     max_new_tokens::Int=100,
+    min_new_tokens=0,
     temperature::Real=1.0f0,
     top_k=nothing,
     top_p=nothing,
@@ -165,6 +189,7 @@ function generate(
     ))
 
     stops = _generation_stops(stop_token_ids, model.vocab_size, on_token)
+    suppress_until = _generation_minimum(min_new_tokens, max_new_tokens, stops, model.vocab_size)
     patterns = _generation_stop_sequences(stop_token_sequences, model.vocab_size)
     prompt_count = length(generated)
     reason = :length
@@ -173,7 +198,7 @@ function generate(
     st_current = st
     host = cpu_device()
 
-    for _ in 1:max_new_tokens
+    for step in 1:max_new_tokens
         context_start = max(1, length(generated) - model.max_seq_len + 1)
         context = generated[context_start:end]
         input_tokens = device(reshape(context, length(context), 1))
@@ -181,7 +206,9 @@ function generate(
         logits, st_current = _generation_forward(model, input_tokens, ps, st_current)
 
         last_logits = vec(host(@view(logits[:, end, 1])))
-        next_id = _sample_token(last_logits, rng, sampling)
+        next_id = step <= suppress_until ?
+            _generation_masked_token(last_logits, rng, sampling, stops, model.vocab_size) :
+            _sample_token(last_logits, rng, sampling)
 
         push!(generated, next_id)
         reason = _generation_stop_reason!(next_id, stops, patterns, on_token)
