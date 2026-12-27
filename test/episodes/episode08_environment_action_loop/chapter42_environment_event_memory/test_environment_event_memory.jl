@@ -737,3 +737,99 @@ end
         @test validate_agent_memory_context(context) === context
     end
 end
+
+@testset "GridWorld memory planning only combines certified edges" begin
+    spec = GridWorldSpec(; id="routes", width=5, height=3, start=(1, 2), goal=(5, 2),
+                         max_actions=8)
+    paths = (["east", "east", "north", "east", "east", "south"],
+             ["south", "east", "east", "north", "east", "east"])
+    mktempdir() do root
+        store = load_agent_memory_store(joinpath(root, "routes.jsonl"); create=true)
+        policy = gridworld_successful_episode_memory_policy()
+        ids = map(enumerate(paths)) do (i, actions)
+            trace = _chapter42_trace((; spec, id=spec.id), actions)
+            only(append_agent_environment_events!(store, trace, spec; policy, run_id="path-$i").event_ids)
+        end
+        first_path = select_gridworld_memory_context(store, spec, "route", ids[1:1])
+        both = select_gridworld_memory_context(store, spec, "route", ids)
+        # No direct shortcut through the hidden map even though it is open.
+        @test length(gridworld_shortest_actions(spec)) == 4
+        one = plan_gridworld_memory_route(spec, first_path; store)
+        @test one.status === :ready && one.required_steps == 6
+        @test [s.direction for s in one.steps] == first(paths)
+        plan = plan_gridworld_memory_route(spec, both; store)
+        @test plan.required_steps == 4 && plan.remaining_actions == 8
+        @test [s.direction for s in plan.steps] == fill("east", 4)
+        @test [s.memory_id for s in plan.steps] == ids[[1, 1, 2, 2]]
+        @test [s.source_step for s in plan.steps] == [1, 2, 5, 6]
+        @test !any(s -> s.reversed, plan.steps)
+        @test replay_gridworld_actions(spec, [s.direction for s in plan.steps]).environment.success
+
+        # Deviating off both routes creates a reversible edge in the current episode.
+        env = GridWorldEnvironment(spec)
+        step_agent_environment!(env, AgentEnvironmentAction("move", "north"))
+        step_agent_environment!(env, AgentEnvironmentAction("move", "north")) # blocked
+        before = observe_agent_environment(env)
+        saved = copy(env.transitions)
+        p = plan_gridworld_memory_route(env, both; store)
+        @test observe_agent_environment(env) == before && env.transitions == saved
+        @test p.state_sha256 == before.state_sha256 && p.context_sha256 == both.rendered_sha256
+        @test p.required_steps == 5 && p.remaining_actions == 6
+        @test first(p.steps) == (; direction="south", memory_id=nothing, source_step=1, reversed=true)
+        @test [s.direction for s in p.steps] == ["south"; fill("east", 4)]
+        @test all(s -> !isnothing(s.memory_id), p.steps[2:end])
+        @test plan_gridworld_memory_route(env, first_path; store).status === :insufficient_budget
+        @test isempty(plan_gridworld_memory_route(env, first_path).steps)
+        adapter = SafeEnvironmentAdapter(env)
+        for (i, step) in enumerate(p.steps)
+            action = AgentEnvironmentAction("move", step.direction)
+            @test step_agent_environment!(adapter, action; idempotency_key="plan-$i").accepted
+        end
+        @test env.success && plan_gridworld_memory_route(env, both).status === :succeeded
+        @test isempty(plan_gridworld_memory_route(env, both).steps)
+        @test verify_safe_adapter_audit(safe_adapter_audit_payload(adapter)).verified_outcomes == 5
+
+        # Every hit and the full current state are validated, even on terminal grids.
+        bad = deepcopy(both)
+        last(bad.hits).metadata["transition_chain_sha256"] = repeat("0", 64)
+        @test_throws ArgumentError plan_gridworld_memory_route(env, bad)
+        bad = deepcopy(both)
+        pop!(bad.hits)
+        @test_throws ArgumentError plan_gridworld_memory_route(spec, bad)
+        env.position = spec.start
+        @test_throws ArgumentError plan_gridworld_memory_route(env, both)
+        env.position = spec.goal
+        env.transitions[2] = env.transitions[1]
+        @test_throws ArgumentError plan_gridworld_memory_route(env, both)
+        reset_agent_environment!(env)
+        for _ in 1:spec.max_actions
+            step_agent_environment!(env, AgentEnvironmentAction("move", "west"))
+        end
+        stopped = plan_gridworld_memory_route(env, both)
+        @test stopped.status === :exhausted && stopped.remaining_actions == 0
+        @test stopped.required_steps == 4 && isempty(stopped.steps)
+        other = GridWorldSpec(; id="routes", width=5, height=3, start=spec.start, goal=spec.goal,
+                               max_actions=9)
+        @test_throws ArgumentError plan_gridworld_memory_route(other, both)
+        append_agent_memory!(store, "new record")
+        @test_throws ArgumentError plan_gridworld_memory_route(spec, both; store)
+    end
+end
+
+@testset "GridWorld memory ties use direction order and cite the earliest matching hit" begin
+    spec = GridWorldSpec(; id="tie", width=3, height=2, start=(1, 2), goal=(3, 1),
+                         max_actions=4)
+    mktempdir() do root
+        store = load_agent_memory_store(joinpath(root, "ties.jsonl"); create=true)
+        policy = gridworld_successful_episode_memory_policy()
+        north = ["north", "east", "east"]
+        ids = map(enumerate((["east", "east", "north"], north, north))) do (i, actions)
+            trace = _chapter42_trace((; spec, id=spec.id), actions)
+            only(append_agent_environment_events!(store, trace, spec; policy, run_id="tie-$i").event_ids)
+        end
+        context = select_gridworld_memory_context(store, spec, "route", ids)
+        plan = plan_gridworld_memory_route(spec, context; store)
+        @test [s.direction for s in plan.steps] == north
+        @test all(s -> s.memory_id == ids[2], plan.steps)
+    end
+end

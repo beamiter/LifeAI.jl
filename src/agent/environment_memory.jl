@@ -754,6 +754,10 @@ function validate_agent_environment_memory_record(
     record::AgentMemoryRecord,
     spec::GridWorldSpec,
 )
+    return _verified_gridworld_replay(record, spec).event
+end
+
+function _verified_gridworld_replay(record, spec)
     _validate_environment_memory_spec(spec)
     event = validate_agent_environment_memory_record(record)
     record.metadata["task_id"] == spec.id || throw(ArgumentError(
@@ -774,16 +778,13 @@ function validate_agent_environment_memory_record(
     actions = String[String(action) for action in row["actions"]]
     replay = GridWorldEnvironment(spec)
     initial = observe_agent_environment(replay)
-    transitions = AgentEnvironmentTransition[]
     for (step, action) in enumerate(actions)
         replay.terminal && throw(ArgumentError(
             "environment memory route continues after terminal state at step $step",
         ))
-        push!(transitions, step_agent_environment!(
-            replay,
-            AgentEnvironmentAction("move", action),
-        ))
+        step_agent_environment!(replay, AgentEnvironmentAction("move", action))
     end
+    transitions = replay.transitions
     replay.terminal && replay.success || throw(ArgumentError(
         "environment memory route does not solve the active GridWorld spec",
     ))
@@ -820,7 +821,7 @@ function validate_agent_environment_memory_record(
         throw(ArgumentError(
             "environment memory source-trace digest does not match authoritative replay",
         ))
-    return event
+    return (; event, transitions)
 end
 
 function _environment_memory_record(hit::AgentMemoryHit)

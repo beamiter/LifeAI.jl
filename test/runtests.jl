@@ -436,6 +436,14 @@ end
             "test_adapter_action_safety.jl",
         ))
     end
+
+    @testset "Chapter 220 — Verified GridWorld memory routes" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter220_gridworld_memory_routes",
+            "test_gridworld_memory_routes.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

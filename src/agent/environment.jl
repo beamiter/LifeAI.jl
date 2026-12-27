@@ -613,23 +613,30 @@ end
 
 """Shortest deterministic action sequence, used as the environment oracle."""
 function gridworld_shortest_actions(spec::GridWorldSpec)
-    queue = NTuple{2,Int}[spec.start]
+    return _gridworld_bfs(spec, spec.start) do _, _, target
+        _gridworld_passable(spec, target)
+    end
+end
+
+# Share tie-breaking and path reconstruction. A memory policy supplies its
+# own edge predicate and must never fall back to the full map oracle.
+function _gridworld_bfs(can_move, spec, start)
+    start == spec.goal && return String[]
+    queue = NTuple{2,Int}[start]
     head = 1
     parents = Dict{NTuple{2,Int},Tuple{NTuple{2,Int},String}}()
-    visited = Set{NTuple{2,Int}}([spec.start])
     while head <= length(queue)
         position = queue[head]
         head += 1
         for direction in GRIDWORLD_DIRECTIONS
             target = _gridworld_target(position, direction)
-            _gridworld_passable(spec, target) || continue
-            target in visited && continue
-            push!(visited, target)
+            (target == start || haskey(parents, target)) && continue
+            can_move(position, direction, target) || continue
             parents[target] = (position, direction)
             if target == spec.goal
                 actions = String[]
                 cursor = target
-                while cursor != spec.start
+                while cursor != start
                     parent, action = parents[cursor]
                     push!(actions, action)
                     cursor = parent
