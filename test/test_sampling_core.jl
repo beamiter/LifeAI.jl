@@ -259,6 +259,31 @@ end
     end
 end
 
+@testset "Top-k cutoffs preserve ties across batching and selection boundaries" begin
+    rng = Xoshiro(730)
+    workspace = _SamplingWorkspace()
+    for (n, k) in ((3199, 40), (3200, 40), (3201, 40), (4096, 40),
+                   (4096, 256), (18_810, 40), (18_812, 40), (18_814, 40), (32_768, 256))
+        # A late rising block hides the peak from the initial window and
+        # uses up the candidate budget. At the three sizes near 18,812
+        # the compacted pool has 8191, 8192 and 8193 entries respectively.
+        rising = zeros(Float32, n)
+        for i in (n ÷ 2 + k + 1):(n - k)
+            rising[i] = n - (n - k - i) ÷ 3
+        end
+        ties = rand(rng, Float32[-1, -0.0, 0, -0.0], n)
+        for logits in (rising, ties, randn(rng, Float32, n))
+            original = copy(logits)
+            order = sortperm(logits; lt=(>), alg=Base.Sort.MergeSort)
+            expected = copy(logits)
+            expected[order[k+1:end]] .= -Inf
+            scores, _ = _sampling_distribution(logits; top_k=k, workspace)
+            @test isequal(scores, expected)
+            @test isequal(logits, original)
+        end
+    end
+end
+
 @testset "Suppressed stop tokens have zero mass before all sampling filters" begin
     rng, reference = Xoshiro(182), Xoshiro(182)
     # Masked logits are still model outputs. Nonfinite scores are errors,

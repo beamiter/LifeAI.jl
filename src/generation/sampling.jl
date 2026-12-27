@@ -83,8 +83,10 @@ function _sampling_top_k_cutoff!(scores, scratch, k)
     # probability buffer. Limit accepted challengers on adversarial inputs.
     n = length(scores)
     budget = n ÷ min(16, k)
-    # Only batch when the budget allows several 4k buffers of candidates.
-    if scores isa Vector && scratch isa Vector && budget >= 16k
+    # Allow a few 4k batches on medium vocabularies too, provided the
+    # extra work stays bounded by one fifth of the vocabulary.
+    if scores isa Vector && scratch isa Vector && (budget >= 16k || n >= 80k)
+        budget = max(budget, 16k)
         top = view(scratch, 1:k)
         # For scores rising to a peak then falling, move a k-wide window
         # toward the larger endpoint. Other inputs can yield any window.
@@ -135,7 +137,16 @@ function _sampling_top_k_cutoff!(scores, scratch, k)
         candidates = copyto!(scratch, scores)
     end
 
-    threshold = partialsort!(candidates, k; rev=true)
+    # Use in-place selection only on a small, compacted pool. Only the kth
+    # value is specified by PartialQuickSort(k), so count strict winners
+    # across the entire pool. Keep Base's bracketed selection when still
+    # searching the full vocabulary or when a large tail remains.
+    threshold = if length(candidates) < n && length(candidates) <= 8192
+        sort!(candidates; alg=PartialQuickSort(k), lt=(>))
+        candidates[k]
+    else
+        partialsort!(candidates, k; rev=true)
+    end
     return threshold, k - count(>(threshold), candidates)
 end
 
