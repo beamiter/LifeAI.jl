@@ -2,7 +2,7 @@
 
 > 状态：Closed
 >
-> 本卷收录 Chapter 40、42、150。后续补充第 220–231 章。
+> 本卷收录 Chapter 40、42、150。后续补充第 220–232 章。
 
 ## 本卷主题
 
@@ -33,6 +33,7 @@ episode 经显式 policy 写入持久 journal，并用后续无反馈 episode �
 13. [Chapter 229 — 剩下几步，留给下次](chapter229_gridworld_scout.md)（补充实验，利用失败前的剩余步数探路并比较重试策略）
 14. [Chapter 230 — 知道边界后，路径怎么变](chapter230_gridworld_bounds.md)（补充实验，公开地图尺寸后比较重试开销和失败案例）
 15. [Chapter 231 — 看不见边界，先走哪边？](chapter231_gridworld_interior.md)（补充实验，比较已确认范围内的路线和可能越界的捷径）
+16. [Chapter 232 — 最短路上的必经格](chapter232_gridworld_route_profile.md)（补充实验，逐层查看候选格并核对新墙对距离的影响）
 
 ## 预期能力变化
 
