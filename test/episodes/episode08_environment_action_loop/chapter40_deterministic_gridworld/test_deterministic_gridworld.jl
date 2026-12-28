@@ -460,3 +460,48 @@ end
         @test_throws ArgumentError paired_comparison(sample, baseline, variant; action_budgets=budgets)
     end
 end
+
+@testset "Chapter 40 — paired action costs separate early stops from joint successes" begin
+    fixture = load_gridworld_tasks(CHAPTER40_TASKS)
+    sample = GridWorldTaskSet(fixture.tasks[1:4], fixture.source, fixture.coordinate_system, fixture.sha256)
+    a, b, c, d = sample.tasks
+    row(task, steps, success=true) = (; id=task.id, success, terminal=success || steps == 8,
+                                       actions=steps, invalid_actions=0)
+    baseline = [row(a, 4), row(b, 8), row(c, 6), row(d, 8, false)]
+    variant = [row(a, 6), row(b, 4), row(c, 6), row(d, 0, false)]
+    summary = paired_comparison(sample, baseline, variant; include_costs=true)
+    plain = paired_comparison(sample, baseline, variant)
+    @test !hasproperty(plain, :baseline_actions)
+    @test summary === (; plain..., baseline_success_rate=0.75, variant_success_rate=0.75,
+                       baseline_actions=26, variant_actions=16, action_difference=-10,
+                       mean_action_difference=-2.5, both_fewer_actions=1, both_same_actions=1,
+                       both_more_actions=1, both_action_difference=-2)
+    budgets = (5, 4, 7, 8, 6, 0, typemax(Int))
+    first_run = Iterators.Stateful(reverse(baseline))
+    second_run = Iterators.Stateful(Any[variant...])
+    report = paired_comparison(sample, first_run, second_run; action_budgets=budgets, include_costs=true)
+    @test isempty(first_run) && isempty(second_run)
+    @test all(k -> report[k] === summary[k], keys(summary))
+    points = report.by_budget
+    @test [p.budget for p in points] == collect(budgets)
+    @test [p.baseline_actions for p in points] == [19, 16, 24, 26, 22, 0, 26]
+    @test [p.variant_actions for p in points] == [14, 12, 16, 16, 16, 0, 16]
+    @test [p.both_action_difference for p in points] == [0, 0, 2, -2, 2, 0, -2]
+    @test points[3].both_more_actions == points[3].both_same_actions == 1
+    @test points[3].both_fewer_actions == points[1].both == 0
+    @test points[3].action_difference == -8 && points[3].both_action_difference == 2
+    @test points[end] === (; budget=typemax(Int), summary...)
+    swapped = paired_comparison(sample, variant, baseline; include_costs=true)
+    @test swapped.action_difference == 10 && swapped.both_action_difference == 2
+    failures = [row(t, 0, false) for t in sample.tasks]
+    huge = [row(a, typemax(Int), false); failures[2:end]]
+    limit = paired_comparison(sample, huge, failures; include_costs=true, action_budgets=budgets)
+    @test all(p -> p.action_difference == -p.budget && p.neither == 4, limit.by_budget)
+    huge[2] = row(b, 1, false)
+    @test paired_comparison(sample, huge, huge).neither == 4
+    @test_throws OverflowError paired_comparison(sample, huge, failures; include_costs=true)
+    @test_throws OverflowError paired_comparison(sample, failures, huge; include_costs=true, action_budgets=(1,))
+    @test_throws ArgumentError paired_comparison(sample, baseline, variant;
+        include_costs=true, action_budgets=1:typemax(Int))
+    @test_throws ArgumentError paired_comparison(sample, baseline, [variant[1:3]; variant[1]]; include_costs=true)
+end

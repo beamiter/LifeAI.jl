@@ -287,34 +287,69 @@ function _gridworld_pair_summary(total, baseline, variant, both)
     return _paired_summary(total, both, total - both - lost - gained, lost, gained)
 end
 
-function _gridworld_pair_curve(groups, budgets, summary)
-    lengths = sort!(collect(keys(groups)))
+function _gridworld_pair_costs(summary, baseline_actions, variant_actions, fewer, more, both_delta)
+    action_difference = variant_actions - baseline_actions
+    return (; summary...,
+            baseline_success_rate=summary.baseline_correct / summary.paired,
+            variant_success_rate=summary.variant_correct / summary.paired,
+            baseline_actions, variant_actions, action_difference,
+            mean_action_difference=action_difference / summary.paired,
+            both_fewer_actions=fewer, both_same_actions=summary.both - fewer - more,
+            both_more_actions=more, both_action_difference=both_delta)
+end
+
+function _gridworld_pair_curve(groups, budgets, summary, costs)
+    # With costs, every recorded length is a breakpoint, even for failures.
+    lengths = sort!(collect(keys(isnothing(costs) ? groups : costs)))
     points = Vector{typeof((; budget=0, summary...))}(undef, length(budgets))
     next = 1
     baseline = variant = both = 0
+    base_left = variant_left = summary.paired
+    base_spent = variant_spent = fewer = more = both_delta = 0
     current = _gridworld_pair_summary(summary.paired, 0, 0, 0)
     for i in sortperm(budgets)
         budget = budgets[i]
-        start = next
         while next <= length(lengths) && lengths[next] <= budget
-            a, b, shared = groups[lengths[next]]
+            steps = lengths[next]
+            a, b, shared = get(groups, steps, (0, 0, 0))
             baseline += a
             variant += b
             both += shared
+            if !isnothing(costs)
+                left, right, shorter, longer, delta = costs[steps]
+                base_left -= left
+                variant_left -= right
+                base_spent += steps * left
+                variant_spent += steps * right
+                fewer += shorter
+                more += longer
+                both_delta += delta
+            end
             next += 1
         end
-        # Reuse the exact test when consecutive budgets have the same outcomes.
-        if next != start
-            current = next > length(lengths) ? summary :
-                _gridworld_pair_summary(summary.paired, baseline, variant, both)
+        if next > length(lengths)
+            points[i] = (; budget, summary...)
+            continue
         end
-        points[i] = (; budget, current...)
+        # A cost change alone never requires another exact test.
+        if baseline != current.baseline_correct || variant != current.variant_correct
+            current = _gridworld_pair_summary(summary.paired, baseline, variant, both)
+        end
+        if isnothing(costs)
+            points[i] = (; budget, current...)
+        else
+            # Each clipped sum is bounded by its checked full-run total.
+            report = _gridworld_pair_costs(current, base_spent + budget * base_left,
+                variant_spent + budget * variant_left, fewer, more, both_delta)
+            points[i] = (; budget, report...)
+        end
     end
     return points
 end
 
 """
-    paired_comparison(task_set::GridWorldTaskSet, baseline, variant; action_budgets=nothing)
+    paired_comparison(task_set::GridWorldTaskSet, baseline, variant; action_budgets=nothing,
+                      include_costs=false)
 
 Compare GridWorld result rows from two runs of the frozen tasks. Both iterators
 must contain each task ID exactly once, in any order. Rows have the same fields
@@ -325,15 +360,40 @@ is (gains - regressions) / paired. Pass distinct nonnegative integer budgets to
 also get `by_budget` in request order. A success then counts only if its recorded
 actions fit the budget. These are truncated observations, not reruns of the
 policy. Each exact two-sided McNemar p-value is unadjusted for multiple testing.
+
+Set `include_costs=true` to add both success rates and action totals to the full
+report and each budget. Failures count too, with each row charged at most the
+budget. `action_difference` is variant minus baseline, and `mean_action_difference`
+divides it by the number of paired tasks. Negative values mean fewer actions.
+The two full-run action totals must each fit in an `Int`.
+
+An early failure can reduce total cost. For tasks that both runs solved within
+the budget, `both_fewer_actions`, `both_same_actions` and `both_more_actions` count
+how often the variant used fewer, equal or more actions. `both_action_difference`
+is the total difference on this subset, zero if it is empty.
 """
-function paired_comparison(task_set::GridWorldTaskSet, baseline, variant; action_budgets=nothing)
+function paired_comparison(task_set::GridWorldTaskSet, baseline, variant;
+                           action_budgets=nothing, include_costs::Bool=false)
+    # Specialize the reduction on its return fields, keeping the success-only
+    # path free of action sums and cost buckets.
+    costs = include_costs ? Val(true) : Val(false)
+    return _gridworld_pair_report(task_set, baseline, variant, action_budgets, costs)
+end
+
+function _gridworld_pair_report(task_set, baseline, variant, action_budgets,
+                                ::Val{include_costs}) where {include_costs}
     total = length(task_set.tasks)
     total > 0 || throw(ArgumentError("no paired GridWorld tasks"))
     budgets = if !isnothing(action_budgets)
-        point_type = typeof((; budget=0, _gridworld_pair_summary(total, 0, 0, 0)...))
-        _gridworld_action_budgets(action_budgets, point_type)
+        initial = _gridworld_pair_summary(total, 0, 0, 0)
+        sample = include_costs ? _gridworld_pair_costs(initial, 0, 0, 0, 0, 0) : initial
+        _gridworld_action_budgets(action_budgets, typeof((; budget=0, sample...)))
     end
     groups = isnothing(budgets) ? nothing : Dict{Int,NTuple{3,Int}}()
+    # Cost events count completed rows on each side, then changes on joint
+    # successes (fewer, more, signed action difference).
+    costs = include_costs && !isnothing(budgets) ? Dict{Int,NTuple{5,Int}}() : nothing
+    base_spent = variant_spent = fewer = more = both_delta = 0
     # Missing means unobserved, nothing a failure, and an Int a success length.
     pending = Dict{String,Union{Missing,Nothing,Int}}(task.id => missing for task in task_set.tasks)
     length(pending) == total || throw(ArgumentError("GridWorld task ids are not unique"))
@@ -343,6 +403,12 @@ function paired_comparison(task_set::GridWorldTaskSet, baseline, variant; action
             "unknown or duplicate GridWorld baseline id $(repr(id))",
         ))
         pending[id] = success ? steps : nothing
+        if include_costs
+            base_spent = Base.checked_add(base_spent, steps)
+            if !isnothing(costs)
+                costs[steps] = get(costs, steps, (0, 0, 0, 0, 0)) .+ (1, 0, 0, 0, 0)
+            end
+        end
     end
     base_wins = variant_wins = both = 0
     for row in variant
@@ -354,6 +420,23 @@ function paired_comparison(task_set::GridWorldTaskSet, baseline, variant; action
         base_wins += !isnothing(prior)
         variant_wins += success
         both += !isnothing(prior) && success
+        if include_costs
+            variant_spent = Base.checked_add(variant_spent, steps)
+            if !isnothing(costs)
+                costs[steps] = get(costs, steps, (0, 0, 0, 0, 0)) .+ (0, 1, 0, 0, 0)
+            end
+            if !isnothing(prior) && success
+                delta = steps - prior
+                fewer += delta < 0
+                more += delta > 0
+                both_delta += delta
+                if !isnothing(costs)
+                    at = max(prior, steps)
+                    change = (0, 0, delta < 0, delta > 0, delta)
+                    costs[at] = get(costs, at, (0, 0, 0, 0, 0)) .+ change
+                end
+            end
+        end
         if !isnothing(groups)
             # A pair becomes a joint success at the later of the two lengths.
             if !isnothing(prior)
@@ -370,6 +453,8 @@ function paired_comparison(task_set::GridWorldTaskSet, baseline, variant; action
     end
     isempty(pending) || throw(ArgumentError("GridWorld results do not match the frozen task IDs"))
     summary = _gridworld_pair_summary(total, base_wins, variant_wins, both)
-    isnothing(budgets) && return summary
-    return (; summary..., by_budget=_gridworld_pair_curve(groups, budgets, summary))
+    report = include_costs ?
+        _gridworld_pair_costs(summary, base_spent, variant_spent, fewer, more, both_delta) : summary
+    isnothing(budgets) && return report
+    return (; report..., by_budget=_gridworld_pair_curve(groups, budgets, report, costs))
 end
