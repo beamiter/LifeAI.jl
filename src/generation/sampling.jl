@@ -74,6 +74,67 @@ function _sampling_draw(probabilities, uniform, ids, total)
     return last_positive
 end
 
+# The high 12 bits of each Float32 include the sign and exponent. Within
+# each sign, their unsigned order follows magnitude. Use the probability
+# buffer first for counts, then for the original scores in one bucket.
+@inline _sampling_bucket(x::Float32) = Int(reinterpret(UInt32, x) >> 20) + 1
+
+# A histogram adds work without narrowing the search if all scores
+# share the leading bits. Probe eight evenly spaced scores first.
+@inline function _sampling_buckets_vary(scores)
+    bucket = _sampling_bucket(first(scores))
+    @inbounds for i in 1:7
+        j = 1 + i * (length(scores) - 1) ÷ 7
+        _sampling_bucket(scores[j]) == bucket || return true
+    end
+    return false
+end
+
+function _sampling_bucket_cutoff!(scores::Vector{Float32}, scratch::Vector{Float32}, k::Int)
+    @assert length(scratch) >= length(scores)
+    counts = reinterpret(Int32, scratch)
+    fill!(view(counts, 1:4096), 0)
+    @inbounds for x in scores
+        counts[_sampling_bucket(x)] += Int32(1)
+    end
+
+    # Positives from largest to smallest, then negatives from smallest
+    # magnitude to largest (including the -Inf suppression sentinel).
+    rank = k
+    bucket = 2048
+    while bucket > 0 && rank > counts[bucket]
+        rank -= counts[bucket]
+        bucket -= 1
+    end
+    if bucket == 0
+        bucket = 2049
+        while rank > counts[bucket]
+            rank -= counts[bucket]
+            bucket += 1
+        end
+    end
+
+    # The counts are dead. A nonmatching score can temporarily occupy
+    # the next slot, avoiding an unpredictable branch during compaction.
+    used = 0
+    @inbounds for x in scores
+        scratch[used + 1] = x
+        used += _sampling_bucket(x) == bucket
+    end
+    pool = view(scratch, 1:used)
+    threshold = if used <= 2048
+        sort!(pool; alg=PartialQuickSort(rank), lt=(>))
+        pool[rank]
+    elseif all(==(first(pool)), pool)
+        first(pool)
+    else
+        partialsort!(pool, rank; rev=true)
+    end
+    # Signed zeros fall in two buckets but tie numerically for top-k.
+    iszero(threshold) && return threshold, k - count(>(threshold), scores)
+    return threshold, rank - count(>(threshold), pool)
+end
+
 # Return the cutoff and how many equal scores to keep in vocabulary order.
 # Masked scores can be -Inf. Use numeric comparison so +0 and -0 tie.
 function _sampling_top_k_cutoff!(scores, scratch, k)
@@ -133,6 +194,9 @@ function _sampling_top_k_cutoff!(scores, scratch, k)
         unseen = n - k - pending + 1
         copyto!(scratch, k + 1, scores, pending, unseen)
         candidates = view(scratch, 1:(k + unseen))
+    elseif scores isa Vector{Float32} && scratch isa Vector{Float32} &&
+            n >= 4096 && 8k <= n && _sampling_buckets_vary(scores)
+        return _sampling_bucket_cutoff!(scores, scratch, k)
     else
         candidates = copyto!(scratch, scores)
     end

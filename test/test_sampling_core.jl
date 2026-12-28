@@ -285,6 +285,34 @@ end
     end
 end
 
+@testset "Float32 bucket cutoffs preserve exact ties and signs" begin
+    rng = Xoshiro(751)
+    workspace = _SamplingWorkspace()
+    for (n, k) in ((4095, 256), (4096, 256), (4097, 256),
+                   (4096, 512), (4096, 513), (32_768, 256))
+        # The kth zero in bit order is negative, but both zero signs must
+        # tie in input order. Include the nearest positive and negative values.
+        signed = fill(-0f0, n)
+        signed[end-63:end] .= 0f0
+        signed[1] = nextfloat(0f0)
+        signed[2] = prevfloat(0f0)
+        # All these scores have the same twelve leading bits.
+        packed = 1f0 .+ rand(rng, 0:255, n) .* eps(Float32)
+        # One visible outlier keeps the large, nonuniform bucket in play.
+        outlier = copy(packed)
+        outlier[end] = 2f0
+        for logits in (signed, packed, outlier, fill(-1f0, n), -abs.(randn(rng, Float32, n)))
+            original = copy(logits)
+            order = sortperm(logits; lt=(>), alg=Base.Sort.MergeSort)
+            expected = copy(logits)
+            expected[order[k+1:end]] .= -Inf
+            scores, _ = _sampling_distribution(logits; top_k=k, workspace)
+            @test isequal(scores, expected)
+            @test isequal(logits, original)
+        end
+    end
+end
+
 @testset "Suppressed stop tokens have zero mass before all sampling filters" begin
     rng, reference = Xoshiro(182), Xoshiro(182)
     # Masked logits are still model outputs. Nonfinite scores are errors,
@@ -324,7 +352,7 @@ end
     logits[23] = -10
     stops = Set(setdiff(eachindex(logits), [23]))
     original = copy(logits)
-    for k in (1, 8, nothing), p in (0.5, 1.0)
+    for k in (1, 8, 256, nothing), p in (0.5, 1.0)
         r = _sampling_request(0.8, k, p, 0.2)
         @test _sample_token(logits, rng, r, prevfloat(1.0), stops) == 23
         @test _sample_token(logits, rng, r, 0.0) == 1
