@@ -63,12 +63,11 @@ function _agent_memory_metadata_key(key)
     return key_string
 end
 
-function _agent_memory_metadata(metadata)
-    metadata === nothing && return Dict{String,String}()
-    output = Dict{String,String}()
+function _agent_memory_metadata(metadata, output=Dict{String,String}())
+    metadata === nothing && return output
     total_bytes = 0
-    for (key, value) in pairs(metadata)
-        length(output) < MAX_AGENT_MEMORY_METADATA_ENTRIES || throw(ArgumentError(
+    for (i, (key, value)) in enumerate(pairs(metadata))
+        i <= MAX_AGENT_MEMORY_METADATA_ENTRIES || throw(ArgumentError(
             "memory metadata exceeds the $MAX_AGENT_MEMORY_METADATA_ENTRIES entry limit",
         ))
         key_string = _agent_memory_metadata_key(key)
@@ -83,6 +82,9 @@ function _agent_memory_metadata(metadata)
         total_bytes <= MAX_AGENT_MEMORY_METADATA_BYTES || throw(ArgumentError(
             "memory metadata exceeds the $MAX_AGENT_MEMORY_METADATA_BYTES byte limit",
         ))
+        # Rechecking an existing hit needs no new dictionary. Its concrete
+        # Dict{String,String} already guarantees unique normalized keys.
+        output === nothing && continue
         haskey(output, key_string) && throw(ArgumentError(
             "duplicate memory metadata key $(repr(key_string))",
         ))
@@ -1012,7 +1014,8 @@ function _agent_memory_hit_values(
     sequence,
     text,
     score,
-    metadata,
+    metadata;
+    snapshot::Bool=true,
 )
     rank_value = _strict_host_int(rank, "memory hit rank")
     rank_value > 0 || throw(ArgumentError("memory hit rank must be positive"))
@@ -1048,7 +1051,11 @@ function _agent_memory_hit_values(
     metadata isa AbstractDict || throw(ArgumentError(
         "memory hit metadata must be a mapping",
     ))
-    metadata_value = _agent_memory_metadata(metadata)
+    metadata_value = if !snapshot && metadata isa Dict{String,String}
+        _agent_memory_metadata(metadata, nothing)
+    else
+        _agent_memory_metadata(metadata)
+    end
     return (
         rank_value,
         id_value,
@@ -1730,12 +1737,13 @@ function validate_agent_memory_context(
             hit.sequence,
             hit.text,
             hit.score,
-            hit.metadata,
+            hit.metadata;
+            snapshot=false,
         )
     end
-    [hit.rank for hit in context.hits] == collect(1:length(context.hits)) ||
+    all(i -> context.hits[i].rank == i, eachindex(context.hits)) ||
         throw(ArgumentError("memory context hit ranks are not contiguous"))
-    length(unique(hit.id for hit in context.hits)) == length(context.hits) ||
+    allunique(hit -> hit.id, context.hits) ||
         throw(ArgumentError("memory context contains duplicate hit IDs"))
     all(isfinite(hit.score) for hit in context.hits) || throw(ArgumentError(
         "memory context contains a non-finite score",
@@ -1792,12 +1800,14 @@ function agent_memory_context(
     query_value = String(query)
     isempty(strip(query_value)) && throw(ArgumentError("memory query must not be empty"))
     hit_values = AgentMemoryHit[hit for hit in hits]
-    [hit.rank for hit in hit_values] == collect(1:length(hit_values)) ||
+    all(i -> hit_values[i].rank == i, eachindex(hit_values)) ||
         throw(ArgumentError("memory hit ranks must be contiguous and one-based"))
-    length(unique(hit.id for hit in hit_values)) == length(hit_values) ||
+    allunique(hit -> hit.id, hit_values) ||
         throw(ArgumentError("memory context contains duplicate hit IDs"))
     rendered = render_agent_memory_context(hit_values)
-    context = AgentMemoryContext(
+    # The sealed constructor snapshots hits and validates the entire
+    # context, including the rendered bytes and both digests.
+    return AgentMemoryContext(
         query_value,
         _sha256_hex(query_value),
         String(store_sha256),
@@ -1805,7 +1815,6 @@ function agent_memory_context(
         rendered,
         _sha256_hex(rendered),
     )
-    return validate_agent_memory_context(context)
 end
 
 function _agent_memory_context_limit(value, name)
@@ -1975,22 +1984,23 @@ function _select_agent_memory_context(
 )
     id_values = String[String(id) for id in ids]
     isempty(id_values) && throw(ArgumentError("selected memory IDs must not be empty"))
-    length(unique(id_values)) == length(id_values) || throw(ArgumentError(
+    # Track requested IDs only. The journal scan preserves the original
+    # last-match behavior without copying every record into a dictionary.
+    positions = Dict(id => 0 for id in id_values)
+    length(positions) == length(id_values) || throw(ArgumentError(
         "selected memory IDs must be unique",
     ))
-    by_id = Dict(record.id => record for record in records)
-    hits = AgentMemoryHit[]
+    for (i, record) in enumerate(records)
+        haskey(positions, record.id) && (positions[record.id] = i)
+    end
+    hits = Vector{AgentMemoryHit}(undef, length(id_values))
     for (rank, id) in enumerate(id_values)
-        record = get(by_id, id, nothing)
-        record === nothing && throw(ArgumentError("memory index does not contain id $(repr(id))"))
-        push!(hits, AgentMemoryHit(
-            rank,
-            record.id,
-            record.sequence,
-            record.text,
-            0.0f0,
-            copy(record.metadata),
-        ))
+        i = positions[id]
+        iszero(i) && throw(ArgumentError("memory index does not contain id $(repr(id))"))
+        record = records[i]
+        hits[rank] = AgentMemoryHit(
+            rank, record.id, record.sequence, record.text, 0.0f0, record.metadata,
+        )
     end
     return agent_memory_context(query, hits; store_sha256)
 end

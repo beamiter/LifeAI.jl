@@ -293,6 +293,79 @@ if isdefined(@__MODULE__, :LifeAI)
         end
     end
 
+    @testset "Memory context snapshots and revalidation preserve every metadata limit" begin
+        make_hit(rank, id, metadata) = LifeAI.AgentMemoryHit(rank, id, rank, "line\n记忆", 0.5f0, metadata)
+        digest = _memory_test_hash("store")
+        build(hits) = LifeAI.agent_memory_context("q", hits; store_sha256=digest)
+        validate = LifeAI.validate_agent_memory_context
+        fields = Dict("k$i" => "ok" for i in 1:MAX_AGENT_MEMORY_METADATA_ENTRIES)
+        hit = make_hit(1, "a", fields)
+        ctx = build([hit])
+        empty!(fields)
+        empty!(hit.metadata)
+        metadata = only(ctx.hits).metadata
+        @test length(metadata) == MAX_AGENT_MEMORY_METADATA_ENTRIES
+        @test validate(ctx) === ctx
+        metadata["extra"] = "invalid"
+        @test_throws ArgumentError validate(ctx)
+        empty!(metadata)
+        metadata["a"^MAX_AGENT_MEMORY_METADATA_KEY_BYTES] = "x"^MAX_AGENT_MEMORY_METADATA_VALUE_BYTES
+        @test validate(ctx) === ctx
+        for (key, value) in (("", "x"), ("a"^(MAX_AGENT_MEMORY_METADATA_KEY_BYTES + 1), "x"),
+                             ("k", "x"^(MAX_AGENT_MEMORY_METADATA_VALUE_BYTES + 1)))
+            metadata[key] = value
+            @test_throws ArgumentError validate(ctx)
+            @test_throws ArgumentError build(ctx.hits)
+            delete!(metadata, key)
+        end
+        empty!(metadata)
+        for i in 1:4
+            metadata[string(i)] = "a"^(MAX_AGENT_MEMORY_METADATA_VALUE_BYTES - 1)
+        end
+        @test validate(ctx) === ctx
+        metadata["1"] *= "b"
+        @test_throws ArgumentError validate(ctx)
+        @test_throws ArgumentError make_hit(1, "a", Dict{Any,String}(:k => "x", "k" => "y"))
+
+        # A new hit can replace a member of the public snapshot after construction.
+        push!(ctx.hits, make_hit(2, "a", Dict()))
+        empty!(metadata)
+        @test_throws ArgumentError build(ctx.hits)
+        @test_throws ArgumentError validate(ctx)
+        ctx.hits[2] = make_hit(3, "b", Dict())
+        @test_throws ArgumentError build(ctx.hits)
+        @test_throws ArgumentError validate(ctx)
+        ctx.hits[2] = make_hit(2, "b", Dict())
+        @test_throws ArgumentError validate(ctx) # Stale rendered evidence.
+        pop!(ctx.hits)
+        @test validate(ctx) === ctx
+    end
+
+    @testset "Explicit memory IDs preserve request order and private snapshots" begin
+        n = 97
+        records = [AgentMemoryRecord("m$i", i, "entry $i", Dict("k" => string(i)),
+                     _memory_test_hash("entry $i")) for i in 1:n]
+        store = AgentMemoryStore("in-memory", records, Dict(r.id => r.sequence for r in records))
+        index = LifeAI.build_agent_memory_index(store, ones(Float32, 2, n))
+        for source in (store, index)
+            select(ids) = LifeAI.select_agent_memory_context(source, "q", ids)
+            for order in ([n], [n, 2, n-1, 1], collect(n:-1:1))
+                context = select(Iterators.Stateful("m$i" for i in order))
+                @test [h.id for h in context.hits] == ["m$i" for i in order]
+                @test [h.sequence for h in context.hits] == order
+                @test [h.rank for h in context.hits] == collect(eachindex(order))
+                @test all(h -> h.score === 0.0f0, context.hits)
+                @test LifeAI.validate_agent_memory_context(context; store) === context
+                context.hits[1].metadata["k"] = "edited"
+                @test source.records[n].metadata["k"] == string(n)
+                @test_throws ArgumentError LifeAI.validate_agent_memory_context(context; store)
+            end
+            for ids in ((), ("m2", "m1", "m2"), ("m1", "missing"), ("missing", "m1"))
+                @test_throws ArgumentError select(ids)
+            end
+        end
+    end
+
     @testset "memory context budget counts escaped UTF-8 rows and preserves evidence" begin
         mktempdir() do directory
             store = load_agent_memory_store(joinpath(directory, "journal"); create=true)
