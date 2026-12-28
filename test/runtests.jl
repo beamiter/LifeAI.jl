@@ -532,6 +532,14 @@ end
             "test_gridworld_interior.jl",
         ))
     end
+
+    @testset "Chapter 232 — Optimistic shortest-route layers" begin
+        include(chapter_test(
+            "episode08_environment_action_loop",
+            "chapter232_gridworld_route_profile",
+            "test_gridworld_route_profile.jl",
+        ))
+    end
 end
 
 include(lifeai_test_path("runtests_qwen3_vl.jl"))

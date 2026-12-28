@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>最短路上的必经格 · LifeAI</title>
+<style>
+:root{color-scheme:light;--ink:#142f31;--muted:#526969;--green:#006957;--line:#d6ded8;--orange:#b74916;--paper:#f4f5ef}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.55 system-ui,"Noto Sans CJK SC",sans-serif}
+main{max-width:1060px;margin:auto;padding:22px 26px}
+header,.row,.power,.legend,.tools,nav{display:flex;align-items:center}
+header,.row,.tools{justify-content:space-between;gap:12px}
+header{padding-bottom:14px;border-bottom:1px solid #bccbc4}
+.power{gap:10px;font-size:18px;letter-spacing:-.3px}
+label,small,.label{font-size:13px;color:var(--muted)}
+.mono,output,.numbers strong,.scale{font-family:ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.mono{font-weight:bold;font-size:12px;color:var(--green);letter-spacing:1.3px}
+h1{font-size:clamp(25px,4vw,35px);line-height:1.25;letter-spacing:-.8px;margin:0}
+p{margin:6px 0 0;color:var(--muted)}
+.intro{margin:22px 0 17px;align-items:end;flex-wrap:wrap}
+button,select{font:inherit;color:var(--ink);border:1px solid #afc4bb;border-radius:8px;padding:8px 13px;background:#fff;cursor:pointer}
+button:hover:enabled,select:hover{background:#edf5ef;border-color:var(--green)}
+button:disabled{opacity:.42;cursor:default}
+:focus-visible{outline:3px solid #dc703e;outline-offset:3px}
+select{display:block;font-size:15px;font-weight:600;min-width:190px;margin-top:4px}
+.content{display:grid;grid-template-columns:1.12fr 1fr;gap:18px}
+section{min-width:0;border-radius:17px;border:1px solid var(--line);background:white;padding:20px}
+h2,h3{margin:0;font-size:17px;font-weight:650}
+#map{display:block;width:100%;max-width:420px;margin:2px auto 10px}
+.legend{gap:7px 15px;flex-wrap:wrap;justify-content:center;font-size:13px}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px}
+.legend .solid{background:#148670;border-radius:50%}
+.legend .empty{border:2px solid #148670;background:white;border-radius:50%}
+.legend .must{background:#ec8241;border-radius:2px;transform:rotate(45deg)}
+.legend .wall{background:#465653}
+.right{display:flex;flex-direction:column;gap:15px}
+.numbers{display:grid;grid-template-columns:repeat(3,1fr);padding:5px 0 16px;border-bottom:1px solid var(--line)}
+.numbers div+div{padding-left:16px;border-left:1px solid var(--line)}
+.numbers strong{display:block;font-size:33px;font-weight:550;line-height:1.27;margin-top:6px}
+#count{color:var(--green)} #must{color:var(--orange)}
+#state{background:#d9efe5;color:var(--green);padding:4px 10px;border-radius:20px;font-size:13px;font-weight:600}
+#state.bad{color:#953900;background:#ffead8}
+.chart{display:flex;gap:4px;min-height:107px;align-items:flex-end;padding-top:6px}
+.chart button{font-size:12px;flex:1;min-width:0;padding:0 1px;border:0;display:flex;flex-direction:column;align-items:center;gap:3px;border-radius:4px;color:#395451}
+.chart button i{width:100%;max-width:34px;border-radius:4px;background:#99d1bb}
+.chart button.single i{background:#f2ab71}
+.chart button[aria-pressed=true] i{background:var(--ink)}
+.chart button[aria-pressed=true]{font-weight:bold;color:#000}
+.insight{background:#edf5ef;border-radius:12px;padding:14px 16px;flex:1;min-height:90px}
+.insight p{font-size:14px;color:#365754}
+#detail{min-height:42px;font-size:14px;overflow-wrap:anywhere}
+.play{border-top:1px solid var(--line);padding-top:12px}
+.tools{flex-wrap:wrap}
+nav{gap:7px}
+#next,#next:hover:enabled{background:var(--green);color:white;border-color:var(--green)}
+output{font-size:14px}
+input{width:100%;accent-color:var(--green);margin:14px 0 0;cursor:pointer}
+footer{font-size:13px;color:var(--muted);margin:16px 2px}
+@media(max-width:760px){main{padding:15px 13px}.content{grid-template-columns:1fr;gap:12px}section{padding:15px}.intro{margin:16px 0;gap:10px}.intro label,select{width:100%}.right{gap:12px}.play{order:-1;padding:0 0 10px;border-top:0;border-bottom:1px solid var(--line)}.legend{gap:6px 11px}.power small{display:none}#map{max-width:345px}.numbers strong{font-size:28px}#detail{min-height:20px}nav{gap:5px}button{padding:7px 10px}}
+@media(max-width:370px){.numbers div+div{padding-left:9px}.chart{gap:2px}.legend{font-size:12px}.tools{gap:7px}main{padding:10px}.mono{font-size:11px}}
+</style>
+<main>
+<header>
+<div class="power"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect width="30" height="30" rx="8" fill="#006957"/><path d="M7 21V10L15 19L23 8" fill="none" stroke="#e1f5e7" stroke-width="2.8" stroke-linejoin="round"/><circle cx="23" cy="8" r="3" fill="#ffb275"/></svg><b>LifeAI</b><small>GridWorld · 局部观测</small></div>
+<div class="mono">CHAPTER 232</div>
+</header>
+<div class="row intro"><div><h1>最短路上的必经格</h1><p>逐步查看新的观测如何改变路线和必经格。</p></div>
+<label>选择地图<select id="scenario">
+<option value="1">01　从角落出发</option><option value="0">02　直路上的墙</option><option value="2">03　连续绕行</option>
+<option value="3">04　只剩四步</option><option value="4">05　没有出口</option></select></label></div>
+<div class="content">
+<section><div class="row"><h2>当前观测</h2><span class="label" id="position"></span></div>
+<svg id="map" viewBox="0 0 380 380" role="img" aria-label="地图与乐观最短路上的所有位置"></svg>
+<div class="legend"><span><i class="solid"></i>已知通路</span><span><i class="empty"></i>待确认</span><span><i class="must"></i>必经格</span><span><i class="wall"></i>已见墙</span></div>
+</section>
+<section class="right">
+<div class="row"><h2>最短路分析</h2><span id="state"></span></div>
+<div class="numbers"><div><small>乐观路线</small><strong id="count"></strong></div><div><small>最少步数</small><strong id="distance"></strong></div><div><small>必经格</small><strong id="must"></strong></div></div>
+<div><div class="row"><h3>每一步的候选格数</h3><small>点选查看</small></div>
+<div id="chart" class="chart"></div><p id="detail"></p></div>
+<div class="insight" aria-live="polite"><h3 id="action"></h3><p id="why"></p></div>
+<div class="play"><div class="tools"><output id="step"></output>
+<nav aria-label="回放"><button id="reset">重置</button><button id="prev">上一步</button><button id="next">下一步</button></nav></div>
+<input type="range" id="time" value="0" min="0" aria-label="已执行的动作数"></div>
+</section></div>
+<footer>地图尺寸公开，未观察到的格子暂按可通行处理。圆点表示候选位置，菱形表示本步只有一种选择。实心表示已确认，空心表示待确认。每次移动后按新观测重新计算。</footer>
+</main>
+<script>
+"use strict";
+const data=__PROFILE_DATA__;
+const el=id=>document.getElementById(id);
+const statusText={ready:'可以出发',unreachable:'无路可达',insufficient_budget:'步数不足',succeeded:'已到达'};
+const names={north:'北',east:'东',south:'南',west:'西'};
+const directions={north:'↑',east:'→',south:'↓',west:'←'};
+let frame=0, selected=null;
+const pos=([x,y])=>'('+x+', '+y+')';
+const at=v=>50*v-2;
+function draw(row,f){
+ const ids=new Map(f.layers.flatMap((a,i)=>a.map(v=>[String(v),i])));
+ const required=new Set(f.mandatory.map(c=>String(c.position)));
+ const known=new Set(f.known.map(String)),blocked=new Set(f.blocked.map(String));
+ const svg=el('map');
+ let cells='',lines='',points='';
+ for(let v=1;v<=7;v++){
+  cells+='<text x="'+at(v)+'" y="16">'+v+'</text><text x="12" y="'+(at(v)+4)+'">'+v+'</text>';
+ }
+ for(let y=1;y<=7;y++)for(let x=1;x<=7;x++){
+  const key=String([x,y]),X=at(x),Y=at(y),d=ids.get(key),forced=required.has(key),solid=known.has(key);
+  const active=selected===d, bg=blocked.has(key)?'#465653':forced?'#fff0df':d!==undefined?'#dfefe6':solid?'#fafcf9':'#f0f2ef';
+  cells+='<rect x="'+(X-23)+'" y="'+(Y-23)+'" width="46" height="46" rx="6" fill="'+bg+'" stroke="'+(active?'#173e3c':'none')+'" stroke-width="2.5"/>';
+  if(d===undefined)continue;
+  for(const [a,b] of [[x+1,y],[x-1,y],[x,y-1],[x,y+1]]){
+   if(ids.get(String([a,b]))!==d+1) continue;
+   lines+='<path d="M'+X+' '+Y+' L'+at(a)+' '+at(b)+'" stroke="#79b9a7" stroke-width="2.4" fill="none"/>';
+  }
+  const c=forced?'#d86529':'#148670',fill=solid?c:'#fff';
+  points+='<g transform="translate('+X+' '+Y+')" data-cell="'+key+'" data-layer="'+d+'"><title>'+pos([x,y])+' · 第 '+d+' 步</title>';
+  if(key===String(f.position)){
+   points+='<circle r="17" fill="#132f31"/><text y="6" font-size="20" fill="white">'+(directions[f.direction]|| (f.status==='succeeded'?'✓':'•'))+'</text>';
+  }else if(key===String(row.goal)){
+   points+='<circle r="15" fill="#006957"/><path d="M-4 8V-8L7 -4L-4 0" fill="white" stroke="white" stroke-width="2"/>';
+  }else if(forced){
+   points+='<rect x="-7" y="-7" width="14" height="14" rx="2" transform="rotate(45)" stroke="'+c+'" stroke-width="2.5" fill="'+fill+'"/>';
+  }else points+='<circle r="6" stroke="'+c+'" stroke-width="2.6" fill="'+fill+'"/>';
+  points+='</g>';
+ }
+ if(!f.layers.length){
+  for(const [p,t] of [[f.position,'●'],[row.goal,'⚑']])points+='<text x="'+at(p[0])+'" y="'+(at(p[1])+7)+'" fill="#133632" font-size="23">'+t+'</text>';
+ }
+ svg.innerHTML='<g font-size="12" fill="#586e6b" text-anchor="middle">'+cells+lines+points+'</g>';
+}
+function render(){
+ const row=data[+el('scenario').value], f=row.frames[frame],last=row.frames.length-1;
+ const unknown=f.mandatory.filter(m=>!m.known).length;
+ el('position').textContent='位置 '+pos(f.position)+'　剩余 '+f.remaining_actions+' 步';
+ el('state').textContent=statusText[f.status];el('state').className=(!f.direction && f.status!=='succeeded')?'bad':'';
+ el('count').textContent=f.routes; el('distance').textContent=f.lower_bound??'—'; el('must').textContent=f.mandatory.length;
+ el('time').value=0;el('time').max=last;el('time').value=frame;el('time').disabled=last===0;
+ el('step').textContent='回放 '+frame+' / '+last;
+ el('prev').disabled=el('reset').disabled=frame===0;el('next').disabled=frame===last;
+ const chart=el('chart');chart.replaceChildren();
+ const largest=Math.max(...f.layers.map(v=>v.length));
+ f.layers.forEach((a,i)=>{
+  const button=document.createElement('button');
+  button.innerHTML=a.length+'<i style="height:'+Math.round(56*a.length/largest+6)+'px"></i><span class="scale">'+i+'</span>';
+  button.setAttribute('aria-label','第 '+i+' 步，'+a.length+' 个候选格');
+  button.setAttribute('aria-pressed',String(selected===i));
+  if(i>0 && i<f.layers.length-1 && a.length===1)button.className='single';
+  button.onclick=()=>{selected=selected===i?null:i;render();chart.children[i].focus({preventScroll:true});};
+  chart.append(button);
+ });
+ if(!f.layers.length)chart.textContent='没有可用的路线。';
+ el('detail').textContent=selected!==null?'第 '+selected+' 步　'+f.layers[selected].map(pos).join('  '):
+  (f.layers.length?'横轴为从当前位置出发的步数。第 0 步是当前位置。':'四个方向都被墙挡住。');
+ el('action').textContent=f.direction?'下一步向'+names[f.direction]+' '+directions[f.direction]:statusText[f.status];
+ el('why').textContent=f.status==='succeeded'?'已经站在终点。留在原地是唯一的零步路线。':
+  f.status==='unreachable'?'根据已经观察到的障碍物，可以确定没有通路。':
+  f.status==='insufficient_budget'?'即使未知格都能走，仍需 '+f.lower_bound+' 步。剩余预算只有 '+f.remaining_actions+' 步。':
+  f.mandatory.length?'所有乐观最短路都经过 '+f.mandatory.length+' 个中间格，其中 '+unknown+' 个还没有确认。更长的路线可能绕开它们。':
+  f.routes===1?'下一步即可到达终点，中途不再经过其他格子。':'每个中间步骤都还有其他位置可选。多条路线可能经过同一批未知格，路线数不能当作成功概率。';
+ draw(row,f);
+}
+function seek(i){selected=null;frame=i;render();}
+el('scenario').onchange=el('reset').onclick=()=>seek(0);
+el('time').oninput=e=>seek(+e.target.value);
+el('next').onclick=()=>seek(frame+1);
+el('prev').onclick=()=>seek(frame-1);
+render();
+</script>
+</html>
