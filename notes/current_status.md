@@ -4,6 +4,12 @@
 
 项目已经形成一个可训练、可生成、可保存恢复、可评估比较，支持现代组件、KV Cache / XLA 路径，并具备版本化 Tokenizer 与文档级无泄漏中文数据管线的 decoder-only GPT；Qwen3 0.6B—32B **六个官方 dense 尺寸全部完成真实权重逐层 parity**，原始 Qwen3-30B-A3B MoE 也完成 61 GB 资产校验、Float32/native BF16 真实 parity，以及 RTX 4090 D 的 40K-capacity BF16 GPU resident/offload session。项目具备镜像 HF 语义的 **native BF16 混合精度推理路径**与可预算的 INT4/INT8/BF16 混合权重量化。Qwen3-Embedding-0.6B 的独立 checkpoint/tokenizer contract、五档 MRL 与 dense exact semantic memory 也已完成真实 BF16 parity。Qwen3-VL-2B-Instruct 现已完成双 registry immutable provenance、625-tensor checkpoint contract、raw image fast processor、content-list chat、vision tower、main/DeepStack visual injection、三轴 mRoPE、完整 28-layer decoder prefill、请求级 dynamic KV baseline、bounded preallocated static KV、单 token decode、可 reset request state 与 greedy image-to-text generation；真实 Float32 RTX 4090 D 的 static/dynamic 四阶段有效 K/V 与 logits bitwise 一致，并保持 Transformers reference 的 greedy token/text strict gate，32-token static 对照减少 `624,820,224` GPU allocated bytes。RTX 4090 D 上，dense 14B mixed RTN 是已实证生成上限；日常 8B BF16 已完成 XLA single-residency 4K greedy 部署与 loopback 常驻 HTTP 服务。30B-A3B 的 global/layer-balanced device cache 现在同时支持 scalar 与 grouped BF16 WMMA 直接消费分散 cache matrices，并有界复用 generation-safe pointer/workspace state；grouped-scattered 对相同 grouped 数值契约逐位一致，在 2/32-token request 相对 active-3D materialization 加速 `10.745× / 6.103×`。智能体侧已有官方 tool protocol、多 step loop、跨请求持久记忆、由环境终态评分并可联合 replay 的确定性 observation/action 闭环，以及 clean successful 环境事件的显式写回、fresh-load exact-spec 检索与无反馈后续执行。
 
+## 2026-12-28 最短路分析、记忆上下文和配对成本
+
+[第 232 章](episodes/episode08_environment_action_loop/chapter232_gridworld_route_profile.md)增加只读的 `gridworld_route_profile`，显示各步候选位置和必经格。3,000 张地图共执行 33,338 次动作，678 次发现必经格是墙，随后距离均高于原先预期或已无路可走。绕行和步数权衡规划按搜索范围选择矩阵或字典，探路与路线分析复用同一套分层判断。
+
+[第十八轮 CPU 实验](cpu_generation_memory.md)按 Float32 高位筛出候选，再用原分数精确选择。4,096 条记忆按 ID 选取 5 条时，临时分配下降 94.2%。配对评估可用 `include_costs=true` 查看各档预算下的总动作变化和共同成功任务的动作变化，区分路线缩短与失败早停。
+
 ## 2026-12-27 隐藏边界下的导航与配对评估
 
 [第 231 章](episodes/episode08_environment_action_loop/chapter231_gridworld_interior.md)加入可选的 `prefer_interior`。终点和已确认开放的格子决定地图至少有多少行列。如果这个范围内的路线超出预算，仍可试探外侧。范围偏好默认关闭，明确提供 `known_size` 时直接使用公开边界。固定权衡策略在 8 × 8 地图上新增成功 10 张，在 10 × 10 地图上新增 2 张、失去 6 张。

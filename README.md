@@ -19,6 +19,10 @@ LifeAI.jl 沿四条相互连接的主线持续积累：
 
 ## 当前状态
 
+[第 232 章](notes/episodes/episode08_environment_action_loop/chapter232_gridworld_route_profile.md)用 `gridworld_route_profile(explorer)` 查看每一步可选的位置，以及所有乐观最短路都要经过的格子。运行 `julia --project=. scripts/gridworld_route_profile.jl --html > routes.html`，可以在五张地图中逐步查看新观测如何改变最短路。
+
+[第十八轮 CPU 实验](notes/cpu_generation_memory.md)比较了 Float32 采样、按 ID 选取记忆和配对评估。用 `paired_comparison(tasks, baseline, variant; include_costs=true)` 可以分别查看总动作变化和双方都成功时的路线长短。
+
 [第 231 章](notes/episodes/episode08_environment_action_loop/chapter231_gridworld_interior.md)让 GridWorld 在不知道地图大小时，按需优先考虑已确认的行列范围。开启 `prefer_interior=true` 后，始终权衡策略在 12,000 张角落终点地图上多完成 10 张，在 6,000 张内部终点地图上净少完成 4 张。这项偏好默认关闭。运行 `julia --project=. scripts/compare_gridworld_interior.jl --html > interior.html` 可逐步比较路线。
 
 [生成、记忆与评估](notes/cpu_generation_memory.md)补充中等词表的抽样优化、每个来源保留多条记忆时的分组检索，以及按动作预算配对比较两次运行的收益和退步。
