@@ -36,8 +36,13 @@ end
 # have opposite parity, so writing the next layer cannot replace a label
 # still to be read in this one. Equal labels share their suffix counts.
 function _gridworld_tradeoffs(explorer, bounds, max_expansions)
+    seed = (steps=0, unknown=0, routes=1)
+    nodes = _gridworld_route_table(explorer, bounds, explorer.position, seed)
+    return _gridworld_tradeoffs!(nodes, explorer, bounds, max_expansions)
+end
+
+function _gridworld_tradeoffs!(nodes, explorer, bounds, max_expansions)
     (; xmin, xmax, ymin, ymax) = bounds
-    nodes = Dict(explorer.goal => (steps=0, unknown=0, routes=1))
     layer = [explorer.goal]
     following = _GridCell[]
     options = _GridWorldOption[]
@@ -60,13 +65,13 @@ function _gridworld_tradeoffs(explorer, bounds, max_expansions)
         empty!(following)
         for cell in layer
             source = nodes[cell]
-            for direction in GRIDWORLD_DIRECTIONS
-                next = _gridworld_target(cell, direction)
+            for delta in _GRIDWORLD_OFFSETS
+                next = cell .+ delta
                 xmin <= next[1] <= xmax && ymin <= next[2] <= ymax || continue
                 next == explorer.position && continue
-                open = get(explorer.passable, next, nothing)
-                open === false && continue
-                unknown = source.unknown + isnothing(open)
+                terrain = _gridworld_terrain(nodes, explorer, next)
+                terrain < 0 && continue
+                unknown = source.unknown + iszero(terrain)
                 old = get(nodes, next, nothing)
                 if isnothing(old) || unknown < old.unknown
                     (isnothing(old) || old.steps != steps) && push!(following, next)

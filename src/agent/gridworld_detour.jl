@@ -30,31 +30,38 @@ end
 # Count shortest suffixes without enumerating paths. A full BFS layer is
 # finalized before any successor uses its count or minimum unknown count.
 function _gridworld_detour_distances(explorer, bounds, stop=explorer.position)
+    nodes = _gridworld_route_table(explorer, bounds, stop, (distance=0, routes=1, unknown=0))
+    return _gridworld_detour_distances!(nodes, explorer, bounds, stop)
+end
+
+function _gridworld_detour_distances!(nodes, explorer, bounds, stop)
     (; xmin, xmax, ymin, ymax) = bounds
-    queue = [explorer.goal]
-    nodes = Dict(explorer.goal => (distance=0, routes=1, unknown=0))
-    head = 1
-    while head <= length(queue)
-        cell = queue[head]
-        head += 1
-        cell == stop && break
-        source = nodes[cell]
-        distance = source.distance + 1
-        for direction in GRIDWORLD_DIRECTIONS
-            next = _gridworld_target(cell, direction)
-            xmin <= next[1] <= xmax && ymin <= next[2] <= ymax || continue
-            open = get(explorer.passable, next, nothing)
-            open === false && continue
-            old = get(nodes, next, nothing)
-            unknown = source.unknown + isnothing(open)
-            if isnothing(old)
-                nodes[next] = (; distance, source.routes, unknown)
-                push!(queue, next)
-            elseif old.distance == distance
-                routes = old.routes + min(typemax(Int) - old.routes, source.routes)
-                nodes[next] = (; distance, routes, unknown=min(unknown, old.unknown))
+    layer, following = [explorer.goal], _GridCell[]
+    distance = 0
+    while !isempty(layer) && isnothing(get(nodes, stop, nothing))
+        distance += 1
+        empty!(following)
+        for cell in layer
+            source = nodes[cell]
+            for delta in _GRIDWORLD_OFFSETS
+                next = cell .+ delta
+                xmin <= next[1] <= xmax && ymin <= next[2] <= ymax || continue
+                terrain = _gridworld_terrain(nodes, explorer, next)
+                terrain < 0 && continue
+                old = get(nodes, next, nothing)
+                unknown = source.unknown + iszero(terrain)
+                if isnothing(old)
+                    nodes[next] = (; distance, source.routes, unknown)
+                    push!(following, next)
+                elseif old.distance == distance
+                    routes = old.routes + min(typemax(Int) - old.routes, source.routes)
+                    nodes[next] = (; distance, routes, unknown=min(unknown, old.unknown))
+                end
             end
         end
+        # Finish even the layer that first reaches stop, so tied suffixes
+        # all contribute. No earlier queue entries are needed again.
+        layer, following = following, layer
     end
     return nodes
 end

@@ -8,22 +8,13 @@ function _gridworld_scout_targets(explorer, start, budget)
     origin = get(nodes, start, nothing)
     (isnothing(origin) || origin.distance > budget || origin.unknown == 0) && return nothing
 
-    layer = Set([start])
-    following = Set{_GridCell}()
     targets = Dict{_GridCell,Int}()
-    for depth in 1:(origin.distance - 1)
-        empty!(following)
-        for cell in layer, direction in GRIDWORLD_DIRECTIONS
-            next = _gridworld_target(cell, direction)
-            node = get(nodes, next, nothing)
-            !isnothing(node) && node.distance == origin.distance - depth && push!(following, next)
-        end
-        if length(following) == 1
-            target = only(following)
+    _gridworld_route_layers(nodes, start, origin.distance) do depth, layer
+        if length(layer) == 1
+            target = only(layer)
             # The first observation of a cell must be made from a neighbor.
             haskey(explorer.passable, target) || (targets[target] = depth - 1)
         end
-        layer, following = following, layer
     end
     isempty(targets) && return nothing
     return (; targets, restart_steps=origin.distance)
